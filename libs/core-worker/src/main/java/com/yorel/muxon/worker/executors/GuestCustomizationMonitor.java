@@ -15,7 +15,7 @@
  */
 package com.yorel.muxon.worker.executors;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.customization.model.CustomizationPhase;
 import com.yorel.muxon.customization.model.CustomizationStatus;

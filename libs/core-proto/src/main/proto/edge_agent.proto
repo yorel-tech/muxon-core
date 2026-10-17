@@ -1,0 +1,57 @@
+syntax = "proto3";
+
+package muxon.edge.v1;
+
+option java_multiple_files = true;
+option java_package = "com.yorel.muxon.grpc.edge.v1";
+option java_outer_classname = "EdgeAgentProto";
+
+// mTLS API on a registered edge appliance. The agent replaces one VPC generation at a time.
+// Repeated generations are no-ops; older generations are rejected. The Java server encodes
+// these messages directly so the contract does not depend on a generated stub.
+service EdgeAgent {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc Validate(ValidateRequest) returns (ValidateResponse);
+  rpc ApplyGeneration(ApplyGenerationRequest) returns (ApplyGenerationResponse);
+  rpc Observe(ObserveRequest) returns (ObserveResponse);
+  rpc Rollback(RollbackRequest) returns (RollbackResponse);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+}
+
+message ValidateRequest {
+  string desired_state_json = 1;
+}
+
+message ValidateResponse {
+  bool valid = 1;
+  string error = 2;
+}
+
+message ApplyGenerationRequest {
+  string desired_state_json = 1;
+}
+
+message ApplyGenerationResponse {
+  string result_json = 1;
+}
+
+message ObserveRequest {
+  string vpc_id = 1;
+}
+
+message ObserveResponse {
+  int64 generation = 1;
+}
+
+message RollbackRequest {
+  string vpc_id = 1;
+}
+
+message RollbackResponse {
+  string result_json = 1;
+}

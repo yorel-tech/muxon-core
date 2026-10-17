@@ -44,6 +44,7 @@ import com.yorel.muxon.services.DatacentersService;
 import com.yorel.muxon.services.FabricNetworksService;
 import com.yorel.muxon.services.NetworkEdgeNodesService;
 import com.yorel.muxon.services.PublicIpPoolsService;
+import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -51,6 +52,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.ObjectMapper;
 
 @RestController
 public class DatacentersController implements DatacentersApi {
@@ -170,8 +172,29 @@ public class DatacentersController implements DatacentersApi {
             FabricNetworkEntity.FabricNetworkRole.valueOf(create.getRole().name()),
             create.getExternalId(),
             create.getVlanId(),
-            null);
+            toConfigJson(create.getConfig()));
     return ResponseEntity.status(201).body(toFabricNetwork(entity));
+  }
+
+  private static final ObjectMapper CONFIG_MAPPER = new ObjectMapper();
+
+  /**
+   * Serialize the OpenAPI {@code config} object to the JSONB string stored on the entity. The
+   * generated model carries it as a generic object (map); strings pass through unchanged.
+   */
+  static String toConfigJson(Object config) {
+    if (config == null) {
+      return null;
+    }
+    if (config instanceof String s) {
+      return s.isBlank() ? null : s;
+    }
+    try {
+      return CONFIG_MAPPER.writeValueAsString(config);
+    } catch (Exception e) {
+      throw new FabricNetworkValidationException(
+          "config", "fabric config could not be serialized to JSON");
+    }
   }
 
   @Override

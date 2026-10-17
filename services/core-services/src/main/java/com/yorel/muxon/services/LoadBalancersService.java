@@ -24,6 +24,9 @@ import com.yorel.muxon.db.repository.FloatingIpRepository;
 import com.yorel.muxon.db.repository.LoadBalancerRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.providers.network.EdgeDesiredState;
+import com.yorel.muxon.providers.network.EdgeLoadBalancerReadiness;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.UUID;
@@ -41,6 +44,9 @@ public class LoadBalancersService {
   @Autowired private SubnetRepository subnetRepository;
 
   @Autowired private FloatingIpRepository floatingIpRepository;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
 
   // Listener and target repositories would normally be injected here
   // Using entity manager or separate repositories; simplified for brevity
@@ -71,8 +77,7 @@ public class LoadBalancersService {
     entity.setSubnet(subnet);
     entity.setName(name);
     entity.setScheme(scheme);
-    entity.setStatus("ACTIVE");
-
+    String frontend = null;
     if (floatingIpId != null) {
       FloatingIpEntity fip =
           floatingIpRepository
@@ -80,9 +85,19 @@ public class LoadBalancersService {
               .orElseThrow(
                   () -> new EntityNotFoundException("Floating IP not found: " + floatingIpId));
       entity.setFloatingIp(fip);
+      frontend = fip.getIpAddress();
     }
+    entity.setStatus(
+        EdgeLoadBalancerReadiness.status(
+            EdgeLoadBalancerReadiness.evaluate(
+                new EdgeDesiredState.EdgeLoadBalancer(null, scheme.name(), frontend, List.of()),
+                128)));
 
-    return lbRepository.save(entity);
+    LoadBalancerEntity saved = lbRepository.save(entity);
+    if (edgeReconcileTriggers != null) {
+      edgeReconcileTriggers.afterChange(vpcId);
+    }
+    return saved;
   }
 
   public LoadBalancerEntity getById(UUID lbId) {
@@ -93,9 +108,11 @@ public class LoadBalancersService {
 
   @Transactional
   public void delete(UUID lbId) {
-    if (!lbRepository.existsById(lbId)) {
-      throw new EntityNotFoundException("Load balancer not found: " + lbId);
+    LoadBalancerEntity existing = getById(lbId);
+    UUID vpcId = existing.getVpc() == null ? null : existing.getVpc().getId();
+    lbRepository.delete(existing);
+    if (edgeReconcileTriggers != null && vpcId != null) {
+      edgeReconcileTriggers.afterChange(vpcId);
     }
-    lbRepository.deleteById(lbId);
   }
 }

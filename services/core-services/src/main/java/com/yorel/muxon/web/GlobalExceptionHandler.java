@@ -19,6 +19,7 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.services.AuditService;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
+import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.ResourceNotFoundException;
 import java.util.HashMap;
@@ -185,11 +186,32 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
   }
 
+  /**
+   * Fabric network configuration validation failures. Returns HTTP 422 Unprocessable Entity with
+   * the offending field so operators can fix zone, VLAN pool, or MTU settings directly.
+   */
+  @ExceptionHandler(FabricNetworkValidationException.class)
+  public ResponseEntity<ErrorResponse> handleFabricNetworkValidation(
+      FabricNetworkValidationException ex, WebRequest request) {
+
+    logError("Fabric network validation failed", ex, request);
+    auditService.logAction(
+        "validation:failed", null, Map.of("field", ex.getField(), "message", ex.getMessage()));
+
+    ErrorResponse error =
+        new ErrorResponse(
+            "FABRIC_CONFIG_INVALID",
+            ex.getMessage(),
+            System.currentTimeMillis(),
+            Map.of("field", ex.getField()));
+
+    return ResponseEntity.unprocessableEntity().body(error);
+  }
+
   /** Handle illegal argument / business validation exceptions. Returns HTTP 400 Bad Request. */
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<ErrorResponse> handleIllegalArgument(
       IllegalArgumentException ex, WebRequest request) {
-
     logError("Bad request", ex, request);
     logger.debug("Bad request detail", ex);
     auditService.logAction(

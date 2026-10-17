@@ -18,7 +18,9 @@ package com.yorel.muxon.events;
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.List;
@@ -43,6 +45,12 @@ public class VmEntityEventHandler {
 
   @Autowired private VmRepository vmRepository;
 
+  @Autowired(required = false)
+  private SubnetRepository subnetRepository;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
+
   @Transactional
   public void onCreated(EntityEventMessage event) {
     updateVm(
@@ -56,6 +64,7 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
+            reconcileKnownAddress(vm);
           }
           log.info("VM {} created: external_id={}", event.entityId(), extId);
         });
@@ -156,6 +165,7 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
+            reconcileKnownAddress(vm);
           }
           log.info("VM {} migrated to node {}", event.entityId(), nodeId);
         });
@@ -183,6 +193,7 @@ public class VmEntityEventHandler {
             Object ips = event.payload().get("ip_addresses");
             if (ips instanceof List<?> list && !list.isEmpty()) {
               vm.setIpAddresses(list.stream().map(Object::toString).toList());
+              reconcileKnownAddress(vm);
             }
             Object hostname = event.payload().get("hostname");
             if (hostname != null) vm.setHostname(hostname.toString());
@@ -202,6 +213,17 @@ public class VmEntityEventHandler {
     updater.update(vm);
     vm.setUpdatedAt(Instant.now());
     vmRepository.save(vm);
+  }
+
+  private void reconcileKnownAddress(VmEntity vm) {
+    if (edgeReconcileTriggers == null || subnetRepository == null || vm.getSubnetId() == null) {
+      return;
+    }
+    subnetRepository
+        .findById(vm.getSubnetId())
+        .map(subnet -> subnet.getVpc())
+        .filter(vpc -> vpc != null && vpc.getId() != null)
+        .ifPresent(vpc -> edgeReconcileTriggers.afterChange(vpc.getId()));
   }
 
   @FunctionalInterface

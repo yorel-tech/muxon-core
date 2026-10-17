@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
@@ -26,13 +27,24 @@ import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.FabricNetworkRepository;
 import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
+import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.CommandQueue;
+import com.yorel.muxon.spi.queue.NetworkQueueCommands;
+import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class SubnetService {
@@ -47,7 +59,14 @@ public class SubnetService {
 
   @Autowired private SubnetRbacRepository subnetRbacRepository;
 
+  @Autowired private VmRepository vmRepository;
+
   @Autowired private FabricNetworksService fabricNetworksService;
+
+  @Autowired private CommandQueue commandQueue;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
 
   public List<SubnetEntity> listByVpc(UUID vpcId) {
     return subnetRepository.findByVpcId(vpcId);
@@ -122,6 +141,17 @@ public class SubnetService {
     // Auto-create default subnet_rbac: all stacks in tenant can ATTACH
     createDefaultRbacBinding(saved, tenantId);
 
+    // Provision the provider segment asynchronously, but only if this transaction commits.
+    // A rollback never enqueues (the synchronization never fires).
+    enqueueAfterCommit(
+        buildProvisionCommand(
+            saved.getId(),
+            fabricNetwork != null ? fabricNetwork.getId() : null,
+            fabricNetwork != null && fabricNetwork.getNodeCluster() != null
+                ? fabricNetwork.getNodeCluster().getProvider().getId()
+                : null));
+    reconcileEdge(vpc.getId());
+
     return saved;
   }
 
@@ -144,15 +174,102 @@ public class SubnetService {
     SubnetEntity entity = getById(subnetId);
     if (name != null) entity.setName(name);
     if (dnsServers != null) entity.setDnsServers(dnsServers);
-    return subnetRepository.save(entity);
+    SubnetEntity saved = subnetRepository.save(entity);
+    if (saved.getVpc() != null) {
+      reconcileEdge(saved.getVpc().getId());
+    }
+    return saved;
   }
 
   @Transactional
   public void delete(UUID subnetId) {
-    if (!subnetRepository.existsById(subnetId)) {
-      throw new EntityNotFoundException("Subnet not found: " + subnetId);
+    SubnetEntity subnet =
+        subnetRepository
+            .findById(subnetId)
+            .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
+    if (vmRepository.existsBySubnetId(subnetId)) {
+      throw new IllegalStateException(
+          "CONFLICT: Subnet " + subnetId + " still has VMs attached; detach them first");
     }
-    subnetRepository.deleteById(subnetId);
+    if (subnet.getStatus() == SubnetStatus.DELETING) {
+      // Cleanup already in flight; repeated delete is idempotent.
+      return;
+    }
+    subnet.setStatus(SubnetStatus.DELETING);
+    subnetRepository.save(subnet);
+    // Control-plane state is removed only after the worker confirms provider cleanup
+    // (see SubnetEntityEventHandler.onDeleted).
+    enqueueAfterCommit(buildDeleteCommand(subnet));
+    if (subnet.getVpc() != null) {
+      reconcileEdge(subnet.getVpc().getId());
+    }
+  }
+
+  private void reconcileEdge(UUID vpcId) {
+    if (edgeReconcileTriggers != null && vpcId != null) {
+      edgeReconcileTriggers.afterChange(vpcId);
+    }
+  }
+
+  /**
+   * Builds the async provision command for a subnet. Package-visible for tests.
+   */
+  static CommandMessage buildProvisionCommand(
+      UUID subnetId, UUID fabricNetworkId, UUID providerId) {
+    Map<String, Object> payload = new HashMap<>();
+    payload.put(NetworkQueuePayloadKeys.SUBNET_ID, subnetId.toString());
+    payload.put(NetworkQueuePayloadKeys.ATTEMPT, 1);
+    if (fabricNetworkId != null) {
+      payload.put(NetworkQueuePayloadKeys.FABRIC_NETWORK_ID, fabricNetworkId.toString());
+    }
+    if (providerId != null) {
+      payload.put(NetworkQueuePayloadKeys.PROVIDER_ID, providerId.toString());
+    }
+    return CommandMessage.builder()
+        .queueType(NetworkQueueCommands.SUBNET_PROVISION)
+        .entityType(EntityType.SUBNET)
+        .entityId(subnetId)
+        .payload(payload)
+        .metadata(Map.of())
+        .source("core-services")
+        .actorType("SYSTEM")
+        .actorService("subnet-service")
+        .createdAt(Instant.now())
+        .build();
+  }
+
+  /**
+   * Builds the async provider-cleanup command for a subnet. Package-visible for tests.
+   */
+  static CommandMessage buildDeleteCommand(SubnetEntity subnet) {
+    Map<String, Object> payload = new HashMap<>();
+    payload.put(NetworkQueuePayloadKeys.SUBNET_ID, subnet.getId().toString());
+    payload.put(NetworkQueuePayloadKeys.ATTEMPT, 1);
+    return CommandMessage.builder()
+        .queueType(NetworkQueueCommands.SUBNET_DELETE)
+        .entityType(EntityType.SUBNET)
+        .entityId(subnet.getId())
+        .payload(payload)
+        .metadata(Map.of())
+        .source("core-services")
+        .actorType("SYSTEM")
+        .actorService("subnet-service")
+        .createdAt(Instant.now())
+        .build();
+  }
+
+  private void enqueueAfterCommit(CommandMessage command) {
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              commandQueue.sendCommand(command);
+            }
+          });
+    } else {
+      commandQueue.sendCommand(command);
+    }
   }
 
   private void createDefaultRbacBinding(SubnetEntity subnet, UUID tenantId) {

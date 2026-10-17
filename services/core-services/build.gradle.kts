@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":libs:core-customization"))
     implementation(project(":libs:core-persistence"))
     implementation(project(":libs:core-provider"))
+    implementation(project(":providers:proxmox"))
     implementation(project(":libs:core-proto"))
     implementation(project(":services:auth-api"))
 
@@ -36,6 +37,15 @@ dependencies {
         exclude(group = "io.grpc", module = "grpc-netty")
     }
     implementation(libs.grpc.netty.shaded)
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
+    testImplementation("org.mockito:mockito-core:5.20.0")
+    testImplementation("org.mockito:mockito-junit-jupiter:5.20.0")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 tasks.jar {

@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers;
 
+import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -46,10 +47,13 @@ public record VmCreationRequest(
     /** Security group IDs applied at this VM's primary NIC (vNIC-level). */
     List<UUID> securityGroupIds,
     /** Stack ID this VM belongs to. */
-    UUID stackId) {
+    UUID stackId,
+    /** Provider-resolved NICs in guest order. Empty means no subnet attachment yet. */
+    List<ResolvedNicAttachment> nicAttachments) {
   public VmCreationRequest {
     isoAttachments = isoAttachments == null ? List.of() : List.copyOf(isoAttachments);
     securityGroupIds = securityGroupIds == null ? List.of() : List.copyOf(securityGroupIds);
+    nicAttachments = nicAttachments == null ? List.of() : List.copyOf(nicAttachments);
   }
 
   public static VmCreationRequestBuilder builder() {
@@ -73,6 +77,7 @@ public record VmCreationRequest(
     private String fabricNetworkType;
     private List<UUID> securityGroupIds = Collections.emptyList();
     private UUID stackId;
+    private List<ResolvedNicAttachment> nicAttachments = Collections.emptyList();
 
     public VmCreationRequestBuilder vmId(UUID vmId) {
       this.vmId = vmId;
@@ -154,6 +159,12 @@ public record VmCreationRequest(
       return this;
     }
 
+    public VmCreationRequestBuilder nicAttachments(List<ResolvedNicAttachment> nicAttachments) {
+      this.nicAttachments =
+          nicAttachments == null ? Collections.emptyList() : nicAttachments;
+      return this;
+    }
+
     public VmCreationRequest build() {
       return new VmCreationRequest(
           vmId,
@@ -171,7 +182,8 @@ public record VmCreationRequest(
           fabricNetworkExternalId,
           fabricNetworkType,
           securityGroupIds,
-          stackId);
+          stackId,
+          nicAttachments);
     }
   }
 }

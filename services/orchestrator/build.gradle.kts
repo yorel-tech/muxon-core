@@ -19,6 +19,8 @@ dependencies {
     implementation(libs.bundles.spring.boot.starter)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.postgresql)
+    implementation(libs.spring.boot.starter.flyway)
+    implementation(libs.flyway.postgres)
 
     // gRPC server (Spring gRPC + grpc-netty-shaded)
     implementation(platform(libs.spring.grpc.dependencies))

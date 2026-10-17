@@ -24,6 +24,7 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.GuestAgentInfo;
+import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderCapabilities;
 import com.yorel.muxon.providers.ProviderError;
@@ -651,8 +652,29 @@ public class ProxmoxVmProvider implements VmProvider {
             .ostype("l26")
             .onboot(true)
             .boot("order=scsi0;net0")
-            .scsi(0, diskConfig)
-            .net(0, "virtio,bridge=vmbr0");
+            .scsi(0, diskConfig);
+    List<ResolvedNicAttachment> nics = request.nicAttachments();
+    if (nics == null || nics.isEmpty()) {
+      if (request.subnetId() != null) {
+        throw new IllegalArgumentException(
+            "subnet-backed VM "
+                + request.vmId()
+                + " has no resolved NIC; refusing vmbr0 fallback");
+      }
+      if (!ProxmoxNicRenderer.legacyEnabled(context.getMetadata())) {
+        throw new IllegalArgumentException(
+            "legacy vmbr0 NIC is disabled for VM " + request.vmId());
+      }
+      logger.warn(
+          "Deprecated legacy NIC for VM {}: attaching vmbr0 because the request has no subnet",
+          request.vmId());
+      builder = builder.net(0, ProxmoxNicRenderer.LEGACY_DEVICE);
+    } else {
+      List<String> devices = ProxmoxNicRenderer.renderAll(nics);
+      for (int i = 0; i < devices.size(); i++) {
+        builder = builder.net(i, devices.get(i));
+      }
+    }
     // Enable QEMU guest agent when requested (always needed with customization)
     if (request.enableGuestAgent() || request.customizationSeed() != null) {
       builder = builder.agent(true);

@@ -26,7 +26,7 @@ Internal setup, architecture, and build documentation for the Muxon platform. Fo
 
 ## Architecture reference
 
-See [`architecture/`](architecture/README.md) for system design docs (moved from `muxon-design`).
+System design docs live in [`openspec/architecture/`](../../openspec/architecture/README.md).
 
 ## Build system
 

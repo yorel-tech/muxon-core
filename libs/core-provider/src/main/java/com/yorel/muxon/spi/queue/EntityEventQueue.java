@@ -87,5 +87,11 @@ public interface EntityEventQueue {
     String CL_DISTRIBUTION_ITEM_UPDATED = "content_library_distribution.item_updated";
     String CL_DISTRIBUTION_COMPLETED = "content_library_distribution.completed";
     String CL_DISTRIBUTION_FAILED = "content_library_distribution.failed";
+
+    // Subnet lifecycle (provisioned by the worker, applied by core-services)
+    String SUBNET_PROVISIONED = "subnet.provisioned";
+    String SUBNET_PROVISIONING_FAILED = "subnet.provisioning.failed";
+    String SUBNET_DELETED = "subnet.deleted";
+    String SUBNET_DELETION_FAILED = "subnet.deletion.failed";
   }
 }

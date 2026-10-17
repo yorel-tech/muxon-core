@@ -76,6 +76,9 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   /** Find VM by external ID */
   Optional<VmEntity> findByProviderIdAndExternalId(UUID providerId, String externalId);
 
+  /** Whether any VM is attached to the given subnet (subnet delete guard). */
+  boolean existsBySubnetId(UUID subnetId);
+
   /** Count VMs by tenant datacenter grant */
   long countByTenantDatacenterGrantId(UUID tenantDatacenterGrantId);
 

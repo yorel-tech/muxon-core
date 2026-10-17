@@ -1,0 +1,28 @@
+[Unit]
+Description=Muxon edge agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=muxon-edge
+Group=muxon-edge
+EnvironmentFile=-/etc/muxon-edge/agent.env
+ExecStart=/opt/muxon-edge-agent/bin/muxon-edge-agent \
+  --port 7443 \
+  --keystore /etc/muxon-edge/server.p12 \
+  --truststore /etc/muxon-edge/clients.p12 \
+  --password ${EDGE_STORE_PASS} \
+  --identity edge-1
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/muxon-edge
+StateDirectory=muxon-edge
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

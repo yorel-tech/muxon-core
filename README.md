@@ -23,7 +23,8 @@ docker compose -f compose/dev-stack.yml up -d
 ## Documentation
 
 - **Public guides:** [`muxon-docs`](../muxon-docs/) — concepts, admin guide, user guide
-- **Developer setup:** [`dev-docs`](dev-docs/) — local development, architecture, build system
+- **Developer setup:** [`dev-docs`](dev-docs/) — local development and build system
+- **Architecture:** [`openspec/architecture`](../openspec/architecture/) — system design
 
 ## Installation (operators)
 
