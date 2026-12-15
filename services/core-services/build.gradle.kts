@@ -41,6 +41,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
     testImplementation("org.mockito:mockito-core:5.20.0")
     testImplementation("org.mockito:mockito-junit-jupiter:5.20.0")
+    testImplementation("org.springframework:spring-test:7.0.5")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

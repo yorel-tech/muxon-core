@@ -37,33 +37,33 @@ public class ContentStoragesController implements ContentStoragesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentStorage> createContentStorage(
       ContentStorageCreate contentStorageCreate) {
     return ResponseEntity.status(201).body(contentStorageService.create(contentStorageCreate));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> deleteContentStorage(UUID contentStorageId) {
     contentStorageService.delete(contentStorageId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentStorage> getContentStorage(UUID contentStorageId) {
     return ResponseEntity.ok(contentStorageService.get(contentStorageId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentStorageList> listContentStorages(Integer page, Integer perPage) {
     return ResponseEntity.ok(contentStorageService.list(page, perPage));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentStorage> updateContentStorage(
       UUID contentStorageId, ContentStorageUpdate contentStorageUpdate) {
     return ResponseEntity.ok(contentStorageService.update(contentStorageId, contentStorageUpdate));

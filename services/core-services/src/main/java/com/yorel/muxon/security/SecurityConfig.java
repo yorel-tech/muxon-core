@@ -21,6 +21,7 @@ import com.yorel.muxon.db.model.OidcIdentityProviderEntity;
 import com.yorel.muxon.services.IdentityProviderService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Optional;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
@@ -44,14 +45,17 @@ public class SecurityConfig {
   private final IdentityProviderService idpService;
   private final JwtDecoderFactory jwtDecoderFactory;
   private final JwtUserPrincipalConverter jwtUserPrincipalConverter;
+  private final ApplicationContext applicationContext;
 
   public SecurityConfig(
       IdentityProviderService idpService,
       JwtDecoderFactory jwtDecoderFactory,
-      JwtUserPrincipalConverter jwtUserPrincipalConverter) {
+      JwtUserPrincipalConverter jwtUserPrincipalConverter,
+      ApplicationContext applicationContext) {
     this.idpService = idpService;
     this.jwtDecoderFactory = jwtDecoderFactory;
     this.jwtUserPrincipalConverter = jwtUserPrincipalConverter;
+    this.applicationContext = applicationContext;
   }
 
   @Bean
@@ -61,12 +65,10 @@ public class SecurityConfig {
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers(
-                        "/actuator/health",
-                        "/actuator/info",
-                        "/error",
-                        "/api/v1/status",
-                        "/api/v1/info")
+                auth.requestMatchers("/actuator/health", "/actuator/info", "/error")
+                    .permitAll()
+                    // Handlers annotated @PublicEndpoint (e.g. /api/v1/status, /api/v1/info).
+                    .requestMatchers(new PublicEndpointRequestMatcher(applicationContext))
                     .permitAll()
                     .requestMatchers(
                         "/swagger-ui.html",

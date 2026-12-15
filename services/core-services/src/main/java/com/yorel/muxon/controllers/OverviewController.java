@@ -32,13 +32,13 @@ public class OverviewController implements OverviewApi {
   @Autowired private OverviewService overviewService;
 
   @Override
-  @RequiresPermission(Permission.TENANT_READ)
+  @RequiresPermission(Permission.Actions.TENANT_READ)
   public ResponseEntity<SystemOverview> getSystemOverview() {
     return ResponseEntity.ok(overviewService.getSystemOverview());
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_READ)
+  @RequiresPermission(Permission.Actions.TENANT_READ)
   public ResponseEntity<TenantOverview> getTenantOverview(UUID tenantId) {
     return ResponseEntity.ok(overviewService.getTenantOverview(tenantId));
   }

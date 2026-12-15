@@ -59,4 +59,16 @@ class GlobalExceptionHandlerTest {
         handler().handleFabricNetworkValidation(failure, mock(WebRequest.class));
     assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, specific.getStatusCode());
   }
+
+  @Test
+  void responseStatusExceptionKeepsItsStatusAndReason() {
+    ResponseEntity<ErrorResponse> response =
+        handler()
+            .handleResponseStatus(
+                new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "Unknown permission action 'vm:teleport'"),
+                mock(WebRequest.class));
+    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
+    assertEquals("Unknown permission action 'vm:teleport'", response.getBody().getMessage());
+  }
 }

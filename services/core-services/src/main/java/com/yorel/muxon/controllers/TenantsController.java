@@ -21,6 +21,7 @@ import com.yorel.muxon.api.model.TenantCreate;
 import com.yorel.muxon.api.model.TenantList;
 import com.yorel.muxon.api.model.TenantSettings;
 import com.yorel.muxon.api.model.TenantUpdate;
+import com.yorel.muxon.auth.AuthenticatedOnly;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.auth.UserPrincipal;
@@ -43,20 +44,21 @@ public class TenantsController implements TenantsApi {
   @Autowired private TenantsService tenantsService;
 
   @Override
-  @RequiresPermission(Permission.TENANT_MANAGE)
+  @RequiresPermission(Permission.Actions.TENANT_MANAGE)
   public ResponseEntity<Tenant> createTenant(@Valid @RequestBody TenantCreate tenantCreate) {
     Tenant tenant = tenantsService.createTenant(tenantCreate);
     return ResponseEntity.status(201).body(tenant);
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_MANAGE)
+  @RequiresPermission(Permission.Actions.TENANT_MANAGE)
   public ResponseEntity<Void> deleteTenant(@NotNull @PathVariable("tenantId") UUID tenantId) {
     tenantsService.deleteTenant(tenantId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
+  @AuthenticatedOnly
   public ResponseEntity<Tenant> getCurrentTenant(String slug) {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     if (auth == null || !(auth.getPrincipal() instanceof UserPrincipal user)) {
@@ -67,6 +69,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
+  @AuthenticatedOnly
   public ResponseEntity<TenantList> getMyTenants() {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     if (auth == null || !(auth.getPrincipal() instanceof UserPrincipal user)) {
@@ -77,14 +80,14 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_READ)
+  @RequiresPermission(Permission.Actions.TENANT_READ)
   public ResponseEntity<Tenant> getTenant(@NotNull @PathVariable("tenantId") UUID tenantId) {
     Tenant tenant = tenantsService.getTenant(tenantId);
     return ResponseEntity.ok(tenant);
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_READ)
+  @RequiresPermission(Permission.Actions.TENANT_READ)
   public ResponseEntity<TenantList> listTenants(
       @RequestParam(value = "page", required = false, defaultValue = "1") Integer page,
       @RequestParam(value = "perPage", required = false, defaultValue = "20") Integer perPage,
@@ -96,7 +99,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_EDIT)
+  @RequiresPermission(Permission.Actions.TENANT_EDIT)
   public ResponseEntity<Tenant> patchTenant(
       @NotNull @PathVariable("tenantId") UUID tenantId,
       @Valid @RequestBody TenantUpdate tenantUpdate) {
@@ -105,7 +108,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_EDIT)
+  @RequiresPermission(Permission.Actions.TENANT_EDIT)
   public ResponseEntity<Tenant> updateTenant(
       @NotNull @PathVariable("tenantId") UUID tenantId,
       @Valid @RequestBody TenantUpdate tenantUpdate) {
@@ -114,7 +117,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_READ_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_READ_SETTINGS)
   public ResponseEntity<TenantSettings> getTenantSettings(
       @NotNull @PathVariable("tenantId") UUID tenantId) {
     TenantSettings settings = tenantsService.getTenantSettings(tenantId);
@@ -122,7 +125,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_MANAGE)
+  @RequiresPermission(Permission.Actions.TENANT_MANAGE)
   public ResponseEntity<TenantSettings> replaceTenantSettings(
       @NotNull @PathVariable("tenantId") UUID tenantId,
       @Valid @RequestBody TenantSettings tenantSettings) {
@@ -131,7 +134,7 @@ public class TenantsController implements TenantsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_MANAGE)
+  @RequiresPermission(Permission.Actions.TENANT_MANAGE)
   public ResponseEntity<TenantSettings> updateTenantSettings(
       @NotNull @PathVariable("tenantId") UUID tenantId,
       @Valid @RequestBody TenantSettings tenantSettings) {

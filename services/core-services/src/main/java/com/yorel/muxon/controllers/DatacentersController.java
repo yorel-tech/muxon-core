@@ -35,6 +35,8 @@ import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.PublicIpPool;
 import com.yorel.muxon.api.model.PublicIpPoolCreate;
 import com.yorel.muxon.api.model.StorageClassValidationResult;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.DatacenterNetworkCapabilitiesEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
@@ -68,30 +70,35 @@ public class DatacentersController implements DatacentersApi {
   @Autowired private DatacenterNetworkCapabilitiesService capabilitiesService;
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<Datacenter> createDatacenter(DatacenterCreate datacenterCreate) {
     Datacenter datacenter = datacentersService.createDatacenter(datacenterCreate);
     return ResponseEntity.status(201).body(datacenter);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<Void> deleteDatacenter(UUID datacenterId) {
     datacentersService.deleteDatacenter(datacenterId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<Datacenter> getDatacenter(UUID datacenterId) {
     Datacenter datacenter = datacentersService.getDatacenter(datacenterId);
     return ResponseEntity.ok(datacenter);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<DatacenterSettings> getDatacenterSettings(UUID datacenterId) {
     DatacenterSettings settings = datacentersService.getDatacenterSettings(datacenterId);
     return ResponseEntity.ok(settings);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<DatacenterList> listDatacenters(
       Integer page, Integer perPage, ProviderType providerType) {
     DatacenterList datacenterList = datacentersService.listDatacenters(page, perPage, providerType);
@@ -99,6 +106,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_EDIT)
   public ResponseEntity<Datacenter> replaceDatacenter(
       UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     Datacenter datacenter = datacentersService.replaceDatacenter(datacenterId, datacenterUpdate);
@@ -106,6 +114,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_EDIT)
   public ResponseEntity<DatacenterSettings> replaceDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterSettings settings =
@@ -114,6 +123,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_EDIT)
   public ResponseEntity<Datacenter> updateDatacenter(
       UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     Datacenter datacenter = datacentersService.updateDatacenter(datacenterId, datacenterUpdate);
@@ -121,6 +131,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_EDIT)
   public ResponseEntity<DatacenterSettings> updateDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterSettings settings =
@@ -137,6 +148,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<java.util.List<String>> getDatacenterStorageClasses(UUID datacenterId) {
     java.util.List<String> storageClasses =
         datacentersService.getAvailableStorageClasses(datacenterId);
@@ -144,6 +156,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<StorageClassValidationResult> validateDatacenterStorageClasses(
       UUID datacenterId, java.util.List<String> requestBody) {
     StorageClassValidationResult result =
@@ -154,6 +167,7 @@ public class DatacentersController implements DatacentersApi {
   // ── Fabric networks ──────────────────────────────────────────────────────
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<List<FabricNetwork>> listFabricNetworks(UUID datacenterId) {
     return ResponseEntity.ok(
         fabricNetworksService.listByDatacenter(datacenterId).stream()
@@ -162,6 +176,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.FABRIC_NETWORK_MANAGE)
   public ResponseEntity<FabricNetwork> createFabricNetwork(
       UUID datacenterId, FabricNetworkCreate create) {
     FabricNetworkEntity entity =
@@ -198,11 +213,13 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<FabricNetwork> getFabricNetwork(UUID datacenterId, UUID fabricNetworkId) {
     return ResponseEntity.ok(toFabricNetwork(fabricNetworksService.getById(fabricNetworkId)));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.FABRIC_NETWORK_MANAGE)
   public ResponseEntity<Void> deleteFabricNetwork(UUID datacenterId, UUID fabricNetworkId) {
     fabricNetworksService.delete(fabricNetworkId);
     return ResponseEntity.noContent().build();
@@ -211,6 +228,7 @@ public class DatacentersController implements DatacentersApi {
   // ── Public IP pools ──────────────────────────────────────────────────────
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<List<PublicIpPool>> listPublicIpPools(UUID datacenterId) {
     return ResponseEntity.ok(
         publicIpPoolsService.listByDatacenter(datacenterId).stream()
@@ -219,6 +237,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PUBLIC_IP_POOL_MANAGE)
   public ResponseEntity<PublicIpPool> createPublicIpPool(
       UUID datacenterId, PublicIpPoolCreate create) {
     PublicIpPoolEntity entity =
@@ -228,11 +247,13 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<PublicIpPool> getPublicIpPool(UUID datacenterId, UUID poolId) {
     return ResponseEntity.ok(toPublicIpPool(publicIpPoolsService.getById(poolId)));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PUBLIC_IP_POOL_MANAGE)
   public ResponseEntity<Void> deletePublicIpPool(UUID datacenterId, UUID poolId) {
     publicIpPoolsService.delete(poolId);
     return ResponseEntity.noContent().build();
@@ -241,6 +262,7 @@ public class DatacentersController implements DatacentersApi {
   // ── Network edge nodes ───────────────────────────────────────────────────
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<List<NetworkEdgeNode>> listNetworkEdgeNodes(UUID datacenterId) {
     return ResponseEntity.ok(
         edgeNodesService.listByDatacenter(datacenterId).stream()
@@ -249,6 +271,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NETWORK_EDGE_NODE_MANAGE)
   public ResponseEntity<NetworkEdgeNode> createNetworkEdgeNode(
       UUID datacenterId, NetworkEdgeNodeCreate create) {
     NetworkEdgeNodeEntity entity =
@@ -262,11 +285,13 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<NetworkEdgeNode> getNetworkEdgeNode(UUID datacenterId, UUID nodeId) {
     return ResponseEntity.ok(toNetworkEdgeNode(edgeNodesService.getById(nodeId)));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NETWORK_EDGE_NODE_MANAGE)
   public ResponseEntity<NetworkEdgeNode> updateNetworkEdgeNode(
       UUID datacenterId, UUID nodeId, NetworkEdgeNodeCreate create) {
     NetworkEdgeNodeEntity.NetworkEdgeNodeType type =
@@ -279,6 +304,7 @@ public class DatacentersController implements DatacentersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NETWORK_EDGE_NODE_MANAGE)
   public ResponseEntity<Void> deleteNetworkEdgeNode(UUID datacenterId, UUID nodeId) {
     edgeNodesService.deactivate(nodeId);
     return ResponseEntity.noContent().build();
@@ -287,12 +313,14 @@ public class DatacentersController implements DatacentersApi {
   // ── Network capabilities ─────────────────────────────────────────────────
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<DatacenterNetworkCapabilities> getDatacenterNetworkCapabilities(
       UUID datacenterId) {
     return ResponseEntity.ok(toCapabilities(capabilitiesService.getByDatacenterId(datacenterId)));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_NETWORK_CAPABILITIES_MANAGE)
   public ResponseEntity<DatacenterNetworkCapabilities> updateDatacenterNetworkCapabilities(
       UUID datacenterId, DatacenterNetworkCapabilities body) {
     DatacenterNetworkCapabilitiesEntity entity =

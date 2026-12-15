@@ -15,12 +15,13 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.providers.proxmox.ProxmoxReadinessReport;
 import com.yorel.muxon.services.ProxmoxFabricReadinessService;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,7 +44,7 @@ public class ProxmoxFabricReadinessController {
 
   /** Evaluate Proxmox fabric readiness without mutating provider state. */
   @GetMapping("/proxmox-readiness")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
   public ResponseEntity<ProxmoxReadinessReport> getProxmoxReadiness(
       @PathVariable UUID datacenterId, @PathVariable UUID fabricNetworkId) {
     return ResponseEntity.ok(readinessService.checkReadiness(datacenterId, fabricNetworkId));

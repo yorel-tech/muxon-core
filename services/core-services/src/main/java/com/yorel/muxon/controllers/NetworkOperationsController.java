@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.NetworkOperationsService;
 import com.yorel.muxon.services.NetworkOperationsService.OperationView;
 import com.yorel.muxon.services.NetworkReconcileJob;
@@ -22,7 +24,6 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -39,14 +40,14 @@ public class NetworkOperationsController {
   @Autowired private NetworkReconcileJob reconcileJob;
 
   @GetMapping
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.NETWORK_OPERATION_READ)
   public ResponseEntity<Diagnostics> list(@PathVariable UUID providerId) {
     return ResponseEntity.ok(
         new Diagnostics(providerId, operations.reconciliationStatus(), operations.history()));
   }
 
   @PostMapping("/reconcile")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.NETWORK_OPERATION_RECONCILE)
   public ResponseEntity<ReconcileResult> reconcile(@PathVariable UUID providerId) {
     boolean started = reconcileJob.onDemand(providerId);
     return ResponseEntity.ok(new ReconcileResult(providerId, started));

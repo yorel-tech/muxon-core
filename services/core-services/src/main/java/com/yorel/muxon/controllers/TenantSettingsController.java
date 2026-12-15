@@ -42,27 +42,27 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Autowired private SystemSettingsService settingsService;
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<AppearanceSettings> getTenantAppearanceSettings(
       @PathVariable UUID tenantId) {
     return ResponseEntity.ok(settingsService.getAppearanceSettings(tenantId));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<GeneralSettings> getTenantGeneralSettings(@PathVariable UUID tenantId) {
     return ResponseEntity.ok(settingsService.getGeneralSettings(tenantId));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasNotificationSettings> getTenantNotificationSettings(
       @PathVariable UUID tenantId) {
     return ResponseEntity.ok(settingsService.getNotificationSettings(tenantId));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SecuritySettings> getTenantSecuritySettings(@PathVariable UUID tenantId) {
     return ResponseEntity.ok(settingsService.getSecuritySettings(tenantId));
   }
@@ -71,13 +71,13 @@ public class TenantSettingsController implements TenantSettingsApi {
    * Get IdP settings for a tenant. Returns system IdP settings with masked secrets (read-only).
    * Tenants cannot modify IdP settings.
    */
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasIdpSettings> getTenantIdpSettings(@PathVariable UUID tenantId) {
     return ResponseEntity.ok(settingsService.getIdpSettings(tenantId));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<AppearanceSettings> patchTenantAppearanceSettings(
       @PathVariable UUID tenantId, @Valid @RequestBody AppearanceSettings appearanceSettings) {
     return ResponseEntity.ok(
@@ -85,14 +85,14 @@ public class TenantSettingsController implements TenantSettingsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<GeneralSettings> patchTenantGeneralSettings(
       @PathVariable UUID tenantId, @Valid @RequestBody GeneralSettings generalSettings) {
     return ResponseEntity.ok(settingsService.updateGeneralSettings(tenantId, generalSettings));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasNotificationSettings> patchTenantNotificationSettings(
       @PathVariable UUID tenantId,
       @Valid @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
@@ -101,14 +101,14 @@ public class TenantSettingsController implements TenantSettingsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SecuritySettings> patchTenantSecuritySettings(
       @PathVariable UUID tenantId, @Valid @RequestBody SecuritySettings securitySettings) {
     return ResponseEntity.ok(settingsService.updateSecuritySettings(tenantId, securitySettings));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<AppearanceSettings> updateTenantAppearanceSettings(
       @PathVariable UUID tenantId, @Valid @RequestBody AppearanceSettings appearanceSettings) {
     return ResponseEntity.ok(
@@ -116,14 +116,14 @@ public class TenantSettingsController implements TenantSettingsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<GeneralSettings> updateTenantGeneralSettings(
       @PathVariable UUID tenantId, @Valid @RequestBody GeneralSettings generalSettings) {
     return ResponseEntity.ok(settingsService.updateGeneralSettings(tenantId, generalSettings));
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasNotificationSettings> updateTenantNotificationSettings(
       @PathVariable UUID tenantId,
       @Valid @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
@@ -132,7 +132,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.TENANT_SETTINGS)
+  @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SecuritySettings> updateTenantSecuritySettings(
       @PathVariable UUID tenantId, @Valid @RequestBody SecuritySettings securitySettings) {
     return ResponseEntity.ok(settingsService.updateSecuritySettings(tenantId, securitySettings));

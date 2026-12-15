@@ -35,7 +35,7 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   @Autowired private TenantDatacenterGrantService tenantDatacenterGrantService;
 
   @Override
-  @RequiresPermission(Permission.DATACENTER_MANAGE)
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<TenantDatacenterGrant> createTenantDatacenterGrant(
       UUID tenantId,
       TenantDatacenterGrantCreate tenantDatacenterGrantCreate,
@@ -48,14 +48,17 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.DATACENTER_MANAGE)
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<Void> deleteTenantDatacenterGrant(UUID tenantId, UUID datacenterId) {
     tenantDatacenterGrantService.deleteTenantDatacenterGrant(tenantId, datacenterId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
-  @RequiresAnyPermission({Permission.DATACENTER_READ, Permission.TENANT_DATACENTER_READ})
+  @RequiresAnyPermission({
+    Permission.Actions.DATACENTER_READ,
+    Permission.Actions.TENANT_DATACENTER_READ
+  })
   public ResponseEntity<GetTenantDatacenterEffective200Response> getTenantDatacenterEffective(
       UUID tenantId, UUID datacenterId) {
     GetTenantDatacenterEffective200Response response =
@@ -64,7 +67,10 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresAnyPermission({Permission.DATACENTER_READ, Permission.TENANT_DATACENTER_READ})
+  @RequiresAnyPermission({
+    Permission.Actions.DATACENTER_READ,
+    Permission.Actions.TENANT_DATACENTER_READ
+  })
   public ResponseEntity<TenantDatacenterGrant> getTenantDatacenterGrant(
       UUID tenantId, UUID datacenterId) {
     TenantDatacenterGrant grant =
@@ -73,7 +79,10 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresAnyPermission({Permission.DATACENTER_READ, Permission.TENANT_DATACENTER_READ})
+  @RequiresAnyPermission({
+    Permission.Actions.DATACENTER_READ,
+    Permission.Actions.TENANT_DATACENTER_READ
+  })
   public ResponseEntity<TenantDatacenterGrantList> listTenantDatacenters(
       UUID tenantId, Integer page, Integer perPage) {
     TenantDatacenterGrantList list =
@@ -82,7 +91,7 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.DATACENTER_MANAGE)
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<TenantDatacenterGrant> replaceTenantDatacenterGrant(
       UUID tenantId, UUID datacenterId, TenantDatacenterGrant tenantDatacenterGrant) {
     TenantDatacenterGrant grant =
@@ -92,7 +101,7 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.DATACENTER_MANAGE)
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
   public ResponseEntity<TenantDatacenterGrant> updateTenantDatacenterGrant(
       UUID tenantId, UUID datacenterId, TenantDatacenterGrant tenantDatacenterGrant) {
     TenantDatacenterGrant grant =
@@ -102,7 +111,10 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresAnyPermission({Permission.DATACENTER_READ, Permission.TENANT_DATACENTER_READ})
+  @RequiresAnyPermission({
+    Permission.Actions.DATACENTER_READ,
+    Permission.Actions.TENANT_DATACENTER_READ
+  })
   public ResponseEntity<java.util.List<String>> getTenantStorageClasses(
       UUID tenantId, UUID datacenterId) {
     java.util.List<String> storageClasses =
@@ -111,7 +123,10 @@ public class TenantDatacentersController implements TenantDatacentersApi {
   }
 
   @Override
-  @RequiresAnyPermission({Permission.DATACENTER_READ, Permission.TENANT_DATACENTER_READ})
+  @RequiresAnyPermission({
+    Permission.Actions.DATACENTER_READ,
+    Permission.Actions.TENANT_DATACENTER_READ
+  })
   public ResponseEntity<java.util.Map<String, com.yorel.muxon.api.model.StorageUsage>>
       getTenantStorageUsage(UUID tenantId, UUID datacenterId) {
     java.util.Map<String, com.yorel.muxon.api.model.StorageUsage> usage =

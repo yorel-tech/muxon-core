@@ -16,142 +16,149 @@
 package com.yorel.muxon.auth;
 
 import com.yorel.muxon.common.UuidUtils;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
+/**
+ * Built-in roles and their permissions.
+ *
+ * <p>{@code system:admin} holds every available action in the {@link PermissionRegistry}, and
+ * {@code tenant:admin} every available tenant-scoped action, so actions added later by core, the
+ * enterprise edition or plugins are covered without editing this class. The workload roles have
+ * fixed action lists.
+ */
 @Component
 public class RoleRegistry {
   // Keep stable across releases; used only for deterministic role IDs.
   private static final UUID ROLE_NAMESPACE =
       UUID.fromString("696e6672-6f6e-636f-7265-222222222222");
 
+  public static final String SYSTEM_ADMIN = "system:admin";
+  public static final String TENANT_ADMIN = "tenant:admin";
+  public static final String WORKLOAD_OPERATOR = "workload:operator";
+  public static final String WORKLOAD_USER = "workload:user";
+
   public record Role(
       UUID id, String name, String description, String scopeType, boolean immutable) {}
 
-  private static final Map<String, RoleDefinition> ROLES_BY_NAME;
+  private static final Map<String, Role> ROLES_BY_NAME;
+  private static final Map<String, List<Permission>> FIXED_PERMISSIONS;
 
   static {
-    Map<String, RoleDefinition> m = new LinkedHashMap<>();
+    Map<String, Role> roles = new LinkedHashMap<>();
+    roles.put(SYSTEM_ADMIN, role(SYSTEM_ADMIN, "Platform Administrator", "system"));
+    roles.put(TENANT_ADMIN, role(TENANT_ADMIN, "Tenant Administrator", "tenant_global"));
+    roles.put(WORKLOAD_OPERATOR, role(WORKLOAD_OPERATOR, "Workload Operator", "tenant_global"));
+    roles.put(WORKLOAD_USER, role(WORKLOAD_USER, "Workload User", "tenant_global"));
+    ROLES_BY_NAME = Collections.unmodifiableMap(roles);
 
-    // Mirrors the OSS built-in roles that were previously seeded in V202604150701__rbac.sql.
-    m.put(
-        "system:admin",
-        new RoleDefinition(
-            role("system:admin", "Platform Administrator", "system", true),
-            concat(
-                // all SYSTEM-scoped permissions
-                permissionsWithScope(Permission.Scope.SYSTEM),
-                // plus specific cross-scope actions from the legacy seed
-                List.of(
-                    Permission.VM_CREATE,
-                    Permission.VM_READ,
-                    Permission.VM_EDIT,
-                    Permission.VM_MANAGE,
-                    Permission.VM_CONSOLE,
-                    Permission.VM_DELETE,
-                    Permission.COMPUTE_PROFILE_CREATE,
-                    Permission.COMPUTE_PROFILE_READ,
-                    Permission.COMPUTE_PROFILE_EDIT,
-                    Permission.COMPUTE_PROFILE_MANAGE,
-                    Permission.TENANT_ROLE_READ,
-                    Permission.TENANT_ROLE_EDIT,
-                    Permission.TENANT_ROLE_MANAGE,
-                    Permission.CONTENT_LIBRARY_READ,
-                    Permission.CONTENT_LIBRARY_WRITE,
-                    Permission.CONTENT_LIBRARY_PUBLISH_TEMPLATE,
-                    Permission.TENANT_READ_SETTINGS,
-                    Permission.TENANT_DATACENTER_READ,
-                    Permission.SYSTEM_USER_READ,
-                    Permission.SYSTEM_USER_EDIT,
-                    Permission.SYSTEM_USER_MANAGE))));
-
-    m.put(
-        "tenant:admin",
-        new RoleDefinition(
-            role("tenant:admin", "Tenant Administrator", "tenant_global", true),
-            concat(
-                permissionsWithScope(Permission.Scope.TENANT),
-                List.of(
-                    Permission.TENANT_DATACENTER_READ,
-                    Permission.CONTENT_LIBRARY_READ,
-                    Permission.CONTENT_LIBRARY_WRITE,
-                    Permission.CONTENT_LIBRARY_PUBLISH_TEMPLATE))));
-
-    m.put(
-        "workload:operator",
-        new RoleDefinition(
-            role("workload:operator", "Workload Operator", "tenant_global", true),
-            List.of(
-                Permission.VM_CREATE,
-                Permission.VM_MANAGE,
-                Permission.VM_EDIT,
-                Permission.VM_READ,
-                Permission.VM_CONSOLE,
-                Permission.COMPUTE_PROFILE_READ,
-                Permission.COMPUTE_PROFILE_EDIT,
-                Permission.CONTENT_LIBRARY_READ)));
-
-    m.put(
-        "workload:user",
-        new RoleDefinition(
-            role("workload:user", "Workload User", "tenant_global", true),
-            List.of(
-                Permission.VM_READ,
-                Permission.VM_CONSOLE,
-                Permission.COMPUTE_PROFILE_READ,
-                Permission.CONTENT_LIBRARY_READ)));
-
-    ROLES_BY_NAME = Collections.unmodifiableMap(m);
+    Map<String, List<Permission>> fixed = new LinkedHashMap<>();
+    fixed.put(
+        WORKLOAD_OPERATOR,
+        List.of(
+            Permission.VM_CREATE,
+            Permission.VM_MANAGE,
+            Permission.VM_EDIT,
+            Permission.VM_READ,
+            Permission.VM_CONSOLE,
+            Permission.COMPUTE_PROFILE_READ,
+            Permission.COMPUTE_PROFILE_EDIT,
+            Permission.CONTENT_LIBRARY_READ,
+            Permission.VPC_READ,
+            Permission.STACK_READ,
+            Permission.STACK_EDIT,
+            Permission.STACK_MANAGE));
+    fixed.put(
+        WORKLOAD_USER,
+        List.of(
+            Permission.VM_READ,
+            Permission.VM_CONSOLE,
+            Permission.COMPUTE_PROFILE_READ,
+            Permission.CONTENT_LIBRARY_READ,
+            Permission.VPC_READ,
+            Permission.STACK_READ));
+    FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
 
-  private record RoleDefinition(Role role, List<Permission> permissions) {}
+  private final PermissionRegistry permissionRegistry;
 
-  private static Role role(String name, String description, String scopeType, boolean immutable) {
+  /** Uses a registry holding only the core actions. */
+  public RoleRegistry() {
+    this(PermissionRegistry.coreOnly());
+  }
+
+  @org.springframework.beans.factory.annotation.Autowired
+  public RoleRegistry(PermissionRegistry permissionRegistry) {
+    this.permissionRegistry = Objects.requireNonNull(permissionRegistry);
+  }
+
+  private static Role role(String name, String description, String scopeType) {
     return new Role(
-        UuidUtils.generateUuid5(ROLE_NAMESPACE, name), name, description, scopeType, immutable);
+        UuidUtils.generateUuid5(ROLE_NAMESPACE, name), name, description, scopeType, true);
   }
 
-  private static List<Permission> permissionsWithScope(Permission.Scope scope) {
-    return Arrays.stream(Permission.values())
-        .filter(p -> p.getScope() == scope)
-        .collect(Collectors.toList());
-  }
-
-  private static List<Permission> concat(List<Permission> a, List<Permission> b) {
-    ArrayList<Permission> out = new ArrayList<>(a.size() + b.size());
-    out.addAll(a);
-    out.addAll(b);
-    return out;
+  private static boolean isTenantScope(Permission.Scope scope) {
+    return scope == Permission.Scope.TENANT || scope == Permission.Scope.TENANT_GLOBAL;
   }
 
   public List<Role> getRoles() {
-    return ROLES_BY_NAME.values().stream().map(RoleDefinition::role).toList();
+    return List.copyOf(ROLES_BY_NAME.values());
   }
 
   public Role getRoleByName(String roleName) {
-    RoleDefinition def = ROLES_BY_NAME.get(roleName);
-    return def == null ? null : def.role();
+    return ROLES_BY_NAME.get(roleName);
   }
 
+  /** Core permissions of a built-in role (actions contributed by other sources are excluded). */
   public List<Permission> getPermissionsForRole(String roleName) {
-    RoleDefinition def = ROLES_BY_NAME.get(roleName);
-    return def == null ? List.of() : def.permissions();
+    if (roleName == null) {
+      return List.of();
+    }
+    return switch (roleName) {
+      case SYSTEM_ADMIN -> List.of(Permission.values());
+      case TENANT_ADMIN ->
+          java.util.Arrays.stream(Permission.values())
+              .filter(p -> isTenantScope(p.getScope()))
+              .toList();
+      default -> FIXED_PERMISSIONS.getOrDefault(roleName, List.of());
+    };
+  }
+
+  /**
+   * All available actions of a built-in role, including enterprise and plugin actions for the admin
+   * roles. Returns an empty set for names that are not built-in roles.
+   */
+  public Set<String> getActionsForRole(String roleName) {
+    if (roleName == null) {
+      return Set.of();
+    }
+    return switch (roleName) {
+      case SYSTEM_ADMIN -> permissionRegistry.availableActions();
+      case TENANT_ADMIN ->
+          permissionRegistry.all().stream()
+              .filter(d -> isTenantScope(d.scope()))
+              .map(PermissionDefinition::action)
+              .filter(permissionRegistry::isAvailable)
+              .collect(Collectors.toUnmodifiableSet());
+      default ->
+          FIXED_PERMISSIONS.getOrDefault(roleName, List.of()).stream()
+              .map(Permission::getAction)
+              .collect(Collectors.toUnmodifiableSet());
+    };
   }
 
   public Map<String, Map<String, Boolean>> getCapabilitiesForRoles(Collection<String> roleNames) {
     Set<String> actions =
         roleNames.stream()
-            .flatMap(rn -> getPermissionsForRole(rn).stream())
-            .map(Permission::getAction)
+            .flatMap(rn -> getActionsForRole(rn).stream())
             .collect(Collectors.toSet());
 
     return capabilitiesFromActions(actions);
@@ -166,7 +173,8 @@ public class RoleRegistry {
     return false;
   }
 
-  private static Map<String, Map<String, Boolean>> capabilitiesFromActions(Set<String> actions) {
+  /** Capability buckets the web console uses to show or hide controls. */
+  public static Map<String, Map<String, Boolean>> capabilitiesFromActions(Set<String> actions) {
     Map<String, Map<String, Boolean>> out = new LinkedHashMap<>();
 
     out.put(
@@ -194,14 +202,25 @@ public class RoleRegistry {
             "delete", false,
             "view", false));
 
-    // Reserved / best-effort mapping.
     out.put(
         "network",
         Map.of(
-            "create", false,
+            "view", actions.contains("vpc:read"),
+            "create", actions.contains("vpc:manage"),
+            "update", any(actions, "vpc:edit", "network:edit"),
+            "delete", actions.contains("vpc:manage"),
+            "editContents", actions.contains("network:edit"),
+            "manageSubnetAccess", actions.contains("subnet_rbac:manage"),
             "attach", actions.contains("vm:manage"),
-            "detach", actions.contains("vm:manage"),
-            "view", actions.contains("vm:read")));
+            "detach", actions.contains("vm:manage")));
+
+    out.put(
+        "stack",
+        Map.of(
+            "view", actions.contains("stack:read"),
+            "create", actions.contains("stack:manage"),
+            "update", actions.contains("stack:edit"),
+            "delete", actions.contains("stack:manage")));
 
     out.put(
         "storage",

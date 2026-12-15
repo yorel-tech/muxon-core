@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.LoadBalancerEntity;
 import com.yorel.muxon.db.model.LoadBalancerEntity.LbScheme;
 import com.yorel.muxon.services.LoadBalancersService;
@@ -38,12 +40,14 @@ public class LoadBalancersController {
   @Autowired private LoadBalancersService loadBalancersService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<LoadBalancerEntity>> listLoadBalancers(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return ResponseEntity.ok(loadBalancersService.listByVpc(vpcId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<LoadBalancerEntity> createLoadBalancer(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -60,12 +64,14 @@ public class LoadBalancersController {
   }
 
   @GetMapping("/{loadBalancerId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<LoadBalancerEntity> getLoadBalancer(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
     return ResponseEntity.ok(loadBalancersService.getById(loadBalancerId));
   }
 
   @DeleteMapping("/{loadBalancerId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteLoadBalancer(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
     loadBalancersService.delete(loadBalancerId);

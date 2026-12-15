@@ -51,6 +51,8 @@ components:
           $ref: "#/components/schemas/ContainerCapabilities"
         network:
           $ref: "#/components/schemas/NetworkCapabilities"
+        stack:
+          $ref: "#/components/schemas/StackCapabilities"
         storage:
           $ref: "#/components/schemas/UserRbacStorageCapabilities"
         project:
@@ -85,10 +87,42 @@ components:
     NetworkCapabilities:
       type: object
       properties:
-        create: { type: boolean }
+        view:
+          type: boolean
+          description: Read VPCs and their contents (vpc:read).
+        create:
+          type: boolean
+          description: Create VPCs (vpc:manage).
+        update:
+          type: boolean
+          description: Update VPCs or their contents (vpc:edit or network:edit).
+        delete:
+          type: boolean
+          description: Delete VPCs (vpc:manage).
+        editContents:
+          type: boolean
+          description: Create, update and delete subnets, route tables, security groups, gateways, floating IPs and load balancers (network:edit).
+        manageSubnetAccess:
+          type: boolean
+          description: Manage subnet access bindings (subnet_rbac:manage).
         attach: { type: boolean }
         detach: { type: boolean }
-        view: { type: boolean }
+
+    StackCapabilities:
+      type: object
+      properties:
+        view:
+          type: boolean
+          description: Read stacks (stack:read).
+        create:
+          type: boolean
+          description: Create stacks (stack:manage).
+        update:
+          type: boolean
+          description: Update stacks (stack:edit).
+        delete:
+          type: boolean
+          description: Delete stacks (stack:manage).
 
     UserRbacStorageCapabilities:
       type: object

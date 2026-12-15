@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.IpamPrefixDelegationEntity;
 import com.yorel.muxon.services.IpamPrefixDelegationService;
 import java.util.List;
@@ -37,12 +39,14 @@ public class IpamPrefixDelegationController {
   @Autowired private IpamPrefixDelegationService delegationService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<IpamPrefixDelegationEntity>> listDelegations(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
     return ResponseEntity.ok(delegationService.listBySubnet(subnetId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.IPAM_MANAGE)
   public ResponseEntity<IpamPrefixDelegationEntity> createDelegation(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -56,6 +60,7 @@ public class IpamPrefixDelegationController {
   }
 
   @DeleteMapping("/{delegationId}")
+  @RequiresPermission(Permission.Actions.IPAM_MANAGE)
   public ResponseEntity<Void> releaseDelegation(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,

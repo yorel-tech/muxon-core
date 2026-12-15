@@ -50,7 +50,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> createPlatformContentItem(
       UUID libraryId, ContentItemCreate contentItemCreate) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -58,7 +58,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> createTenantContentItem(
       UUID tenantId, UUID libraryId, ContentItemCreate contentItemCreate) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
@@ -66,7 +66,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> deletePlatformContentItem(UUID libraryId, UUID itemId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
     contentItemService.deleteInLibrary(libraryId, itemId);
@@ -74,7 +74,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> deleteTenantContentItem(UUID tenantId, UUID libraryId, UUID itemId) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
     contentItemService.deleteInLibrary(libraryId, itemId);
@@ -82,7 +82,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemDownloadLink> downloadPlatformContentItem(
       UUID libraryId, UUID itemId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -91,7 +91,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemDownloadLink> downloadTenantContentItem(
       UUID tenantId, UUID libraryId, UUID itemId) {
     contentLibraryService.requireReadAccess(tenantId, libraryId);
@@ -100,7 +100,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItemUploadSession> initiatePlatformContentItemUpload(
       UUID libraryId, UUID itemId, ContentItemUploadInitiate contentItemUploadInitiate) {
     return ResponseEntity.status(201)
@@ -110,14 +110,14 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItemUploadSession> getPlatformContentItemUploadSession(
       UUID libraryId, UUID itemId, UUID uploadId) {
     return ResponseEntity.ok(contentItemUploadService.getPlatform(libraryId, itemId, uploadId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> putPlatformContentItemUploadChunk(
       UUID libraryId, UUID itemId, UUID uploadId, String contentRange, Resource body) {
     int status =
@@ -126,7 +126,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> completePlatformContentItemUpload(
       UUID libraryId, UUID itemId, UUID uploadId) {
     contentItemUploadService.completePlatform(libraryId, itemId, uploadId);
@@ -134,7 +134,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItemUploadSession> initiateTenantContentItemUpload(
       UUID tenantId,
       UUID libraryId,
@@ -147,7 +147,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItemUploadSession> getTenantContentItemUploadSession(
       UUID tenantId, UUID libraryId, UUID itemId, UUID uploadId) {
     return ResponseEntity.ok(
@@ -155,7 +155,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> putTenantContentItemUploadChunk(
       UUID tenantId,
       UUID libraryId,
@@ -170,7 +170,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> completeTenantContentItemUpload(
       UUID tenantId, UUID libraryId, UUID itemId, UUID uploadId) {
     contentItemUploadService.completeTenant(tenantId, libraryId, itemId, uploadId);
@@ -178,6 +178,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItem> getPlatformContentItem(UUID libraryId, UUID itemId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
     contentItemService.assertItemInLibrary(libraryId, itemId);
@@ -185,7 +186,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItem> getTenantContentItem(
       UUID tenantId, UUID libraryId, UUID itemId) {
     contentLibraryService.requireReadAccess(tenantId, libraryId);
@@ -194,7 +195,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemList> listPlatformContentItemsByLibrary(
       UUID libraryId, Integer page, Integer perPage) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -202,7 +203,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemList> listTenantContentItemsByLibrary(
       UUID tenantId, UUID libraryId, Integer page, Integer perPage) {
     contentLibraryService.requireReadAccess(tenantId, libraryId);
@@ -210,7 +211,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> replacePlatformContentItem(
       UUID libraryId, UUID itemId, ContentItemUpdate contentItemUpdate) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -219,7 +220,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> replaceTenantContentItem(
       UUID tenantId, UUID libraryId, UUID itemId, ContentItemUpdate contentItemUpdate) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
@@ -228,7 +229,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> updatePlatformContentItem(
       UUID libraryId, UUID itemId, ContentItemUpdate contentItemUpdate) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -237,7 +238,7 @@ public class ContentItemsController implements ContentItemsApi {
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentItem> updateTenantContentItem(
       UUID tenantId, UUID libraryId, UUID itemId, ContentItemUpdate contentItemUpdate) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);

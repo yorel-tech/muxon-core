@@ -21,6 +21,8 @@ import com.yorel.muxon.api.model.NodeCreate;
 import com.yorel.muxon.api.model.NodeList;
 import com.yorel.muxon.api.model.NodeProviderType;
 import com.yorel.muxon.api.model.NodeUpdate;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.NodesService;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,12 +36,14 @@ public class NodesController implements NodesApi {
   @Autowired private NodesService nodesService;
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_READ)
   public ResponseEntity<Node> getNode(UUID providerId, UUID nodeId) {
     Node node = nodesService.getNode(nodeId);
     return ResponseEntity.ok(node);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_READ)
   public ResponseEntity<NodeList> listNodes(
       UUID providerId,
       Integer page,
@@ -54,18 +58,21 @@ public class NodesController implements NodesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_MANAGE)
   public ResponseEntity<Node> createNode(UUID providerId, NodeCreate nodeCreate) {
     Node node = nodesService.createNode(providerId, nodeCreate);
     return new ResponseEntity<>(node, HttpStatus.CREATED);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_EDIT)
   public ResponseEntity<Node> updateNode(UUID providerId, UUID nodeId, NodeUpdate nodeUpdate) {
     Node node = nodesService.updateNode(nodeId, nodeUpdate);
     return ResponseEntity.ok(node);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_MANAGE)
   public ResponseEntity<Void> deleteNode(UUID providerId, UUID nodeId) {
     nodesService.deleteNode(nodeId);
     return ResponseEntity.noContent().build();

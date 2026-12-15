@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
 import com.yorel.muxon.services.storage.ProviderStorageDiscoveryService;
 import java.util.HashMap;
@@ -55,6 +57,7 @@ public class ProviderStorageController {
    * @return list of provider storage
    */
   @GetMapping("/provider/{providerId}")
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_READ)
   public ResponseEntity<List<ProviderStorageEntity>> getStorageByProvider(
       @PathVariable UUID providerId) {
     log.debug("Getting storage for provider {}", providerId);
@@ -69,6 +72,7 @@ public class ProviderStorageController {
    * @return list of enabled provider storage
    */
   @GetMapping("/provider/{providerId}/enabled")
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_READ)
   public ResponseEntity<List<ProviderStorageEntity>> getEnabledStorageByProvider(
       @PathVariable UUID providerId) {
     log.debug("Getting enabled storage for provider {}", providerId);
@@ -78,6 +82,7 @@ public class ProviderStorageController {
 
   /** Trigger storage discovery and sync for a provider (async; returns task id). */
   @PostMapping("/provider/{providerId}/sync")
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_EDIT)
   public ResponseEntity<Map<String, Object>> syncProviderStorage(@PathVariable UUID providerId) {
     log.info("Triggering storage sync for provider {}", providerId);
 
@@ -108,6 +113,7 @@ public class ProviderStorageController {
 
   /** Trigger storage discovery for all supported providers (async; one task per provider). */
   @PostMapping("/sync-all")
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_EDIT)
   public ResponseEntity<Map<String, Object>> syncAllProviders() {
     log.info("Triggering storage sync for all providers");
 

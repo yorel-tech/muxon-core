@@ -15,13 +15,25 @@
  */
 package com.yorel.muxon.auth;
 
+import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
-@Target({ElementType.METHOD})
+/**
+ * Requires the caller to hold the given permission action (for example {@code "vm:create"}). Use
+ * the constants in {@code Permission.Actions} for core actions.
+ *
+ * <p>Every handler under {@code /api/v1} must carry exactly one authorization marker: {@link
+ * RequiresPermission}, {@link RequiresAnyPermission}, {@link AuthenticatedOnly} or {@link
+ * PublicEndpoint}. A method-level marker replaces a class-level one. Handlers without a marker are
+ * denied.
+ */
+@Documented
+@Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface RequiresPermission {
-  Permission value(); // e.g. Permission.VM_READ
+  /** Permission action string, e.g. {@code Permission.Actions.VM_READ}. */
+  String value();
 }

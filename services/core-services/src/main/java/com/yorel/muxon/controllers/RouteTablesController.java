@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.RouteTableEntity;
 import com.yorel.muxon.db.model.RouteTableEntryEntity;
 import com.yorel.muxon.db.model.RouteTableEntryEntity.RouteTargetType;
@@ -39,12 +41,14 @@ public class RouteTablesController {
   @Autowired private RouteTablesService routeTablesService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<RouteTableEntity>> listRouteTables(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return ResponseEntity.ok(routeTablesService.listByVpc(vpcId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<RouteTableEntity> createRouteTable(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -54,12 +58,14 @@ public class RouteTablesController {
   }
 
   @GetMapping("/{routeTableId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<RouteTableEntity> getRouteTable(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
     return ResponseEntity.ok(routeTablesService.getById(routeTableId));
   }
 
   @DeleteMapping("/{routeTableId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteRouteTable(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
     routeTablesService.delete(routeTableId);
@@ -67,12 +73,14 @@ public class RouteTablesController {
   }
 
   @GetMapping("/{routeTableId}/entries")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<RouteTableEntryEntity>> listEntries(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
     return ResponseEntity.ok(routeTablesService.listEntries(routeTableId));
   }
 
   @PostMapping("/{routeTableId}/entries")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<RouteTableEntryEntity> addEntry(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -87,6 +95,7 @@ public class RouteTablesController {
   }
 
   @DeleteMapping("/{routeTableId}/entries/{entryId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteEntry(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,

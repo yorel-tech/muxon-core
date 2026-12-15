@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.FloatingIpEntity;
 import com.yorel.muxon.db.model.InternetGatewayEntity;
 import com.yorel.muxon.db.model.NatGatewayEntity;
@@ -39,6 +41,7 @@ public class GatewaysController {
   // ─── Internet Gateways ─────────────────────────────────────────────────────
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<InternetGatewayEntity> getInternetGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return gatewaysService
@@ -48,6 +51,7 @@ public class GatewaysController {
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<InternetGatewayEntity> createInternetGateway(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -57,6 +61,7 @@ public class GatewaysController {
   }
 
   @DeleteMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteInternetGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     gatewaysService.deleteInternetGateway(vpcId);
@@ -66,12 +71,14 @@ public class GatewaysController {
   // ─── NAT Gateways ──────────────────────────────────────────────────────────
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<NatGatewayEntity>> listNatGateways(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return ResponseEntity.ok(gatewaysService.listNatGateways(vpcId));
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<NatGatewayEntity> createNatGateway(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -84,12 +91,14 @@ public class GatewaysController {
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<NatGatewayEntity> getNatGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID natGatewayId) {
     return ResponseEntity.ok(gatewaysService.getNatGateway(natGatewayId));
   }
 
   @DeleteMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteNatGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID natGatewayId) {
     gatewaysService.deleteNatGateway(natGatewayId);
@@ -99,12 +108,14 @@ public class GatewaysController {
   // ─── Floating IPs ──────────────────────────────────────────────────────────
 
   @GetMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<FloatingIpEntity>> listFloatingIps(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
     return ResponseEntity.ok(gatewaysService.listFloatingIps(tenantId, datacenterId));
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<FloatingIpEntity> allocateFloatingIp(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
     return ResponseEntity.status(201)
@@ -112,6 +123,7 @@ public class GatewaysController {
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<FloatingIpEntity> getFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
@@ -121,6 +133,7 @@ public class GatewaysController {
 
   @DeleteMapping(
       "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> releaseFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
@@ -131,6 +144,7 @@ public class GatewaysController {
 
   @PostMapping(
       "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}/associate")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<FloatingIpEntity> associateFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
@@ -143,6 +157,7 @@ public class GatewaysController {
 
   @PostMapping(
       "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}/disassociate")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<FloatingIpEntity> disassociateFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,

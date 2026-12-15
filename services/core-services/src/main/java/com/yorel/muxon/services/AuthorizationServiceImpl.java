@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.PermissionRegistry;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
@@ -38,14 +39,17 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
   private final UserRoleBindingViewRepository userRoleRepo;
   private final RoleRegistry roleRegistry;
+  private final PermissionRegistry permissionRegistry;
   private final Cache<String, List<String>> tenantCache;
 
   public AuthorizationServiceImpl(
       UserRoleBindingViewRepository tenantUserRepository,
       RoleRegistry roleRegistry,
+      PermissionRegistry permissionRegistry,
       Cache<String, List<String>> tenantCache) {
     this.userRoleRepo = tenantUserRepository;
     this.roleRegistry = roleRegistry;
+    this.permissionRegistry = permissionRegistry;
     this.tenantCache = tenantCache;
   }
 
@@ -108,8 +112,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     return userBindings.stream()
         .map(UserRoleBindingViewEntity::getRoleName)
         .filter(Objects::nonNull)
-        .flatMap(roleName -> roleRegistry.getPermissionsForRole(roleName).stream())
-        .map(Permission::getAction)
+        .flatMap(roleName -> roleRegistry.getActionsForRole(roleName).stream())
         .distinct()
         .collect(Collectors.toList());
   }
@@ -127,16 +130,40 @@ public class AuthorizationServiceImpl implements AuthorizationService {
   @Override
   public boolean isAllowed(
       UserPrincipal user, String action, Scope resourceScope, Object resource) {
-    // fetch cached perms
-    List<String> perms = getCachedPermissions(user);
-
-    // check if any permission matches action or has wildcard
+    Permission.Scope actionScope = permissionRegistry.scopeOf(action).orElse(null);
+    if (actionScope == null || !permissionRegistry.isAvailable(action)) {
+      return false; // unknown or unavailable actions are always denied
+    }
+    // A system-scoped action is granted only by system-scoped role bindings, never by a role
+    // bound to a tenant. Tenant-scoped actions checked outside a tenant path (for example
+    // /api/v1/jobs) consider every binding, as before.
+    List<String> perms =
+        actionScope == Permission.Scope.SYSTEM
+            ? getSystemBindingActions(user)
+            : getCachedPermissions(user);
     return perms.stream().anyMatch(p -> matchesPermissionPattern(p, action));
+  }
+
+  private List<String> getSystemBindingActions(UserPrincipal user) {
+    return userRoleRepo.findByExternalId(user.id()).stream()
+        .filter(b -> "SYSTEM".equalsIgnoreCase(b.getScopeType()))
+        .map(UserRoleBindingViewEntity::getRoleName)
+        .filter(Objects::nonNull)
+        .flatMap(rn -> roleRegistry.getActionsForRole(rn).stream())
+        .distinct()
+        .collect(Collectors.toList());
   }
 
   @Override
   public boolean isAllowedForTenant(UserPrincipal user, String action, String tenantId) {
     if (tenantId == null || tenantId.isBlank()) {
+      return isAllowed(user, action, Scope.SYSTEM, null);
+    }
+    if (!permissionRegistry.isAvailable(action)) {
+      return false;
+    }
+    if (permissionRegistry.scopeOf(action).orElse(null) == Permission.Scope.SYSTEM) {
+      // System actions are granted only by system bindings, also on tenant paths.
       return isAllowed(user, action, Scope.SYSTEM, null);
     }
     List<String> perms = getEffectivePermissionActionsForTenant(user, tenantId);
@@ -166,8 +193,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
       return List.of();
     }
     return roleNames.stream()
-        .flatMap(rn -> roleRegistry.getPermissionsForRole(rn).stream())
-        .map(Permission::getAction)
+        .flatMap(rn -> roleRegistry.getActionsForRole(rn).stream())
         .distinct()
         .collect(Collectors.toList());
   }

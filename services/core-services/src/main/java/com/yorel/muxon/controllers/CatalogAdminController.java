@@ -40,13 +40,13 @@ public class CatalogAdminController {
   private CatalogApprovalService approvalService;
 
   @GetMapping
-  @RequiresPermission(Permission.PLUGIN_READ)
+  @RequiresPermission(Permission.Actions.PLUGIN_READ)
   public ResponseEntity<List<PluginCatalogContributionEntity>> listActiveCatalogItems() {
     return ResponseEntity.ok(provisioningService.listActiveCatalogContributions());
   }
 
   @PostMapping("/{itemId}/approve")
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<PluginCatalogContributionEntity> approveItem(@PathVariable UUID itemId) {
     if (approvalService == null) {
       return ResponseEntity.badRequest().build();

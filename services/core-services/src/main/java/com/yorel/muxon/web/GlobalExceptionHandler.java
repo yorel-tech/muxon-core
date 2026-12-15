@@ -34,6 +34,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -249,6 +250,22 @@ public class GlobalExceptionHandler {
   }
 
   /** Handle all other uncaught exceptions. Returns HTTP 500 Internal Server Error. */
+  /**
+   * Honours the status of a {@link ResponseStatusException} (for example 422 for an unknown
+   * permission action) instead of reporting it as an internal error.
+   */
+  @ExceptionHandler(ResponseStatusException.class)
+  public ResponseEntity<ErrorResponse> handleResponseStatus(
+      ResponseStatusException ex, WebRequest request) {
+    HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+    String code = status != null ? status.name() : String.valueOf(ex.getStatusCode().value());
+    if (ex.getStatusCode().is5xxServerError()) {
+      logger.error("Request failed with status {}", code, ex);
+    }
+    ErrorResponse error = new ErrorResponse(code, ex.getReason(), System.currentTimeMillis());
+    return ResponseEntity.status(ex.getStatusCode()).body(error);
+  }
+
   @ExceptionHandler(Exception.class)
   public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, WebRequest request) {
 

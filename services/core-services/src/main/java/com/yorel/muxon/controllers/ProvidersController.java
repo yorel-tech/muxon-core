@@ -29,6 +29,7 @@ import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.ProviderUpdate;
 import com.yorel.muxon.api.model.StorageSyncResponse;
 import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.auth.ResourceAction;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
 import com.yorel.muxon.db.repository.ProviderStorageRepository;
@@ -80,6 +81,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PROVIDER_READ)
   public ResponseEntity<ProviderList> listProviders(
       Integer page, Integer perPage, ProviderType type, ProviderStatus status) {
     ProviderList providerList = providersService.listProviders(page, perPage, type, status, null);
@@ -87,6 +89,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PROVIDER_MANAGE)
   public ResponseEntity<Provider> createProvider(ProviderCreate providerCreate) {
     Provider provider = providersService.createProvider(providerCreate);
     return ResponseEntity.status(201).body(provider);
@@ -99,6 +102,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_READ)
+  @RequiresPermission(Permission.Actions.PROVIDER_READ)
   public ResponseEntity<Provider> getProvider(UUID providerId) {
     Provider provider = providersService.getProvider(providerId);
     return ResponseEntity.ok(provider);
@@ -112,6 +116,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_EDIT)
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
   public ResponseEntity<Provider> replaceProvider(UUID providerId, ProviderUpdate providerUpdate) {
     Provider provider = providersService.replaceProvider(providerId, providerUpdate);
     return ResponseEntity.ok(provider);
@@ -125,6 +130,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_EDIT)
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
   public ResponseEntity<Provider> updateProvider(UUID providerId, ProviderUpdate providerUpdate) {
     Provider provider = providersService.updateProvider(providerId, providerUpdate);
     return ResponseEntity.ok(provider);
@@ -137,6 +143,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_MANAGE)
+  @RequiresPermission(Permission.Actions.PROVIDER_MANAGE)
   public ResponseEntity<Void> deleteProvider(UUID providerId) {
     providersService.deleteProvider(providerId);
     return ResponseEntity.noContent().build();
@@ -150,6 +157,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_READ)
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
   public ResponseEntity<ProviderConnectionTestResult> testProviderConnection(UUID providerId) {
     ProviderConnectionTestResult result = providersService.testProviderConnection(providerId);
     return ResponseEntity.ok(result);
@@ -163,6 +171,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_READ)
+  @RequiresPermission(Permission.Actions.PROVIDER_READ)
   public ResponseEntity<ProviderCapabilities> getProviderCapabilities(
       UUID providerId, Boolean refresh) {
     ProviderCapabilities capabilities =
@@ -180,6 +189,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       method = RequestMethod.GET,
       value = "/api/v1/providers/{providerId}/metadata",
       produces = {"application/json"})
+  @RequiresPermission(Permission.Actions.PROVIDER_READ)
   public ResponseEntity<Map<String, String>> getProviderMetadata(UUID providerId) {
     Map<String, String> metadata = providersService.getProviderMetadata(providerId);
     return ResponseEntity.ok(metadata != null ? metadata : Map.of());
@@ -197,6 +207,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       value = "/api/v1/providers/{providerId}/metadata",
       produces = {"application/json"},
       consumes = {"application/json"})
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
   public ResponseEntity<Map<String, String>> updateProviderMetadata(
       UUID providerId, InputStream body) {
     Map<String, String> requestBody;
@@ -210,6 +221,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_READ)
   public ResponseEntity<ProviderStorageList> listProviderStorage(
       Integer page, Integer perPage, UUID providerId, UUID datacenterId, String storageClass) {
     providerStorageMappingService.requireStorageClassExists(storageClass);
@@ -231,6 +243,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_READ)
   public ResponseEntity<ProviderStorage> getProviderStorage(UUID id) {
     ProviderStorageEntity entity =
         providerStorageRepository
@@ -249,6 +262,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_READ)
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_READ)
   public ResponseEntity<ProviderStorageList> listProviderStorageByProvider(
       UUID providerId, Integer page, Integer perPage, String storageClass) {
     providersService.getProvider(providerId);
@@ -273,6 +287,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_EDIT)
+  @RequiresPermission(Permission.Actions.PROVIDER_STORAGE_EDIT)
   public ResponseEntity<StorageSyncResponse> syncProviderStorage(UUID providerId) {
     providersService.getProvider(providerId);
     try {
@@ -298,6 +313,7 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
       resourceType = Provider.class,
       idParam = "providerId",
       permission = Permission.PROVIDER_EDIT)
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
   public ResponseEntity<StorageSyncResponse> syncProvider(UUID providerId) {
     providersService.getProvider(providerId);
     try {

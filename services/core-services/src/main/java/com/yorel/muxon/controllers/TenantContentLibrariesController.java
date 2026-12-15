@@ -55,6 +55,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> createTenantContentLibrary(
       UUID tenantId, ContentLibraryCreate contentLibraryCreate) {
     return ResponseEntity.status(201)
@@ -62,7 +63,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> deleteTenantContentLibrary(UUID tenantId, UUID libraryId) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
     contentLibraryService.delete(libraryId);
@@ -70,21 +71,21 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibrary> getTenantContentLibrary(UUID tenantId, UUID libraryId) {
     contentLibraryService.requireReadAccess(tenantId, libraryId);
     return ResponseEntity.ok(contentLibraryService.get(libraryId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibraryList> listTenantContentLibraries(
       UUID tenantId, Integer page, Integer perPage) {
     return ResponseEntity.ok(contentLibraryService.listVisibleToTenant(tenantId, page, perPage));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibraryDistributionList> listTenantContentLibraryDistributions(
       UUID tenantId, UUID libraryId) {
     contentLibraryService.requireReadAccess(tenantId, libraryId);
@@ -93,7 +94,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemDistributionList> listTenantContentLibraryDistributionItems(
       UUID tenantId,
       UUID libraryId,
@@ -108,7 +109,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibraryDistribution> publishTenantContentLibrary(
       UUID tenantId, UUID libraryId, PublishRequest publishRequest) {
     return ResponseEntity.status(201)
@@ -116,6 +117,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> replaceTenantContentLibrary(
       UUID tenantId, UUID libraryId, ContentLibraryUpdate contentLibraryUpdate) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
@@ -123,7 +125,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentReplicateResponse> replicateTenantContentLibraryDistribution(
       UUID tenantId, UUID libraryId, UUID distributionId) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
@@ -132,7 +134,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> unpublishTenantContentLibraryDistribution(
       UUID tenantId, UUID libraryId, UUID distributionId) {
     contentLibraryPublishService.unpublishTenant(tenantId, libraryId, distributionId);
@@ -140,7 +142,7 @@ public class TenantContentLibrariesController implements TenantContentLibrariesA
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> updateTenantContentLibrary(
       UUID tenantId, UUID libraryId, ContentLibraryUpdate contentLibraryUpdate) {
     contentLibraryService.requireWriteAccess(tenantId, libraryId);
