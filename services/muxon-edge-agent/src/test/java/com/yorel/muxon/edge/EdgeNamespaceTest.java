@@ -40,7 +40,7 @@ class EdgeNamespaceTest {
 
   @Test
   void nftablesPreservesForeignTablesAndReapplies() throws Exception {
-    assumeTrue(commandExists("nft") && commandExists("unshare"));
+    assumeTrue(commandExists("nft") && userNamespacesAllowed());
     UUID subnet = UUID.fromString("33333333-3333-3333-3333-333333333333");
     EdgeDesiredState state = state(UUID.fromString("11111111-1111-1111-1111-111111111111"), subnet);
     Path script = temp.resolve("muxon.nft");
@@ -64,7 +64,7 @@ class EdgeNamespaceTest {
 
   @Test
   void overlappingCidrsStayIsolated() throws Exception {
-    assumeTrue(commandExists("ip") && commandExists("unshare"));
+    assumeTrue(commandExists("ip") && userNamespacesAllowed());
     UUID leftVpc = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     UUID rightVpc = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     UUID leftSubnet = UUID.fromString("11111111-1111-1111-1111-111111111111");
@@ -128,6 +128,22 @@ class EdgeNamespaceTest {
         List.of(),
         List.of(),
         List.of());
+  }
+
+  /**
+   * True when this host lets an unprivileged user create a network namespace. Hardened hosts, such
+   * as Ubuntu 24.04 CI runners, block it.
+   */
+  private static boolean userNamespacesAllowed() throws Exception {
+    if (!commandExists("unshare")) {
+      return false;
+    }
+    Process process =
+        new ProcessBuilder("unshare", "--user", "--map-root-user", "--net", "true")
+            .redirectErrorStream(true)
+            .start();
+    process.getInputStream().readAllBytes();
+    return process.waitFor() == 0;
   }
 
   private static boolean commandExists(String name) throws Exception {

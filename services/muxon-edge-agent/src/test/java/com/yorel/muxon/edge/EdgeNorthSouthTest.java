@@ -52,7 +52,7 @@ class EdgeNorthSouthTest {
     assumeTrue(
         commandExists("ip")
             && commandExists("nft")
-            && commandExists("unshare")
+            && userNamespacesAllowed()
             && commandExists("nsenter"));
     EdgeDesiredState state = onLink();
     String script = NftablesRenderer.render(List.of(state));
@@ -112,7 +112,7 @@ class EdgeNorthSouthTest {
 
   @Test
   void staticRouteUsesUpstreamNextHop() throws Exception {
-    assumeTrue(commandExists("ip") && commandExists("unshare"));
+    assumeTrue(commandExists("ip") && userNamespacesAllowed());
     EdgeDesiredState state = staticRoute();
     String iface = EdgeNames.iface(SUBNET_A);
     StringBuilder bash = new StringBuilder();
@@ -131,7 +131,7 @@ class EdgeNorthSouthTest {
 
   @Test
   void labStaticReturnRouteReachesTheEdge() throws Exception {
-    assumeTrue(commandExists("ip") && commandExists("unshare") && commandExists("nsenter"));
+    assumeTrue(commandExists("ip") && userNamespacesAllowed() && commandExists("nsenter"));
     String bash =
         """
         set -eu
@@ -228,6 +228,22 @@ class EdgeNorthSouthTest {
             List.of(),
             List.of(new AddressService(SUBNET_A, "EXTERNAL", "10.0.1.0/24", null, null, List.of())),
             List.of()));
+  }
+
+  /**
+   * True when this host lets an unprivileged user create a network namespace. Hardened hosts, such
+   * as Ubuntu 24.04 CI runners, block it.
+   */
+  private static boolean userNamespacesAllowed() throws Exception {
+    if (!commandExists("unshare")) {
+      return false;
+    }
+    Process process =
+        new ProcessBuilder("unshare", "--user", "--map-root-user", "--net", "true")
+            .redirectErrorStream(true)
+            .start();
+    process.getInputStream().readAllBytes();
+    return process.waitFor() == 0;
   }
 
   private static boolean commandExists(String name) throws Exception {
