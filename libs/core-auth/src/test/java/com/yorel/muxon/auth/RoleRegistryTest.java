@@ -185,4 +185,31 @@ class RoleRegistryTest {
         roles.getRoleByName(RoleRegistry.SYSTEM_ADMIN).id(),
         new RoleRegistry().getRoleByName(RoleRegistry.SYSTEM_ADMIN).id());
   }
+
+  @Test
+  void vmAndContentLibraryBucketsMirrorEndpointActions() {
+    RoleRegistry roles = new RoleRegistry();
+    Map<String, Boolean> userVm =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER)).get("vm");
+    Map<String, Boolean> userLib =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER)).get("contentLibrary");
+    assertEquals(Boolean.TRUE, userVm.get("view"));
+    assertEquals(Boolean.TRUE, userVm.get("consoleAccess"));
+    for (String mutating : List.of("create", "start", "stop", "update", "delete", "attachIso")) {
+      assertEquals(Boolean.FALSE, userVm.get(mutating), mutating);
+    }
+    assertEquals(Boolean.TRUE, userLib.get("view"));
+    assertEquals(Boolean.FALSE, userLib.get("write"));
+
+    // A custom set holding only vm:create cannot call the create endpoint (vm:manage).
+    assertEquals(
+        Boolean.FALSE,
+        RoleRegistry.capabilitiesFromActions(Set.of("vm:create")).get("vm").get("create"));
+    assertEquals(
+        Boolean.TRUE,
+        roles
+            .getCapabilitiesForRoles(List.of(RoleRegistry.TENANT_ADMIN))
+            .get("contentLibrary")
+            .get("write"));
+  }
 }

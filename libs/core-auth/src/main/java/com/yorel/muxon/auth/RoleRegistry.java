@@ -183,15 +183,25 @@ public class RoleRegistry {
             "view", any(actions, "node:read", "node_cluster:read", "datacenter:read"),
             "manage", any(actions, "node:manage", "provider:manage", "datacenter:manage")));
 
+    // Each flag mirrors the action the matching VM endpoint requires.
     out.put(
         "vm",
         Map.of(
-            "create", actions.contains("vm:create"),
-            "start", any(actions, "vm:manage", "vm:edit"),
-            "stop", any(actions, "vm:manage", "vm:edit"),
-            "delete", actions.contains("vm:delete"),
+            "create", actions.contains("vm:manage"),
+            "start", actions.contains("vm:manage"),
+            "stop", actions.contains("vm:manage"),
+            "update", actions.contains("vm:edit"),
+            "delete", actions.contains("vm:manage"),
             "view", actions.contains("vm:read"),
-            "consoleAccess", actions.contains("vm:console")));
+            "consoleAccess", actions.contains("vm:console"),
+            "attachIso", actions.contains("vm:manage"),
+            "publishTemplate", actions.contains("content_library:publish_template")));
+
+    out.put(
+        "contentLibrary",
+        Map.of(
+            "view", actions.contains("content_library:read"),
+            "write", actions.contains("content_library:write")));
 
     // Reserved for future: core currently has no container-specific permissions.
     out.put(
