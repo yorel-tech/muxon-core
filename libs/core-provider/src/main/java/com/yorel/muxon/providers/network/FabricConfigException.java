@@ -18,8 +18,8 @@ package com.yorel.muxon.providers.network;
 /**
  * Field-aware validation failure for fabric configuration and subnet provider handles.
  *
- * <p>Carries the offending field so REST layers can return actionable 422 responses. Extends
- * {@link IllegalArgumentException}; messages never include credentials.
+ * <p>Carries the offending field so REST layers can return actionable 422 responses. Extends {@link
+ * IllegalArgumentException}; messages never include credentials.
  */
 public class FabricConfigException extends IllegalArgumentException {
 

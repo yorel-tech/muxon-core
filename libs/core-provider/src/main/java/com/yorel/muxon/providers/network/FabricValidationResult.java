@@ -35,6 +35,5 @@ public record FabricValidationResult(
   }
 
   /** Per-node bridge/SDN visibility used by readiness output and error messages. */
-  public record FabricNodeStatus(
-      String nodeName, boolean present, String detail) {}
+  public record FabricNodeStatus(String nodeName, boolean present, String detail) {}
 }

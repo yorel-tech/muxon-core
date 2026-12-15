@@ -26,7 +26,6 @@ import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.network.SubnetSpec;
 import com.yorel.muxon.providers.proxmox.ProxmoxClusterInspector.InspectionResult;
-import com.yorel.muxon.providers.proxmox.ProxmoxReadinessReport.NodeReadiness;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,10 +39,10 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>Bound to one cluster via endpoint + credentials (resolved from the provider record by the
  * network-provider factory; instances are cached per provider UUID with a five-minute TTL so
- * rotated credentials take effect without restarts). SDN segment lifecycle runs through
- * {@link ProxmoxSubnetProvisioner} with serialized cluster apply and per-node convergence.
- * Bridge/VLAN segments validate the operator trunk and return a tagged-bridge handle;
- * they never create host VLAN interfaces.
+ * rotated credentials take effect without restarts). SDN segment lifecycle runs through {@link
+ * ProxmoxSubnetProvisioner} with serialized cluster apply and per-node convergence. Bridge/VLAN
+ * segments validate the operator trunk and return a tagged-bridge handle; they never create host
+ * VLAN interfaces.
  */
 public class ProxmoxNetworkProvider implements NetworkProvider {
 
@@ -247,8 +246,10 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
   private static FabricValidationResult toValidationResult(ProxmoxReadinessReport report) {
     List<FabricValidationResult.FabricNodeStatus> nodes =
         report.nodes().stream()
-            .map(node -> new FabricValidationResult.FabricNodeStatus(
-                node.node(), node.present(), node.detail()))
+            .map(
+                node ->
+                    new FabricValidationResult.FabricNodeStatus(
+                        node.node(), node.present(), node.detail()))
             .toList();
     if (report.usable()) {
       return FabricValidationResult.ok(nodes);

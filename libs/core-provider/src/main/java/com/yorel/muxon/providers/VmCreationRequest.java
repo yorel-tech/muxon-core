@@ -160,8 +160,7 @@ public record VmCreationRequest(
     }
 
     public VmCreationRequestBuilder nicAttachments(List<ResolvedNicAttachment> nicAttachments) {
-      this.nicAttachments =
-          nicAttachments == null ? Collections.emptyList() : nicAttachments;
+      this.nicAttachments = nicAttachments == null ? Collections.emptyList() : nicAttachments;
       return this;
     }
 

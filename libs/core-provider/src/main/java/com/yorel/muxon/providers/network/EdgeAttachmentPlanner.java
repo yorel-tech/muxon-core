@@ -58,7 +58,8 @@ public final class EdgeAttachmentPlanner {
     List<NicSlot> slots = existing == null ? List.of() : existing;
     return switch (request.attachmentMode() == null ? "" : request.attachmentMode()) {
       case "SDN_VNET" -> planEndpoint(request, slots, request.vnetName(), null, false);
-      case "TAGGED_NIC" -> planEndpoint(request, slots, request.tenantBridge(), request.vlan(), true);
+      case "TAGGED_NIC" ->
+          planEndpoint(request, slots, request.tenantBridge(), request.vlan(), true);
       case "VLAN_TRUNK" -> planTrunk(request, slots);
       default -> reject("attachmentMode must be SDN_VNET, VLAN_TRUNK, or TAGGED_NIC");
     };

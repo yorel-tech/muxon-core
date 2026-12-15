@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.providers.network.FabricConfigException;
@@ -22,8 +35,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * Bridge/VLAN segment lifecycle. Muxon never creates host VLAN interfaces: the operator trunk
- * already carries the pool, and each subnet is a reserved tag rendered later as
- * {@code bridge=<fabric>,tag=<vlan>}.
+ * already carries the pool, and each subnet is a reserved tag rendered later as {@code
+ * bridge=<fabric>,tag=<vlan>}.
  */
 public final class ProxmoxBridgeVlanProvisioner {
 
@@ -63,14 +76,7 @@ public final class ProxmoxBridgeVlanProvisioner {
           ProviderErrorCategory.INVALID_CONFIGURATION, String.join("; ", errors));
     }
     return SubnetProviderHandleCodec.encode(
-        spec.providerId(),
-        "BRIDGE_VLAN",
-        null,
-        null,
-        null,
-        config.bridge(),
-        vlan,
-        spec.subnetId());
+        spec.providerId(), "BRIDGE_VLAN", null, null, null, config.bridge(), vlan, spec.subnetId());
   }
 
   /** Nothing to delete on the host; the VLAN reservation is released by the worker. */
@@ -158,8 +164,12 @@ public final class ProxmoxBridgeVlanProvisioner {
     if (vlan < config.vlanPool().start() || vlan > config.vlanPool().end()) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "VLAN " + vlan + " is outside pool " + config.vlanPool().start()
-              + "-" + config.vlanPool().end());
+          "VLAN "
+              + vlan
+              + " is outside pool "
+              + config.vlanPool().start()
+              + "-"
+              + config.vlanPool().end());
     }
     if (config.excludedVlans().contains(vlan)) {
       throw new NetworkProviderException(

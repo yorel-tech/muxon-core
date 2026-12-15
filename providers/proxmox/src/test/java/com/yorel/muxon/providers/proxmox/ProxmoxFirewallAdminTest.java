@@ -45,8 +45,7 @@ class ProxmoxFirewallAdminTest {
   void ensureGroupCreatesOnceWithOwnershipComment() {
     server.enqueueGet("/api2/json/cluster/firewall/groups", "[]");
     server.enqueue("POST", "/api2/json/cluster/firewall/groups", 200, "{\"data\":null}");
-    server.enqueueGet(
-        "/api2/json/cluster/firewall/groups", "[{\"group\":\"muxon-sg-web\"}]");
+    server.enqueueGet("/api2/json/cluster/firewall/groups", "[{\"group\":\"muxon-sg-web\"}]");
 
     assertTrue(admin().ensureGroup("muxon-sg-web", "muxon:sg=web"));
     assertFalse(admin().ensureGroup("muxon-sg-web", "muxon:sg=web"));
@@ -59,7 +58,8 @@ class ProxmoxFirewallAdminTest {
 
   @Test
   void addGroupRulePostsPveParams() {
-    server.enqueue("POST", "/api2/json/cluster/firewall/groups/muxon-sg-web", 200, "{\"data\":null}");
+    server.enqueue(
+        "POST", "/api2/json/cluster/firewall/groups/muxon-sg-web", 200, "{\"data\":null}");
 
     admin()
         .addGroupRule(
@@ -94,8 +94,7 @@ class ProxmoxFirewallAdminTest {
 
   @Test
   void referenceSecurityGroupUsesGroupNameAsAction() {
-    server.enqueue(
-        "POST", "/api2/json/nodes/pve1/qemu/100/firewall/rules", 200, "{\"data\":null}");
+    server.enqueue("POST", "/api2/json/nodes/pve1/qemu/100/firewall/rules", 200, "{\"data\":null}");
 
     admin().referenceSecurityGroup("pve1", 100, "in", "muxon-sg-web");
 
@@ -122,7 +121,8 @@ class ProxmoxFirewallAdminTest {
     server.enqueue("PUT", "/api2/json/nodes/pve1/qemu/100/config", 200, "{\"data\":null}");
 
     admin().setVmFirewallEnabled("pve1", 100, true);
-    admin().updateQemuNic("pve1", 100, "net0", "virtio=AA:BB:CC:DD:EE:FF,bridge=vnet-10,firewall=1");
+    admin()
+        .updateQemuNic("pve1", 100, "net0", "virtio=AA:BB:CC:DD:EE:FF,bridge=vnet-10,firewall=1");
 
     assertTrue(
         server
@@ -142,10 +142,7 @@ class ProxmoxFirewallAdminTest {
     server.enqueue("POST", "/api2/json/cluster/firewall/ipset", 200, "{\"data\":null}");
     server.enqueue("POST", "/api2/json/cluster/firewall/ipset/office", 200, "{\"data\":null}");
     server.enqueue(
-        "DELETE",
-        "/api2/json/cluster/firewall/ipset/office/10.0.0.0%2F24",
-        200,
-        "{\"data\":null}");
+        "DELETE", "/api2/json/cluster/firewall/ipset/office/10.0.0.0%2F24", 200, "{\"data\":null}");
 
     assertTrue(admin().ensureIpSet("office", "muxon:sg=web"));
     admin().addIpSetEntry("office", new IpSetEntry("10.0.0.0/24", "hq", false));
@@ -156,7 +153,6 @@ class ProxmoxFirewallAdminTest {
     assertTrue(entryBody.contains("cidr=10.0.0.0%2F24"));
     assertEquals(
         1,
-        server.countRequests(
-            "DELETE", "/api2/json/cluster/firewall/ipset/office/10.0.0.0%2F24"));
+        server.countRequests("DELETE", "/api2/json/cluster/firewall/ipset/office/10.0.0.0%2F24"));
   }
 }

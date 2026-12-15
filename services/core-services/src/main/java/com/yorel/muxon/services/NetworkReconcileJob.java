@@ -73,8 +73,7 @@ public class NetworkReconcileJob implements ApplicationRunner {
     }
     boolean started = false;
     for (UUID providerId : providerIds) {
-      boolean ran =
-          scheduler.run(providerId, trigger, () -> runner.reconcile(providerId, trigger));
+      boolean ran = scheduler.run(providerId, trigger, () -> runner.reconcile(providerId, trigger));
       started = ran || started;
     }
     return started;

@@ -40,22 +40,33 @@ class EdgeLoadBalancerReadinessTest {
 
   @Test
   void invalidInputStaysPending() {
-    assertFalse(EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "HTTP", "10.0.1.10"), 8).active());
-    assertFalse(EdgeLoadBalancerReadiness.evaluate(balancer("INTERNET_FACING", "", "TCP", "10.0.1.10"), 8).active());
-    assertFalse(EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "TCP", ""), 8).active());
-    assertFalse(EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "UDP", "10.0.1.10"), 0).active());
+    assertFalse(
+        EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "HTTP", "10.0.1.10"), 8)
+            .active());
+    assertFalse(
+        EdgeLoadBalancerReadiness.evaluate(balancer("INTERNET_FACING", "", "TCP", "10.0.1.10"), 8)
+            .active());
+    assertFalse(
+        EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "TCP", ""), 8)
+            .active());
+    assertFalse(
+        EdgeLoadBalancerReadiness.evaluate(balancer("INTERNAL", "10.0.1.5", "UDP", "10.0.1.10"), 0)
+            .active());
     EdgeLoadBalancer negative =
         new EdgeLoadBalancer(
             LB,
             "INTERNAL",
             "10.0.1.5",
-            List.of(new EdgeListener("TCP", 80, 8080, List.of(new EdgeTarget("10.0.1.10", 8080, -1)))));
-    EdgeLoadBalancerReadiness.Assessment assessment = EdgeLoadBalancerReadiness.evaluate(negative, 8);
+            List.of(
+                new EdgeListener("TCP", 80, 8080, List.of(new EdgeTarget("10.0.1.10", 8080, -1)))));
+    EdgeLoadBalancerReadiness.Assessment assessment =
+        EdgeLoadBalancerReadiness.evaluate(negative, 8);
     assertFalse(assessment.active());
     assertEquals("PENDING", EdgeLoadBalancerReadiness.status(assessment));
   }
 
-  private static EdgeLoadBalancer balancer(String scheme, String frontend, String protocol, String target) {
+  private static EdgeLoadBalancer balancer(
+      String scheme, String frontend, String protocol, String target) {
     return new EdgeLoadBalancer(
         LB,
         scheme,

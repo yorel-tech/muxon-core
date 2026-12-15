@@ -65,9 +65,9 @@ public final class SubnetProviderHandleCodec {
   }
 
   /**
-   * Encode a handle bound to its Muxon subnet. Deletion verifies the live VNet alias against
-   * this id, so a handle can never drive mutations for a different subnet even under a VNet
-   * name collision.
+   * Encode a handle bound to its Muxon subnet. Deletion verifies the live VNet alias against this
+   * id, so a handle can never drive mutations for a different subnet even under a VNet name
+   * collision.
    */
   public static String encode(
       UUID providerId,
@@ -84,8 +84,7 @@ public final class SubnetProviderHandleCodec {
     if (mode == null || mode.isBlank()) {
       throw new FabricConfigException("mode", "provider handle requires a realization mode");
     }
-    String digest =
-        computeDigest(providerId, mode, zone, vnet, subnetName, bridge, vlan, subnetId);
+    String digest = computeDigest(providerId, mode, zone, vnet, subnetName, bridge, vlan, subnetId);
     ObjectNode root = MAPPER.createObjectNode();
     root.put("v", SUPPORTED_VERSION);
     root.put("providerId", providerId.toString());
@@ -120,8 +119,8 @@ public final class SubnetProviderHandleCodec {
    * Decode and verify a stored handle.
    *
    * @param expectedProviderId provider the handle must belong to
-   * @throws FabricConfigException on malformed JSON, unknown version, digest mismatch, or
-   *     provider mismatch
+   * @throws FabricConfigException on malformed JSON, unknown version, digest mismatch, or provider
+   *     mismatch
    */
   public static SubnetProviderHandle decode(String json, UUID expectedProviderId) {
     if (json == null || json.isBlank()) {
@@ -139,7 +138,8 @@ public final class SubnetProviderHandleCodec {
     int version = root.path("v").asInt(-1);
     if (version != SUPPORTED_VERSION) {
       throw new FabricConfigException(
-          "v", "unsupported provider handle version " + version + "; expected " + SUPPORTED_VERSION);
+          "v",
+          "unsupported provider handle version " + version + "; expected " + SUPPORTED_VERSION);
     }
     UUID providerId = parseUuid(root, "providerId");
     String mode = text(root, "mode");
@@ -165,8 +165,10 @@ public final class SubnetProviderHandleCodec {
     if (expectedProviderId != null && !expectedProviderId.equals(providerId)) {
       throw new FabricConfigException(
           "providerId",
-          "provider handle belongs to provider " + providerId
-              + " but was resolved for provider " + expectedProviderId);
+          "provider handle belongs to provider "
+              + providerId
+              + " but was resolved for provider "
+              + expectedProviderId);
     }
     return new SubnetProviderHandle(
         version, providerId, mode, zone, vnet, subnetName, bridge, vlan, subnetId, digest);
@@ -185,8 +187,20 @@ public final class SubnetProviderHandleCodec {
       // The subnetId suffix is conditional so handles encoded before the binding existed
       // still verify.
       String canonical =
-          "muxon-subnet-handle|v1|" + providerId + "|" + mode + "|" + zone + "|" + vnet + "|"
-              + subnet + "|" + bridge + "|" + vlan
+          "muxon-subnet-handle|v1|"
+              + providerId
+              + "|"
+              + mode
+              + "|"
+              + zone
+              + "|"
+              + vnet
+              + "|"
+              + subnet
+              + "|"
+              + bridge
+              + "|"
+              + vlan
               + (subnetId == null ? "" : "|sid=" + subnetId);
       MessageDigest sha = MessageDigest.getInstance("SHA-256");
       return HexFormat.of().formatHex(sha.digest(canonical.getBytes(StandardCharsets.UTF_8)));

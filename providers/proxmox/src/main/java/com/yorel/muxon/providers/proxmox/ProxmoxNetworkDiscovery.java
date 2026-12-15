@@ -15,11 +15,11 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Read-only Proxmox network discovery for fabric validation.
@@ -54,13 +54,15 @@ public final class ProxmoxNetworkDiscovery {
     JsonNode data = client.get("/nodes");
     List<ProxmoxClusterState.ClusterNode> nodes = new ArrayList<>();
     if (data.isArray()) {
-      data.forEach(row -> {
-        String name = row.path("node").asText(null);
-        if (name != null && !name.isBlank()) {
-          nodes.add(
-              new ProxmoxClusterState.ClusterNode(name, "online".equalsIgnoreCase(row.path("status").asText())));
-        }
-      });
+      data.forEach(
+          row -> {
+            String name = row.path("node").asText(null);
+            if (name != null && !name.isBlank()) {
+              nodes.add(
+                  new ProxmoxClusterState.ClusterNode(
+                      name, "online".equalsIgnoreCase(row.path("status").asText())));
+            }
+          });
     }
     return List.copyOf(nodes);
   }
@@ -70,12 +72,13 @@ public final class ProxmoxNetworkDiscovery {
     JsonNode data = client.get("/cluster/sdn/zones");
     List<String> zones = new ArrayList<>();
     if (data.isArray()) {
-      data.forEach(row -> {
-        String zone = row.path("zone").asText(null);
-        if (zone != null && !zone.isBlank()) {
-          zones.add(zone);
-        }
-      });
+      data.forEach(
+          row -> {
+            String zone = row.path("zone").asText(null);
+            if (zone != null && !zone.isBlank()) {
+              zones.add(zone);
+            }
+          });
     }
     return List.copyOf(zones);
   }
@@ -85,31 +88,33 @@ public final class ProxmoxNetworkDiscovery {
     JsonNode data = client.get("/cluster/sdn/vnets");
     List<String> vnets = new ArrayList<>();
     if (data.isArray()) {
-      data.forEach(row -> {
-        String vnet = row.path("vnet").asText(null);
-        if (vnet != null && !vnet.isBlank()) {
-          vnets.add(vnet);
-        }
-      });
+      data.forEach(
+          row -> {
+            String vnet = row.path("vnet").asText(null);
+            if (vnet != null && !vnet.isBlank()) {
+              vnets.add(vnet);
+            }
+          });
     }
     return List.copyOf(vnets);
   }
 
   /**
-   * Returns configured SDN zones mapped to their normalized lowercase type ({@code evpn},
-   * {@code vxlan}, {@code vlan}, ...). Rows without a zone name are skipped.
+   * Returns configured SDN zones mapped to their normalized lowercase type ({@code evpn}, {@code
+   * vxlan}, {@code vlan}, ...). Rows without a zone name are skipped.
    */
   public Map<String, String> sdnZoneTypes() {
     JsonNode data = client.get("/cluster/sdn/zones");
     Map<String, String> zones = new LinkedHashMap<>();
     if (data.isArray()) {
-      data.forEach(row -> {
-        String zone = row.path("zone").asText(null);
-        if (zone != null && !zone.isBlank()) {
-          String type = row.path("type").asText(null);
-          zones.put(zone, type == null ? null : type.toLowerCase());
-        }
-      });
+      data.forEach(
+          row -> {
+            String zone = row.path("zone").asText(null);
+            if (zone != null && !zone.isBlank()) {
+              String type = row.path("type").asText(null);
+              zones.put(zone, type == null ? null : type.toLowerCase());
+            }
+          });
     }
     return Map.copyOf(zones);
   }

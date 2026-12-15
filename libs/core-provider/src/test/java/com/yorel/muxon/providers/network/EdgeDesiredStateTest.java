@@ -38,11 +38,11 @@ class EdgeDesiredStateTest {
         edge,
         generation,
         null,
-        List.of(new EdgeDesiredState.EdgeSubnetAttachment(subnet, "10.20.0.0/24", "10.20.0.1", "mx4f7k2q")),
-        List.of(new EdgeDesiredState.EdgeRoute("0.0.0.0/0", "INTERNET_GATEWAY", "uplink")),
         List.of(
-            new EdgeDesiredState.EdgeFloatingIp(
-                fip, "203.0.113.10", "10.20.0.11", vm)),
+            new EdgeDesiredState.EdgeSubnetAttachment(
+                subnet, "10.20.0.0/24", "10.20.0.1", "mx4f7k2q")),
+        List.of(new EdgeDesiredState.EdgeRoute("0.0.0.0/0", "INTERNET_GATEWAY", "uplink")),
+        List.of(new EdgeDesiredState.EdgeFloatingIp(fip, "203.0.113.10", "10.20.0.11", vm)),
         List.of(),
         List.of(),
         List.of(

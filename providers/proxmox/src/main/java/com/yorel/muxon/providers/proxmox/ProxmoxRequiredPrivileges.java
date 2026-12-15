@@ -22,8 +22,8 @@ import java.util.List;
  *
  * <p>Single source of truth for the capability probes in {@link ProxmoxClusterInspector} and the
  * example token role in {@code dev-docs/providers/proxmox-api-token-roles.md}. Privilege names
- * follow the PVE {@code pveum} vocabulary; probes check the effective permission map from
- * {@code GET /access/permissions} (no params = own permissions) instead of attempting mutations.
+ * follow the PVE {@code pveum} vocabulary; probes check the effective permission map from {@code
+ * GET /access/permissions} (no params = own permissions) instead of attempting mutations.
  *
  * <p>Notable PVE semantics baked in here:
  *
@@ -32,10 +32,10 @@ import java.util.List;
  *       (groups, rules, IP sets, options) need {@code Sys.Modify} on {@code /} — PVE cannot scope
  *       firewall rights to a URI prefix.
  *   <li>SDN fabric management needs {@code SDN.Allocate}; viewing needs {@code SDN.Audit}.
- *   <li>Muxon never writes node {@code /etc/network/interfaces}, so {@code Sys.Modify} is
- *       required only for firewall management, never for bridge/VLAN attachment.
- *   <li>VMs attached to SDN VNets additionally need {@code SDN.Use}; it is part of the example
- *       role but not probed (it is evaluated per-VNet path at provisioning time).
+ *   <li>Muxon never writes node {@code /etc/network/interfaces}, so {@code Sys.Modify} is required
+ *       only for firewall management, never for bridge/VLAN attachment.
+ *   <li>VMs attached to SDN VNets additionally need {@code SDN.Use}; it is part of the example role
+ *       but not probed (it is evaluated per-VNet path at provisioning time).
  * </ul>
  */
 public final class ProxmoxRequiredPrivileges {
@@ -50,7 +50,8 @@ public final class ProxmoxRequiredPrivileges {
 
   /** Audit cluster nodes and interfaces (read-only discovery). */
   public static final CapabilityProbe AUDIT_NODES =
-      new CapabilityProbe("audit-nodes", "Sys.Audit", "/", "audit cluster nodes and interfaces", false);
+      new CapabilityProbe(
+          "audit-nodes", "Sys.Audit", "/", "audit cluster nodes and interfaces", false);
 
   /** Audit SDN zones, VNets, and subnets. */
   public static final CapabilityProbe AUDIT_SDN =

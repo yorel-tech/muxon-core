@@ -61,10 +61,9 @@ import tools.jackson.databind.ObjectMapper;
  * <p>Subnet provision drives {@code PENDING → ACTIVE/ERROR}; subnet delete cleans the provider
  * segment and reports back so core-services removes control-plane state only after confirmed
  * cleanup. Outcomes are recorded in {@code network_operation} (one row per attempt, redacted),
- * surfaced as entity events (the only path that mutates subnet rows in core-services), and
- * mirrored as task events for the orchestrator pipeline. Retryable failures re-enqueue a
- * follow-up command with an incremented attempt; terminal failures fail the subnet with an
- * actionable diagnostic.
+ * surfaced as entity events (the only path that mutates subnet rows in core-services), and mirrored
+ * as task events for the orchestrator pipeline. Retryable failures re-enqueue a follow-up command
+ * with an incremented attempt; terminal failures fail the subnet with an actionable diagnostic.
  */
 @Service
 public class NetworkTaskExecutor {
@@ -110,8 +109,7 @@ public class NetworkTaskExecutor {
             providerRegistry.getNetworkProvider(
                 provider.getId(),
                 () ->
-                    new ProxmoxNetworkProvider(
-                        provider.getEndpoint(), provider.getCredentials())),
+                    new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials())),
         vlanReservations);
   }
 
@@ -188,9 +186,7 @@ public class NetworkTaskExecutor {
     }
     if (Objects.equals(queueType, NetworkQueueCommands.EDGE_STATE_RECONCILE)) {
       logger.info(
-          "Acknowledging edge reconcile for vpc {} command {}",
-          entry.entityId(),
-          entry.id());
+          "Acknowledging edge reconcile for vpc {} command {}", entry.entityId(), entry.id());
       commandQueue.markCompleted(entry.id());
       return;
     }
@@ -223,7 +219,9 @@ public class NetworkTaskExecutor {
       return;
     }
     publishTaskEvent(
-        entry.id(), TaskEventTypes.STARTED, Map.of("subnetId", subnetId.toString(), "attempt", attempt));
+        entry.id(),
+        TaskEventTypes.STARTED,
+        Map.of("subnetId", subnetId.toString(), "attempt", attempt));
 
     Integer reservedVlan = null;
     SubnetSpec spec;
@@ -282,7 +280,11 @@ public class NetworkTaskExecutor {
       publishTaskEvent(
           entry.id(),
           TaskEventTypes.COMPLETED,
-          Map.of("subnetId", subnetId.toString(), NetworkQueuePayloadKeys.PROVIDER_HANDLE, handle == null ? "" : handle));
+          Map.of(
+              "subnetId",
+              subnetId.toString(),
+              NetworkQueuePayloadKeys.PROVIDER_HANDLE,
+              handle == null ? "" : handle));
       commandQueue.markCompleted(entry.id());
       logger.info("Subnet provisioned: subnetId={}, handle={}", subnetId, handle);
     } catch (Exception e) {
@@ -327,7 +329,10 @@ public class NetworkTaskExecutor {
             entry.id(),
             TaskEventTypes.FAILED,
             Map.of(
-                "subnetId", subnetId.toString(), NetworkQueuePayloadKeys.ERROR_MESSAGE, decision.redactedMessage()));
+                "subnetId",
+                subnetId.toString(),
+                NetworkQueuePayloadKeys.ERROR_MESSAGE,
+                decision.redactedMessage()));
         releaseVlan(subnet);
         commandQueue.markFailed(entry.id(), decision.redactedMessage());
       }
@@ -359,7 +364,9 @@ public class NetworkTaskExecutor {
       return;
     }
     publishTaskEvent(
-        entry.id(), TaskEventTypes.STARTED, Map.of("subnetId", subnetId.toString(), "attempt", attempt));
+        entry.id(),
+        TaskEventTypes.STARTED,
+        Map.of("subnetId", subnetId.toString(), "attempt", attempt));
     try {
       int timeout = executionTimeout(entry);
       providerResolver.resolve(provider).deleteSubnetSegment(handle).get(timeout, TimeUnit.SECONDS);
@@ -409,7 +416,10 @@ public class NetworkTaskExecutor {
             entry.id(),
             TaskEventTypes.FAILED,
             Map.of(
-                "subnetId", subnetId.toString(), NetworkQueuePayloadKeys.ERROR_MESSAGE, decision.redactedMessage()));
+                "subnetId",
+                subnetId.toString(),
+                NetworkQueuePayloadKeys.ERROR_MESSAGE,
+                decision.redactedMessage()));
         commandQueue.markFailed(entry.id(), decision.redactedMessage());
       }
     }
@@ -422,8 +432,7 @@ public class NetworkTaskExecutor {
         EntityEventTypes.SUBNET_DELETED,
         entry.id(),
         Map.of(NetworkQueuePayloadKeys.PROVIDER_HANDLE, handle == null ? "" : handle));
-    publishTaskEvent(
-        entry.id(), TaskEventTypes.COMPLETED, Map.of("subnetId", subnetId.toString()));
+    publishTaskEvent(entry.id(), TaskEventTypes.COMPLETED, Map.of("subnetId", subnetId.toString()));
   }
 
   private ProviderEntity providerFor(SubnetEntity subnet, CommandMessage entry) {
@@ -533,8 +542,10 @@ public class NetworkTaskExecutor {
       return parsed == null ? Map.of() : Map.copyOf(parsed);
     } catch (RuntimeException e) {
       throw new IllegalArgumentException(
-          "fabric network " + (fabric != null ? fabric.getId() : "?")
-              + " has unparseable config JSON: " + e.getMessage(),
+          "fabric network "
+              + (fabric != null ? fabric.getId() : "?")
+              + " has unparseable config JSON: "
+              + e.getMessage(),
           e);
     }
   }

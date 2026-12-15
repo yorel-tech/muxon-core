@@ -105,8 +105,7 @@ class TenantAwareNetworkProviderRegistryTest {
     NetworkProvider first = registry.getNetworkProvider(providerId, () -> stub("one"));
 
     // Age the cached entry past the TTL via reflection (no waiting five minutes).
-    Field cacheField =
-        TenantAwareNetworkProviderRegistry.class.getDeclaredField("networkCache");
+    Field cacheField = TenantAwareNetworkProviderRegistry.class.getDeclaredField("networkCache");
     cacheField.setAccessible(true);
     Map<UUID, Object> cache = (Map<UUID, Object>) cacheField.get(registry);
     Class<?> entryClass =

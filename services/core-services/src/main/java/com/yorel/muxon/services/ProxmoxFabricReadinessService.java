@@ -21,13 +21,13 @@ import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.providers.network.FabricValidationRequest;
 import com.yorel.muxon.providers.proxmox.ProxmoxNetworkProvider;
 import com.yorel.muxon.providers.proxmox.ProxmoxReadinessReport;
+import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import jakarta.persistence.EntityNotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -59,8 +59,8 @@ public class ProxmoxFabricReadinessService {
   /**
    * Evaluates readiness for one fabric network.
    *
-   * @throws EntityNotFoundException when the datacenter or fabric is unknown, or the fabric
-   *     does not belong to the datacenter
+   * @throws EntityNotFoundException when the datacenter or fabric is unknown, or the fabric does
+   *     not belong to the datacenter
    * @throws IllegalArgumentException when the fabric's provider is not a Proxmox cluster
    */
   @Transactional(readOnly = true)
@@ -111,7 +111,8 @@ public class ProxmoxFabricReadinessService {
         fabricNetworksService.listByDatacenter(datacenterId).stream()
             .anyMatch(fabric -> fabric.getId().equals(fabricNetworkId));
     if (!belongs) {
-      throw new EntityNotFoundException("Fabric network not found in datacenter: " + fabricNetworkId);
+      throw new EntityNotFoundException(
+          "Fabric network not found in datacenter: " + fabricNetworkId);
     }
     return fabricNetworksService.getById(fabricNetworkId);
   }

@@ -42,7 +42,10 @@ public record ProxmoxClusterState(
   /** One cluster member from {@code GET /nodes}. */
   public record ClusterNode(String name, boolean online) {}
 
-  /** Outcome of a {@link ProxmoxRequiredPrivileges.CapabilityProbe} against {@code /access/permissions}. */
+  /**
+   * Outcome of a {@link ProxmoxRequiredPrivileges.CapabilityProbe} against {@code
+   * /access/permissions}.
+   */
   public enum PermissionVerdict {
     GRANTED,
     DENIED,

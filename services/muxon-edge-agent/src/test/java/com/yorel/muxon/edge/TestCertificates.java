@@ -107,7 +107,8 @@ final class TestCertificates {
         otherCa.toString(),
         "-file",
         otherCert.toString());
-    certs.issue(keytool, otherCa, "client", "CN=edge-other", certs.untrustedClient, otherCert, false);
+    certs.issue(
+        keytool, otherCa, "client", "CN=edge-other", certs.untrustedClient, otherCert, false);
     certs.key(
         keytool,
         "-importcert",

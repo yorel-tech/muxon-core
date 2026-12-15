@@ -31,9 +31,9 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * In-process fake PVE endpoint for transport tests. Routes are exact
- * {@code METHOD + " " + rawPath} matches with queued responses, so sequential identical requests
- * (polling, list-then-relist) can return different payloads. Everything is recorded.
+ * In-process fake PVE endpoint for transport tests. Routes are exact {@code METHOD + " " + rawPath}
+ * matches with queued responses, so sequential identical requests (polling, list-then-relist) can
+ * return different payloads. Everything is recorded.
  */
 final class MockPveServer implements AutoCloseable {
 
@@ -47,8 +47,7 @@ final class MockPveServer implements AutoCloseable {
 
   private final HttpServer server;
   private final Map<String, Queue<MockResponse>> routes = new ConcurrentHashMap<>();
-  private final List<RecordedRequest> requests =
-      Collections.synchronizedList(new ArrayList<>());
+  private final List<RecordedRequest> requests = Collections.synchronizedList(new ArrayList<>());
 
   MockPveServer() {
     try {
@@ -110,14 +109,15 @@ final class MockPveServer implements AutoCloseable {
   private void handle(HttpExchange exchange) throws IOException {
     String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
     Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-    exchange.getRequestHeaders().forEach((name, values) -> headers.put(name, String.join(",", values)));
+    exchange
+        .getRequestHeaders()
+        .forEach((name, values) -> headers.put(name, String.join(",", values)));
     requests.add(
         new RecordedRequest(
             exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(), headers, body));
     Queue<MockResponse> queue =
         routes.get(exchange.getRequestMethod() + " " + exchange.getRequestURI().getRawPath());
-    MockResponse response =
-        queue == null ? null : queue.poll();
+    MockResponse response = queue == null ? null : queue.poll();
     if (response == null) {
       response = new MockResponse(404, "{\"errors\":{\"_\":\"no stub for this request\"}}");
     }

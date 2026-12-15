@@ -121,7 +121,8 @@ class ProxmoxTaskPollerTest {
   void invalidArgumentsRejected() {
     AtomicInteger sleeps = new AtomicInteger();
     assertThrows(
-        IllegalArgumentException.class, () -> poller(sleeps).await("  ", UPID, Duration.ofSeconds(1)));
+        IllegalArgumentException.class,
+        () -> poller(sleeps).await("  ", UPID, Duration.ofSeconds(1)));
     assertThrows(
         IllegalArgumentException.class, () -> poller(sleeps).await("pve1", UPID, Duration.ZERO));
   }

@@ -36,8 +36,7 @@ public record ProxmoxReadinessReport(
   /** Per-node verdict: whether the node was checked, usable, and why not. */
   public record NodeReadiness(String node, boolean checked, boolean present, String detail) {}
 
-  public static ProxmoxReadinessReport ok(
-      List<String> warnings, List<NodeReadiness> nodes) {
+  public static ProxmoxReadinessReport ok(List<String> warnings, List<NodeReadiness> nodes) {
     return new ProxmoxReadinessReport(true, List.of(), warnings, nodes);
   }
 

@@ -116,8 +116,7 @@ class NetworkRetryPolicyTest {
 
   @Test
   void wrappedFailuresAreUnwrapped() {
-    ExecutionException wrapped =
-        new ExecutionException(new TimeoutException("slow cluster"));
+    ExecutionException wrapped = new ExecutionException(new TimeoutException("slow cluster"));
 
     assertTrue(NetworkRetryPolicy.classify(wrapped, 1).retryable());
   }

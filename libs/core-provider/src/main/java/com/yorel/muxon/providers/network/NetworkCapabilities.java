@@ -38,7 +38,8 @@ public record NetworkCapabilities(
 
   /** Capabilities for providers with no networking support (stubs fail closed). */
   public static NetworkCapabilities none() {
-    return new NetworkCapabilities(false, false, false, false, false, List.of(), List.of(), List.of());
+    return new NetworkCapabilities(
+        false, false, false, false, false, List.of(), List.of(), List.of());
   }
 
   /** Whether the provider can realize the requested fabric mode at all. */

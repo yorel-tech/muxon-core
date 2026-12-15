@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,8 +32,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
- * End-to-end SDN segment lifecycle against {@link MockPveServer}: create, adopt-on-retry,
- * drift update, collision refusal, zone validation, and guarded deletion.
+ * End-to-end SDN segment lifecycle against {@link MockPveServer}: create, adopt-on-retry, drift
+ * update, collision refusal, zone validation, and guarded deletion.
  */
 class ProxmoxSubnetProvisionerTest {
 
@@ -57,14 +70,22 @@ class ProxmoxSubnetProvisionerTest {
         PROVIDER,
         VPC,
         Map.of(
-            "schemaVersion", 1,
-            "realizationMode", "SDN",
-            "zoneId", ZONE,
-            "zoneType", zoneType,
-            "underlayBridge", "vmbr0",
-            "mtu", 1450,
-            "addressService", "PROXMOX_DHCP",
-            "manageZone", false),
+            "schemaVersion",
+            1,
+            "realizationMode",
+            "SDN",
+            "zoneId",
+            ZONE,
+            "zoneType",
+            zoneType,
+            "underlayBridge",
+            "vmbr0",
+            "mtu",
+            1450,
+            "addressService",
+            "PROXMOX_DHCP",
+            "manageZone",
+            false),
         List.of("pve1"),
         null);
   }
@@ -92,11 +113,10 @@ class ProxmoxSubnetProvisionerTest {
 
   private void enqueueApplyAndConverged() {
     server.enqueue("PUT", "/api2/json/cluster/sdn", 200, "{\"data\":\"" + UPID + "\"}");
-    server.enqueue("GET", taskPath(), 200,
-        "{\"data\":{\"status\":\"stopped\",\"exitstatus\":\"OK\"}}");
+    server.enqueue(
+        "GET", taskPath(), 200, "{\"data\":{\"status\":\"stopped\",\"exitstatus\":\"OK\"}}");
     server.enqueueGet(
-        "/api2/json/nodes/pve1/network",
-        "[{\"iface\":\"" + vnet() + "\",\"type\":\"bridge\"}]");
+        "/api2/json/nodes/pve1/network", "[{\"iface\":\"" + vnet() + "\",\"type\":\"bridge\"}]");
   }
 
   private String vnetRow(String zone, String alias) {
@@ -104,9 +124,20 @@ class ProxmoxSubnetProvisionerTest {
   }
 
   private String subnetRow(String gateway, String dhcp, String dns, String snat) {
-    return "[{\"subnet\":\"" + sectionId() + "\",\"vnet\":\"" + vnet()
-        + "\",\"gateway\":\"" + gateway + "\",\"dhcp-range\":[\"" + dhcp + "\"],"
-        + "\"dns\":\"" + dns + "\",\"snat\":\"" + snat + "\"}]";
+    return "[{\"subnet\":\""
+        + sectionId()
+        + "\",\"vnet\":\""
+        + vnet()
+        + "\",\"gateway\":\""
+        + gateway
+        + "\",\"dhcp-range\":[\""
+        + dhcp
+        + "\"],"
+        + "\"dns\":\""
+        + dns
+        + "\",\"snat\":\""
+        + snat
+        + "\"}]";
   }
 
   private String convergedSubnetRow() {
@@ -188,7 +219,8 @@ class ProxmoxSubnetProvisionerTest {
       server.enqueueGet("/api2/json/cluster/sdn/vnets", vnetRow("other-zone", alias()));
       server.enqueue("PUT", "/api2/json/cluster/sdn/vnets/" + vnet(), 200, "{\"data\":null}");
       // Owned subnet row with a stale gateway: gateway is repaired in place.
-      server.enqueueGet("/api2/json/cluster/sdn/subnets",
+      server.enqueueGet(
+          "/api2/json/cluster/sdn/subnets",
           subnetRow("10.20.0.99", "10.20.0.2-10.20.0.254", "10.20.0.2", "0"));
       server.enqueue(
           "PUT", "/api2/json/cluster/sdn/subnets/" + sectionId(), 200, "{\"data\":null}");
@@ -218,8 +250,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().provisionSubnet(spec("vxlan")));
+              NetworkProviderException.class, () -> provisioner().provisionSubnet(spec("vxlan")));
       assertEquals(ProviderErrorCategory.CONFLICT, failure.getCategory());
       assertEquals(0, server.countRequests("POST", "/api2/json/cluster/sdn/vnets"));
       assertEquals(0, server.countRequests("PUT", "/api2/json/cluster/sdn"));
@@ -239,8 +270,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().provisionSubnet(spec("vxlan")));
+              NetworkProviderException.class, () -> provisioner().provisionSubnet(spec("vxlan")));
       assertEquals(ProviderErrorCategory.CONFLICT, failure.getCategory());
       assertTrue(failure.getMessage().contains("renamed or removed"));
     } finally {
@@ -256,8 +286,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().provisionSubnet(spec("vxlan")));
+              NetworkProviderException.class, () -> provisioner().provisionSubnet(spec("vxlan")));
       assertEquals(ProviderErrorCategory.INVALID_CONFIGURATION, failure.getCategory());
       assertTrue(failure.getMessage().contains("does not exist"));
     } finally {
@@ -271,8 +300,7 @@ class ProxmoxSubnetProvisionerTest {
     try {
       FabricConfigException failure =
           assertThrows(
-              FabricConfigException.class,
-              () -> provisioner().provisionSubnet(spec("evpn")));
+              FabricConfigException.class, () -> provisioner().provisionSubnet(spec("evpn")));
       assertTrue(failure.getMessage().contains("Enterprise"));
       assertTrue(server.requests().isEmpty());
     } finally {
@@ -288,8 +316,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().provisionSubnet(spec("vxlan")));
+              NetworkProviderException.class, () -> provisioner().provisionSubnet(spec("vxlan")));
       assertEquals(ProviderErrorCategory.INVALID_CONFIGURATION, failure.getCategory());
       assertTrue(failure.getMessage().contains("Enterprise"));
     } finally {
@@ -305,8 +332,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().provisionSubnet(spec("vxlan")));
+              NetworkProviderException.class, () -> provisioner().provisionSubnet(spec("vxlan")));
       assertEquals(ProviderErrorCategory.INVALID_CONFIGURATION, failure.getCategory());
       assertTrue(failure.getMessage().contains("type mismatch"));
     } finally {
@@ -327,8 +353,8 @@ class ProxmoxSubnetProvisionerTest {
           "DELETE", "/api2/json/cluster/sdn/subnets/" + sectionId(), 200, "{\"data\":null}");
       server.enqueue("DELETE", "/api2/json/cluster/sdn/vnets/" + vnet(), 200, "{\"data\":null}");
       server.enqueue("PUT", "/api2/json/cluster/sdn", 200, "{\"data\":\"" + UPID + "\"}");
-      server.enqueue("GET", taskPath(), 200,
-          "{\"data\":{\"status\":\"stopped\",\"exitstatus\":\"OK\"}}");
+      server.enqueue(
+          "GET", taskPath(), 200, "{\"data\":{\"status\":\"stopped\",\"exitstatus\":\"OK\"}}");
       server.enqueueGet("/api2/json/cluster/sdn/vnets", "[]");
 
       provisioner().deleteSubnet(handle, PROVIDER);
@@ -352,8 +378,7 @@ class ProxmoxSubnetProvisionerTest {
       provisioner().deleteSubnet(handle, PROVIDER);
 
       assertEquals(
-          0,
-          server.countRequests("DELETE", "/api2/json/cluster/sdn/subnets/" + sectionId()));
+          0, server.countRequests("DELETE", "/api2/json/cluster/sdn/subnets/" + sectionId()));
       assertEquals(0, server.countRequests("PUT", "/api2/json/cluster/sdn"));
     } finally {
       server.close();
@@ -373,8 +398,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().deleteSubnet(handle, PROVIDER));
+              NetworkProviderException.class, () -> provisioner().deleteSubnet(handle, PROVIDER));
       assertEquals(ProviderErrorCategory.CONFLICT, failure.getCategory());
       assertEquals(0, server.countRequests("DELETE", "/api2/json/cluster/sdn/vnets/" + vnet()));
       assertEquals(0, server.countRequests("PUT", "/api2/json/cluster/sdn"));
@@ -393,14 +417,19 @@ class ProxmoxSubnetProvisionerTest {
       server.enqueueGet("/api2/json/cluster/sdn/vnets", vnetRow(ZONE, alias()));
       server.enqueueGet(
           "/api2/json/cluster/sdn/subnets",
-          "[{\"subnet\":\"" + sectionId() + "\",\"vnet\":\"" + vnet()
-              + "\",\"gateway\":\"10.20.0.1\"},{\"subnet\":\"" + vnet()
-              + "-10.99.0.0-24\",\"vnet\":\"" + vnet() + "\",\"gateway\":\"10.99.0.1\"}]");
+          "[{\"subnet\":\""
+              + sectionId()
+              + "\",\"vnet\":\""
+              + vnet()
+              + "\",\"gateway\":\"10.20.0.1\"},{\"subnet\":\""
+              + vnet()
+              + "-10.99.0.0-24\",\"vnet\":\""
+              + vnet()
+              + "\",\"gateway\":\"10.99.0.1\"}]");
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().deleteSubnet(handle, PROVIDER));
+              NetworkProviderException.class, () -> provisioner().deleteSubnet(handle, PROVIDER));
       assertEquals(ProviderErrorCategory.CONFLICT, failure.getCategory());
       assertTrue(failure.getMessage().contains("still carries subnets"));
       assertEquals(0, server.countRequests("DELETE", "/api2/json/cluster/sdn/vnets/" + vnet()));
@@ -419,8 +448,7 @@ class ProxmoxSubnetProvisionerTest {
 
       NetworkProviderException failure =
           assertThrows(
-              NetworkProviderException.class,
-              () -> provisioner().deleteSubnet(legacy, PROVIDER));
+              NetworkProviderException.class, () -> provisioner().deleteSubnet(legacy, PROVIDER));
       assertEquals(ProviderErrorCategory.INVALID_CONFIGURATION, failure.getCategory());
       assertTrue(server.requests().isEmpty());
     } finally {

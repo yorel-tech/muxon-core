@@ -114,8 +114,7 @@ public final class EdgeAgentService {
           EdgeAgentException.Reason.INVALID, "desired state requires vpcId and edgeNodeId");
     }
     if (state.generation() < 1) {
-      throw new EdgeAgentException(
-          EdgeAgentException.Reason.INVALID, "generation must be >= 1");
+      throw new EdgeAgentException(EdgeAgentException.Reason.INVALID, "generation must be >= 1");
     }
     if (state.digest() != null && !state.digest().equals(EdgeDesiredState.computeDigest(state))) {
       throw new EdgeAgentException(

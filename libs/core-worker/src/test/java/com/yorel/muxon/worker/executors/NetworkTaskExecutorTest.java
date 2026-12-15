@@ -360,8 +360,7 @@ class NetworkTaskExecutorTest {
 
   @Test
   void missingSubnetFailsCommand() {
-    CommandMessage cmd =
-        command(NetworkQueueCommands.SUBNET_PROVISION, UUID.randomUUID(), 1);
+    CommandMessage cmd = command(NetworkQueueCommands.SUBNET_PROVISION, UUID.randomUUID(), 1);
 
     executor.execute(cmd);
 

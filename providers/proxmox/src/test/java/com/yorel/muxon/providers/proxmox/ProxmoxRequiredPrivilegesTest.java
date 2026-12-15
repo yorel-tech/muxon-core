@@ -49,8 +49,7 @@ class ProxmoxRequiredPrivilegesTest {
     for (String privilege : ProxmoxRequiredPrivileges.exampleRole().privileges()) {
       assertFalse(privilege.contains("*"), "wildcard privilege: " + privilege);
     }
-    assertFalse(
-        ProxmoxRequiredPrivileges.exampleRole().privileges().contains("Administrator"));
+    assertFalse(ProxmoxRequiredPrivileges.exampleRole().privileges().contains("Administrator"));
     assertFalse(
         ProxmoxRequiredPrivileges.exampleRole().privileges().contains("Permissions.Modify"));
     assertFalse(ProxmoxRequiredPrivileges.exampleRole().privileges().contains("User.Modify"));
@@ -59,9 +58,7 @@ class ProxmoxRequiredPrivilegesTest {
   @Test
   void probesDistinguishAuditFromMutation() {
     long mutations =
-        ProxmoxRequiredPrivileges.PROBES.stream()
-            .filter(p -> p.id().startsWith("mutate-"))
-            .count();
+        ProxmoxRequiredPrivileges.PROBES.stream().filter(p -> p.id().startsWith("mutate-")).count();
     long audits =
         ProxmoxRequiredPrivileges.PROBES.stream().filter(p -> p.id().startsWith("audit-")).count();
     assertTrue(mutations >= 3, "expected SDN, VM, and firewall mutation probes");

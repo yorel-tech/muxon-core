@@ -41,9 +41,7 @@ public final class ProxmoxEffectiveReadiness {
     }
   }
 
-  /**
-   * Derives effective readiness from configured (entitlement) flags and observed prerequisites.
-   */
+  /** Derives effective readiness from configured (entitlement) flags and observed prerequisites. */
   public static EffectiveReadiness derive(
       boolean configuredPublicIp,
       boolean configuredVxlan,
@@ -52,8 +50,7 @@ public final class ProxmoxEffectiveReadiness {
       boolean edgePresent,
       boolean edgeReachable) {
     List<String> reasons = new ArrayList<>();
-    boolean publicIpSupported =
-        configuredPublicIp && fabricUsable && edgePresent && edgeReachable;
+    boolean publicIpSupported = configuredPublicIp && fabricUsable && edgePresent && edgeReachable;
     if (!configuredPublicIp) {
       reasons.add("public IP is not enabled in datacenter capabilities");
     }

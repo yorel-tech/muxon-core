@@ -37,8 +37,8 @@ import tools.jackson.databind.JsonNode;
  * <ul>
  *   <li>{@code 404} on SDN/firewall/permission endpoints degrades to empty/unknown (older or
  *       partially-initialized clusters) instead of aborting the whole inspection.
- *   <li>Any transport failure reading {@code /access/permissions} degrades every probe to
- *       {@code UNKNOWN} — evaluation warns instead of claiming least privilege it cannot see.
+ *   <li>Any transport failure reading {@code /access/permissions} degrades every probe to {@code
+ *       UNKNOWN} — evaluation warns instead of claiming least privilege it cannot see.
  * </ul>
  */
 public final class ProxmoxClusterInspector {

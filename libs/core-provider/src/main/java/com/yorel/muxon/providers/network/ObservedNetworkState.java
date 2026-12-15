@@ -28,12 +28,10 @@ public record ObservedNetworkState(
     Instant observedAt) {
 
   public ObservedNetworkState {
-    observedAttributes =
-        observedAttributes == null ? Map.of() : Map.copyOf(observedAttributes);
+    observedAttributes = observedAttributes == null ? Map.of() : Map.copyOf(observedAttributes);
   }
 
   public static ObservedNetworkState missing(String providerHandle) {
-    return new ObservedNetworkState(
-        providerHandle, false, false, null, Map.of(), Instant.now());
+    return new ObservedNetworkState(providerHandle, false, false, null, Map.of(), Instant.now());
   }
 }

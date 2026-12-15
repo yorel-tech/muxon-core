@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import java.util.ArrayList;
@@ -9,8 +22,8 @@ import java.util.List;
  * Derives Proxmox {@code dhcp-range} ({@code start-end}) entries from a subnet CIDR.
  *
  * <p>The ranges cover every usable host address except the gateway: the network and broadcast
- * addresses are never handed out, and a mid-range gateway splits the pool into two ranges.
- * IPv6 and subnets with no usable hosts yield no ranges (IPv6 is out of scope for this change).
+ * addresses are never handed out, and a mid-range gateway splits the pool into two ranges. IPv6 and
+ * subnets with no usable hosts yield no ranges (IPv6 is out of scope for this change).
  */
 public final class ProxmoxDhcpRanges {
 
@@ -92,7 +105,12 @@ public final class ProxmoxDhcpRanges {
   }
 
   private static String format(long ip) {
-    return ((ip >>> 24) & 0xFF) + "." + ((ip >>> 16) & 0xFF) + "." + ((ip >>> 8) & 0xFF) + "."
+    return ((ip >>> 24) & 0xFF)
+        + "."
+        + ((ip >>> 16) & 0xFF)
+        + "."
+        + ((ip >>> 8) & 0xFF)
+        + "."
         + (ip & 0xFF);
   }
 }

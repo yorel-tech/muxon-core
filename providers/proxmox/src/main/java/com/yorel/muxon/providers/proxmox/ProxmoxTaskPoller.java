@@ -15,8 +15,8 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import java.time.Duration;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Waits on Proxmox task UPIDs ({@code GET /nodes/{node}/tasks/{upid}/status}) with an overall
@@ -28,8 +28,8 @@ import java.time.Duration;
  *   <li>{@code SUCCESS} — task stopped with {@code OK}; safe to proceed.
  *   <li>{@code FAILED} — task stopped with a non-OK exit status; the redacted exit status is
  *       preserved for the {@code network_operation} row.
- *   <li>{@code TASK_LOST} — the status endpoint 404s: the node forgot the task (restart,
- *       retention expiry). Callers must re-observe desired-vs-actual state, never assume success.
+ *   <li>{@code TASK_LOST} — the status endpoint 404s: the node forgot the task (restart, retention
+ *       expiry). Callers must re-observe desired-vs-actual state, never assume success.
  *   <li>{@code TIMEOUT} — deadline elapsed while still running; the task may still complete
  *       server-side, so callers must reconcile rather than blindly retry.
  * </ul>
@@ -85,8 +85,8 @@ public final class ProxmoxTaskPoller {
    * Blocks until the task reaches a terminal state or {@code timeout} elapses.
    *
    * @throws IllegalArgumentException when node or UPID is blank
-   * @throws ProxmoxApiException on transport failures or task failure only when callers opt in
-   *     via {@link #awaitOrThrow}; this method itself returns {@link TaskResult} for FAILED
+   * @throws ProxmoxApiException on transport failures or task failure only when callers opt in via
+   *     {@link #awaitOrThrow}; this method itself returns {@link TaskResult} for FAILED
    */
   public TaskResult await(String node, String upid, Duration timeout) {
     requireNonBlank(node, "node");
@@ -131,9 +131,9 @@ public final class ProxmoxTaskPoller {
   }
 
   /**
-   * Awaits and throws a non-retryable {@link ProxmoxApiException} on FAILED/TASK_LOST, retryable
-   * on TIMEOUT, so orchestration workers can fail the owning {@code network_operation} row with
-   * one call.
+   * Awaits and throws a non-retryable {@link ProxmoxApiException} on FAILED/TASK_LOST, retryable on
+   * TIMEOUT, so orchestration workers can fail the owning {@code network_operation} row with one
+   * call.
    */
   public String awaitOrThrow(String node, String upid, Duration timeout) {
     TaskResult result = await(node, upid, timeout);

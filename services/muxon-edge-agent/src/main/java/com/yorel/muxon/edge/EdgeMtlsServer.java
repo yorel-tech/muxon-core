@@ -38,8 +38,8 @@ import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 
 /**
- * mTLS gRPC listener. Client certificates must chain to the configured trust store; the common
- * name is then checked against the agent allowlist before any generation is applied.
+ * mTLS gRPC listener. Client certificates must chain to the configured trust store; the common name
+ * is then checked against the agent allowlist before any generation is applied.
  */
 public final class EdgeMtlsServer implements AutoCloseable {
 
@@ -170,7 +170,8 @@ public final class EdgeMtlsServer implements AutoCloseable {
       String commonName = callerName(call);
       if (commonName == null) {
         call.close(
-            Status.PERMISSION_DENIED.withDescription("client certificate required"), new Metadata());
+            Status.PERMISSION_DENIED.withDescription("client certificate required"),
+            new Metadata());
         return new ServerCall.Listener<>() {};
       }
       Context context = Context.current().withValue(CALLER, commonName);

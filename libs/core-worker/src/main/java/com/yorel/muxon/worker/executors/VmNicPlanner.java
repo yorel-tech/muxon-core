@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.worker.executors;
 
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -15,8 +28,8 @@ import tools.jackson.databind.JsonNode;
 /**
  * Ordered NIC intents from a VM spec, resolved only after a node is selected.
  *
- * <p>Any unresolved or node-incompatible subnet aborts the whole list, so the caller never sends
- * a partial create.
+ * <p>Any unresolved or node-incompatible subnet aborts the whole list, so the caller never sends a
+ * partial create.
  */
 public final class VmNicPlanner {
 
@@ -126,8 +139,7 @@ public final class VmNicPlanner {
     List<NicPayload> payloads = new ArrayList<>();
     for (int i = 0; i < nics.size(); i++) {
       ResolvedNicAttachment nic = nics.get(i);
-      payloads.add(
-          new NicPayload(i, ProxmoxNicRenderer.render(nic), parseGroups(nic)));
+      payloads.add(new NicPayload(i, ProxmoxNicRenderer.render(nic), parseGroups(nic)));
     }
     return List.copyOf(payloads);
   }
@@ -182,5 +194,4 @@ public final class VmNicPlanner {
     }
     return List.copyOf(ids);
   }
-
 }

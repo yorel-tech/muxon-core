@@ -211,9 +211,7 @@ public class SubnetService {
     }
   }
 
-  /**
-   * Builds the async provision command for a subnet. Package-visible for tests.
-   */
+  /** Builds the async provision command for a subnet. Package-visible for tests. */
   static CommandMessage buildProvisionCommand(
       UUID subnetId, UUID fabricNetworkId, UUID providerId) {
     Map<String, Object> payload = new HashMap<>();
@@ -238,9 +236,7 @@ public class SubnetService {
         .build();
   }
 
-  /**
-   * Builds the async provider-cleanup command for a subnet. Package-visible for tests.
-   */
+  /** Builds the async provider-cleanup command for a subnet. Package-visible for tests. */
   static CommandMessage buildDeleteCommand(SubnetEntity subnet) {
     Map<String, Object> payload = new HashMap<>();
     payload.put(NetworkQueuePayloadKeys.SUBNET_ID, subnet.getId().toString());

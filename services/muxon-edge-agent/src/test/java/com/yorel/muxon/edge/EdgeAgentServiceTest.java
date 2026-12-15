@@ -119,7 +119,8 @@ class EdgeAgentServiceTest {
       calls.add(List.copyOf(argv));
       if (argv.contains("-f")) {
         try {
-          scripts.add(java.nio.file.Files.readString(java.nio.file.Path.of(argv.get(argv.size() - 1))));
+          scripts.add(
+              java.nio.file.Files.readString(java.nio.file.Path.of(argv.get(argv.size() - 1))));
         } catch (Exception e) {
           scripts.add("");
         }

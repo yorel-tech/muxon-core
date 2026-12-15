@@ -33,7 +33,8 @@ class EdgeNodeReadinessTest {
 
   @Test
   void malformedCapabilitiesCannotBecomeReady() {
-    EdgeNodeReadiness.Assessment missing = EdgeNodeReadiness.evaluate("{", (endpoint, identity) -> true);
+    EdgeNodeReadiness.Assessment missing =
+        EdgeNodeReadiness.evaluate("{", (endpoint, identity) -> true);
     assertFalse(missing.ready());
     assertTrue(missing.errors().get(0).contains("JSON"));
 

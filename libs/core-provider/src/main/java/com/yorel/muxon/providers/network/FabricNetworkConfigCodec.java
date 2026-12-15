@@ -25,9 +25,9 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Versioned codec for {@code fabric_network.config} (Proxmox realization).
  *
- * <p>Rejects unknown schema versions, unsupported modes, invalid VLAN pools, unsafe MTUs, and
- * EVPN (Enterprise-only) with field-aware {@link FabricConfigException}s. Muxon validates but
- * never creates the zone/base bridge — those stay operator-owned.
+ * <p>Rejects unknown schema versions, unsupported modes, invalid VLAN pools, unsafe MTUs, and EVPN
+ * (Enterprise-only) with field-aware {@link FabricConfigException}s. Muxon validates but never
+ * creates the zone/base bridge — those stay operator-owned.
  */
 public final class FabricNetworkConfigCodec {
 
@@ -64,7 +64,9 @@ public final class FabricNetworkConfigCodec {
     if (schemaVersion != FabricNetworkConfig.SUPPORTED_SCHEMA_VERSION) {
       throw new FabricConfigException(
           "schemaVersion",
-          "unsupported fabric config schemaVersion " + schemaVersion + "; expected "
+          "unsupported fabric config schemaVersion "
+              + schemaVersion
+              + "; expected "
               + FabricNetworkConfig.SUPPORTED_SCHEMA_VERSION);
     }
     String mode = text(root, "realizationMode");
@@ -138,7 +140,8 @@ public final class FabricNetworkConfigCodec {
     }
     if (!SDN_ZONE_TYPES.contains(normalizedZone)) {
       throw new FabricConfigException(
-          "zoneType", "unsupported SDN zoneType '" + zoneType + "': expected simple, vlan, or vxlan");
+          "zoneType",
+          "unsupported SDN zoneType '" + zoneType + "': expected simple, vlan, or vxlan");
     }
     String underlay = text(root, "underlayBridge");
     if (underlay == null || underlay.isBlank()) {
@@ -146,11 +149,17 @@ public final class FabricNetworkConfigCodec {
           "underlayBridge", "SDN mode requires underlayBridge carrying zone traffic");
     }
     Integer mtu = optionalMtu(root);
-    if ("vxlan".equals(normalizedZone) && mtu != null && mtu - VXLAN_OVERHEAD_BYTES < MIN_TENANT_MTU) {
+    if ("vxlan".equals(normalizedZone)
+        && mtu != null
+        && mtu - VXLAN_OVERHEAD_BYTES < MIN_TENANT_MTU) {
       throw new FabricConfigException(
           "mtu",
-          "underlay MTU " + mtu + " is unsafe for VXLAN: tenant MTU would be "
-              + (mtu - VXLAN_OVERHEAD_BYTES) + ", below minimum " + MIN_TENANT_MTU);
+          "underlay MTU "
+              + mtu
+              + " is unsafe for VXLAN: tenant MTU would be "
+              + (mtu - VXLAN_OVERHEAD_BYTES)
+              + ", below minimum "
+              + MIN_TENANT_MTU);
     }
     String addressService = optionalAddressService(root, "PROXMOX_DHCP");
     boolean manageZone = root.path("manageZone").asBoolean(false);
@@ -181,7 +190,9 @@ public final class FabricNetworkConfigCodec {
       throw new FabricConfigException(
           "vlanPool",
           "vlanPool must satisfy 2 <= start <= end <= 4094 (tags 1 and 4095 are reserved); got "
-              + start + "-" + end);
+              + start
+              + "-"
+              + end);
     }
     List<Integer> excluded = new ArrayList<>();
     JsonNode excludedNode = root.path("excludedVlans");

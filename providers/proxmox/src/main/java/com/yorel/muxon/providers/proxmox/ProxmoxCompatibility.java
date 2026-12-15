@@ -57,8 +57,7 @@ public final class ProxmoxCompatibility {
     }
 
     public boolean meetsMinimum() {
-      return major > MINIMUM_MAJOR
-          || (major == MINIMUM_MAJOR && minor >= MINIMUM_MINOR);
+      return major > MINIMUM_MAJOR || (major == MINIMUM_MAJOR && minor >= MINIMUM_MINOR);
     }
 
     @Override

@@ -73,7 +73,8 @@ class ProxmoxEdgeNicAttacherTest {
   void firstAttachWritesTheNextFreeNic() throws Exception {
     try (MockPveServer server = new MockPveServer()) {
       String path = "/api2/json/nodes/pve1/qemu/100/config";
-      server.enqueueGet(path, "{\"net0\":\"virtio,bridge=vmbr0\",\"net1\":\"virtio,bridge=vmbr1\"}");
+      server.enqueueGet(
+          path, "{\"net0\":\"virtio,bridge=vmbr0\",\"net1\":\"virtio,bridge=vmbr1\"}");
       server.enqueue("PUT", path, 200, "{\"data\":null}");
       Plan plan =
           new ProxmoxEdgeNicAttacher()

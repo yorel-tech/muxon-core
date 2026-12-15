@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -69,13 +82,20 @@ class ProxmoxBridgeVlanProvisionerTest {
         PROVIDER,
         UUID.randomUUID(),
         Map.of(
-            "schemaVersion", 1,
-            "realizationMode", "BRIDGE_VLAN",
-            "bridge", "vmbr0",
-            "bridgeType", bridgeType,
-            "vlanPool", Map.of("start", 100, "end", 399),
-            "mtu", 1500,
-            "addressService", addressService),
+            "schemaVersion",
+            1,
+            "realizationMode",
+            "BRIDGE_VLAN",
+            "bridge",
+            "vmbr0",
+            "bridgeType",
+            bridgeType,
+            "vlanPool",
+            Map.of("start", 100, "end", 399),
+            "mtu",
+            1500,
+            "addressService",
+            addressService),
         List.of("pve1"),
         vlan);
   }
@@ -92,8 +112,9 @@ class ProxmoxBridgeVlanProvisionerTest {
       assertEquals(120, decoded.vlan());
       assertNull(decoded.vnet());
       ResolvedNicAttachment nic =
-          provisioner(true).resolve(
-              new NicAttachmentRef(SUBNET, "10.20.0.0/24", handle, "vmbr0", "VLAN", List.of()));
+          provisioner(true)
+              .resolve(
+                  new NicAttachmentRef(SUBNET, "10.20.0.0/24", handle, "vmbr0", "VLAN", List.of()));
       assertEquals(ResolvedNicAttachment.AttachmentType.BRIDGE, nic.attachmentType());
       assertEquals("vmbr0", nic.bridgeName());
       assertEquals(120, nic.vlanTag());
@@ -111,8 +132,9 @@ class ProxmoxBridgeVlanProvisionerTest {
       stubNode("OVSBridge", 1, 1500);
       String handle = provisioner(true).provision(spec("OVS", "NONE", 200));
       ResolvedNicAttachment nic =
-          provisioner(true).resolve(
-              new NicAttachmentRef(SUBNET, "10.20.0.0/24", handle, "vmbr0", "VLAN", List.of()));
+          provisioner(true)
+              .resolve(
+                  new NicAttachmentRef(SUBNET, "10.20.0.0/24", handle, "vmbr0", "VLAN", List.of()));
       assertEquals("vmbr0", nic.bridgeName());
       assertEquals(200, nic.vlanTag());
       assertEquals(0, server.countRequests("POST", "/api2/json/nodes/pve1/network"));

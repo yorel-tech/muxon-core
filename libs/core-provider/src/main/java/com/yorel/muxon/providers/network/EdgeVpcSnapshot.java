@@ -44,11 +44,13 @@ public record EdgeVpcSnapshot(
     loadBalancers = loadBalancers == null ? List.of() : List.copyOf(loadBalancers);
   }
 
-  public record SubnetNic(UUID subnetId, String cidr, String gatewayIp, String providerAttachment) {}
+  public record SubnetNic(
+      UUID subnetId, String cidr, String gatewayIp, String providerAttachment) {}
 
   public record RouteEntry(String destinationCidr, String targetType, String targetRef) {}
 
-  public record NatGateway(UUID natGatewayId, UUID subnetId, String floatingIp, List<String> sourceCidrs) {
+  public record NatGateway(
+      UUID natGatewayId, UUID subnetId, String floatingIp, List<String> sourceCidrs) {
     public NatGateway {
       sourceCidrs = sourceCidrs == null ? List.of() : List.copyOf(sourceCidrs);
     }

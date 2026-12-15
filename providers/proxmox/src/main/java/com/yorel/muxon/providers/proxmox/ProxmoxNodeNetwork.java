@@ -15,10 +15,10 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import tools.jackson.databind.JsonNode;
 
 /**
  * A single row of {@code GET /nodes/{node}/network}: one Linux interface (physical NIC, bond,

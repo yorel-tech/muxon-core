@@ -21,9 +21,9 @@ import java.util.concurrent.CompletableFuture;
 /**
  * SPI for edge data-plane providers (north-south services on a registered edge node).
  *
- * <p>Uses desired-state replace semantics: the control plane sends the complete VPC picture and
- * the provider converges to it. Retried delivery of the same generation MUST NOT duplicate
- * routes, translations, or listeners.
+ * <p>Uses desired-state replace semantics: the control plane sends the complete VPC picture and the
+ * provider converges to it. Retried delivery of the same generation MUST NOT duplicate routes,
+ * translations, or listeners.
  */
 public interface EdgeNetworkProvider {
 

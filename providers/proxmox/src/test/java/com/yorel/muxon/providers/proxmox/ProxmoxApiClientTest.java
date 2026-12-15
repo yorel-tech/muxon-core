@@ -20,11 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import tools.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
 
 class ProxmoxApiClientTest {
 
@@ -45,7 +45,8 @@ class ProxmoxApiClientTest {
     JsonNode data = client.get("/nodes/pve1/network");
 
     assertTrue(data.isArray());
-    MockPveServer.RecordedRequest request = server.lastRequest("GET", "/api2/json/nodes/pve1/network");
+    MockPveServer.RecordedRequest request =
+        server.lastRequest("GET", "/api2/json/nodes/pve1/network");
     assertEquals(
         "PVEAPIToken=root@pam!muxon=token-secret-abc", request.headers().get("Authorization"));
   }
@@ -136,14 +137,12 @@ class ProxmoxApiClientTest {
     assertKind(503, ProxmoxApiException.Kind.SERVER_ERROR, true);
   }
 
-  private void assertKind(
-      int status, ProxmoxApiException.Kind kind, boolean retryable) {
+  private void assertKind(int status, ProxmoxApiException.Kind kind, boolean retryable) {
     try (MockPveServer local = new MockPveServer()) {
       local.enqueue("GET", "/api2/json/version", status, "{\"errors\":{\"_\":\"boom\"}}");
       ProxmoxApiClient client =
           new ProxmoxApiClient(local.baseUrl(), Map.of("apiToken", "root@pam!t=s"));
-      ProxmoxApiException e =
-          assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
+      ProxmoxApiException e = assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
       assertEquals(kind, e.kind());
       assertEquals(retryable, e.retryable());
       assertEquals(status, e.httpStatus());
@@ -154,11 +153,9 @@ class ProxmoxApiClientTest {
   void errorBodiesAreRedactedAndTruncated() {
     String longBody = "{\"errors\":\"" + "x".repeat(500) + " PVE:leaked-ticket-value\"}";
     server.enqueue("GET", "/api2/json/version", 500, longBody);
-    ProxmoxApiClient client =
-        new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t"));
+    ProxmoxApiClient client = new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t"));
 
-    ProxmoxApiException e =
-        assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
+    ProxmoxApiException e = assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
 
     assertFalse(e.getMessage().contains("leaked-ticket-value"));
     assertTrue(e.getMessage().length() < 600);
@@ -181,8 +178,7 @@ class ProxmoxApiClientTest {
   void missingEnvelopeAndNonJsonFailClosed() {
     server.enqueue("GET", "/api2/json/version", 200, "{\"unexpected\":1}");
     server.enqueue("GET", "/api2/json/nodes", 200, "not json at all");
-    ProxmoxApiClient client =
-        new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t"));
+    ProxmoxApiClient client = new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t"));
 
     assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
     assertThrows(ProxmoxApiException.class, () -> client.get("/nodes"));
@@ -193,11 +189,9 @@ class ProxmoxApiClientTest {
     try (MockPveServer slow = new MockPveServer()) {
       slow.enqueueDelayed("GET", "/api2/json/version", 200, "{\"data\":{}}", 5_000);
       ProxmoxApiClient client =
-          new ProxmoxApiClient(
-              slow.baseUrl(), Map.of("apiToken", "t"), Duration.ofMillis(150));
+          new ProxmoxApiClient(slow.baseUrl(), Map.of("apiToken", "t"), Duration.ofMillis(150));
 
-      ProxmoxApiException e =
-          assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
+      ProxmoxApiException e = assertThrows(ProxmoxApiException.class, () -> client.get("/version"));
       assertEquals(ProxmoxApiException.Kind.TIMEOUT, e.kind());
       assertTrue(e.retryable());
     }
@@ -205,7 +199,9 @@ class ProxmoxApiClientTest {
 
   @Test
   void upidSegmentsAreEncoded() {
-    assertEquals("UPID%3Apve1%3A0001%3A2F%3Aqmcreate%3A100%3Aroot%40pam%3A", ProxmoxApiClient.encodeSegment("UPID:pve1:0001:2F:qmcreate:100:root@pam:"));
+    assertEquals(
+        "UPID%3Apve1%3A0001%3A2F%3Aqmcreate%3A100%3Aroot%40pam%3A",
+        ProxmoxApiClient.encodeSegment("UPID:pve1:0001:2F:qmcreate:100:root@pam:"));
   }
 
   @Test

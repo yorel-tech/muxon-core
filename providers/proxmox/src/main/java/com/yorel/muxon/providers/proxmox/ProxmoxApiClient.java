@@ -15,8 +15,6 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -35,6 +33,8 @@ import java.util.regex.Pattern;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Minimal Proxmox VE REST transport backing the typed network/SDN/firewall administrators.
@@ -42,12 +42,12 @@ import javax.net.ssl.X509TrustManager;
  * <ul>
  *   <li><b>Auth:</b> API token ({@code apiToken} credential) preferred; falls back to
  *       username/password ticket flow with transparent re-authentication on 401.
- *   <li><b>Envelope:</b> unwraps the {@code {"data": ...}} envelope; surfaces redacted,
- *       truncated error bodies.
- *   <li><b>Deadlines:</b> every request carries a timeout ({@link #DEFAULT_REQUEST_TIMEOUT}
- *       unless overridden), so a hung PVE host fails fast with a retryable {@code TIMEOUT}.
- *   <li><b>Redaction:</b> all error text passes through {@link #redact(String)}; raw tickets,
- *       CSRF tokens, API-token secrets, and passwords never reach exceptions or logs.
+ *   <li><b>Envelope:</b> unwraps the {@code {"data": ...}} envelope; surfaces redacted, truncated
+ *       error bodies.
+ *   <li><b>Deadlines:</b> every request carries a timeout ({@link #DEFAULT_REQUEST_TIMEOUT} unless
+ *       overridden), so a hung PVE host fails fast with a retryable {@code TIMEOUT}.
+ *   <li><b>Redaction:</b> all error text passes through {@link #redact(String)}; raw tickets, CSRF
+ *       tokens, API-token secrets, and passwords never reach exceptions or logs.
  * </ul>
  *
  * <p>TLS verification is intentionally lenient toward self-signed cluster certificates, matching
@@ -59,10 +59,8 @@ public final class ProxmoxApiClient {
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final int MAX_ERROR_SNIPPET = 300;
 
-  private static final Pattern PASSWORD_PARAM =
-      Pattern.compile("(?i)(password=)[^&\\s\"}]*");
-  private static final Pattern API_TOKEN_VALUE =
-      Pattern.compile("(PVEAPIToken=)[^\\s\"}]*");
+  private static final Pattern PASSWORD_PARAM = Pattern.compile("(?i)(password=)[^&\\s\"}]*");
+  private static final Pattern API_TOKEN_VALUE = Pattern.compile("(PVEAPIToken=)[^\\s\"}]*");
   private static final Pattern TICKET_VALUE = Pattern.compile("(PVE:[A-Za-z0-9+/=_-]+)");
   private static final Pattern CSRF_VALUE =
       Pattern.compile("(?i)(\"CSRFPreventionToken\"\\s*:\\s*\")[^\"]+");
@@ -99,7 +97,8 @@ public final class ProxmoxApiClient {
     if (credentials == null) {
       throw new IllegalArgumentException("Proxmox credentials are required");
     }
-    this.endpoint = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
+    this.endpoint =
+        endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
     this.requestTimeout = requestTimeout == null ? DEFAULT_REQUEST_TIMEOUT : requestTimeout;
     String apiToken = blankToNull(credentials.get("apiToken"));
     if (apiToken != null) {
@@ -144,11 +143,12 @@ public final class ProxmoxApiClient {
   public JsonNode postForm(String path, Map<String, String> params) {
     Map<String, List<String>> multi = new LinkedHashMap<>();
     if (params != null) {
-      params.forEach((key, value) -> {
-        if (value != null) {
-          multi.put(key, List.of(value));
-        }
-      });
+      params.forEach(
+          (key, value) -> {
+            if (value != null) {
+              multi.put(key, List.of(value));
+            }
+          });
     }
     return postFormMulti(path, multi);
   }
@@ -160,11 +160,12 @@ public final class ProxmoxApiClient {
   public JsonNode putForm(String path, Map<String, String> params) {
     Map<String, List<String>> multi = new LinkedHashMap<>();
     if (params != null) {
-      params.forEach((key, value) -> {
-        if (value != null) {
-          multi.put(key, List.of(value));
-        }
-      });
+      params.forEach(
+          (key, value) -> {
+            if (value != null) {
+              multi.put(key, List.of(value));
+            }
+          });
     }
     return putFormMulti(path, multi);
   }
@@ -193,9 +194,7 @@ public final class ProxmoxApiClient {
 
   private HttpRequest.Builder builderFor(String method, String path, String body) {
     HttpRequest.Builder builder =
-        HttpRequest.newBuilder()
-            .uri(URI.create(baseApiUrl() + path))
-            .timeout(requestTimeout);
+        HttpRequest.newBuilder().uri(URI.create(baseApiUrl() + path)).timeout(requestTimeout);
     switch (method) {
       case "GET" -> builder.GET();
       case "DELETE" -> builder.DELETE();
@@ -314,20 +313,21 @@ public final class ProxmoxApiClient {
       return "";
     }
     StringJoiner joiner = new StringJoiner("&");
-    params.forEach((key, values) -> {
-      if (values == null) {
-        return;
-      }
-      for (String value : values) {
-        if (value == null) {
-          continue;
-        }
-        joiner.add(
-            URLEncoder.encode(key, StandardCharsets.UTF_8)
-                + "="
-                + URLEncoder.encode(value, StandardCharsets.UTF_8));
-      }
-    });
+    params.forEach(
+        (key, values) -> {
+          if (values == null) {
+            return;
+          }
+          for (String value : values) {
+            if (value == null) {
+              continue;
+            }
+            joiner.add(
+                URLEncoder.encode(key, StandardCharsets.UTF_8)
+                    + "="
+                    + URLEncoder.encode(value, StandardCharsets.UTF_8));
+          }
+        });
     return joiner.toString();
   }
 
@@ -347,8 +347,8 @@ public final class ProxmoxApiClient {
   }
 
   /**
-   * Redacts passwords, API-token secrets, ticket values, and CSRF tokens from arbitrary text.
-   * Every exception message in this package must pass through here before construction.
+   * Redacts passwords, API-token secrets, ticket values, and CSRF tokens from arbitrary text. Every
+   * exception message in this package must pass through here before construction.
    */
   public static String redact(String message) {
     if (message == null || message.isBlank()) {

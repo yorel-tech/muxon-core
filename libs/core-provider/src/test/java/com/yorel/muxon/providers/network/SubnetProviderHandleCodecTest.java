@@ -29,7 +29,8 @@ class SubnetProviderHandleCodecTest {
   @Test
   void sdnHandleRoundTrip() {
     String encoded =
-        SubnetProviderHandleCodec.encode(PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
+        SubnetProviderHandleCodec.encode(
+            PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
     SubnetProviderHandleCodec.SubnetProviderHandle decoded =
         SubnetProviderHandleCodec.decode(encoded, PROVIDER);
     assertEquals(1, decoded.v());
@@ -52,20 +53,25 @@ class SubnetProviderHandleCodecTest {
   @Test
   void tamperedFieldFailsIntegrityCheck() {
     String encoded =
-        SubnetProviderHandleCodec.encode(PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
+        SubnetProviderHandleCodec.encode(
+            PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
     String tampered = encoded.replace("mx4f7k2q", "mx9x9x9x");
     FabricConfigException failure =
-        assertThrows(FabricConfigException.class, () -> SubnetProviderHandleCodec.decode(tampered, PROVIDER));
+        assertThrows(
+            FabricConfigException.class,
+            () -> SubnetProviderHandleCodec.decode(tampered, PROVIDER));
     assertEquals("digest", failure.getField());
   }
 
   @Test
   void wrongProviderIsRejected() {
     String encoded =
-        SubnetProviderHandleCodec.encode(PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
+        SubnetProviderHandleCodec.encode(
+            PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
     UUID other = UUID.fromString("22222222-2222-2222-2222-222222222222");
     FabricConfigException failure =
-        assertThrows(FabricConfigException.class, () -> SubnetProviderHandleCodec.decode(encoded, other));
+        assertThrows(
+            FabricConfigException.class, () -> SubnetProviderHandleCodec.decode(encoded, other));
     assertEquals("providerId", failure.getField());
   }
 
@@ -73,17 +79,20 @@ class SubnetProviderHandleCodecTest {
   void malformedJsonIsRejected() {
     FabricConfigException failure =
         assertThrows(
-            FabricConfigException.class, () -> SubnetProviderHandleCodec.decode("not-json", PROVIDER));
+            FabricConfigException.class,
+            () -> SubnetProviderHandleCodec.decode("not-json", PROVIDER));
     assertEquals("providerHandle", failure.getField());
   }
 
   @Test
   void unknownVersionIsRejected() {
     String encoded =
-        SubnetProviderHandleCodec.encode(PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
+        SubnetProviderHandleCodec.encode(
+            PROVIDER, "SDN", "mxzone1", "mx4f7k2q", null, "mx4f7k2q", null);
     String future = encoded.replace("\"v\":1", "\"v\":2");
     FabricConfigException failure =
-        assertThrows(FabricConfigException.class, () -> SubnetProviderHandleCodec.decode(future, PROVIDER));
+        assertThrows(
+            FabricConfigException.class, () -> SubnetProviderHandleCodec.decode(future, PROVIDER));
     assertEquals("v", failure.getField());
   }
 }

@@ -27,8 +27,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Diagnostics for provider network operations (subnet provision/delete, SDN apply, NIC policy,
- * edge reconciliation).
+ * Diagnostics for provider network operations (subnet provision/delete, SDN apply, NIC policy, edge
+ * reconciliation).
  *
  * <p>Retains resource identity, operation, provider task id (Proxmox UPID or edge generation),
  * attempt count, status, and error classification. {@code errorMessage} MUST be redacted before

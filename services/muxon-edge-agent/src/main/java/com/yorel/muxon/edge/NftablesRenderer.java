@@ -23,8 +23,8 @@ import java.util.List;
 /**
  * Renders nftables text that touches only {@code table inet muxon}.
  *
- * <p>The script flushes the Muxon forward chain and re-adds rules. It never flushes the ruleset
- * or any operator table. Applying it twice yields the same chain contents.
+ * <p>The script flushes the Muxon forward chain and re-adds rules. It never flushes the ruleset or
+ * any operator table. Applying it twice yields the same chain contents.
  */
 public final class NftablesRenderer {
 
@@ -78,8 +78,7 @@ public final class NftablesRenderer {
       }
       if (!line.contains("inet muxon")) {
         throw new EdgeAgentException(
-            EdgeAgentException.Reason.INVALID,
-            "nftables line is outside the muxon table: " + line);
+            EdgeAgentException.Reason.INVALID, "nftables line is outside the muxon table: " + line);
       }
       if (line.startsWith("flush") && !line.startsWith("flush chain inet muxon ")) {
         throw new EdgeAgentException(

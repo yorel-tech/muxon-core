@@ -21,8 +21,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Compares desired SDN, node, NIC, firewall, and edge state with what the provider last reported.
- * A missing Muxon-owned object is repaired. An unowned or incompatible object is reported and left
+ * Compares desired SDN, node, NIC, firewall, and edge state with what the provider last reported. A
+ * missing Muxon-owned object is repaired. An unowned or incompatible object is reported and left
  * unchanged.
  */
 public final class NetworkReconciler {
@@ -33,7 +33,8 @@ public final class NetworkReconciler {
     LEAVE
   }
 
-  public record Desired(String kind, String name, String ownerMarker, String spec, boolean safeToRecreate) {}
+  public record Desired(
+      String kind, String name, String ownerMarker, String spec, boolean safeToRecreate) {}
 
   public record Observed(String kind, String name, String ownerMarker, String spec) {}
 

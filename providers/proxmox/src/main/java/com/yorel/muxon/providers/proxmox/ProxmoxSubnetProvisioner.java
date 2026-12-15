@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.providers.network.FabricConfigException;
@@ -28,11 +41,11 @@ import tools.jackson.databind.ObjectMapper;
  * SDN segment lifecycle for one Proxmox cluster: idempotent VNet/subnet create-update, serialized
  * cluster apply with per-node convergence, and ownership-guarded deletion.
  *
- * <p>Trust model: the deterministic VNet name is only a lookup key. Every adopt, update, or
- * delete first proves ownership through the VNet alias comment ({@link ProxmoxSubnetOwnership});
- * same-name foreign objects fail terminally and are never touched. Handles additionally bind
- * the Muxon subnet id ({@link SubnetProviderHandleCodec}). The operator-owned zone itself is
- * never created or mutated by this class.
+ * <p>Trust model: the deterministic VNet name is only a lookup key. Every adopt, update, or delete
+ * first proves ownership through the VNet alias comment ({@link ProxmoxSubnetOwnership}); same-name
+ * foreign objects fail terminally and are never touched. Handles additionally bind the Muxon subnet
+ * id ({@link SubnetProviderHandleCodec}). The operator-owned zone itself is never created or
+ * mutated by this class.
  */
 public final class ProxmoxSubnetProvisioner {
 
@@ -72,8 +85,8 @@ public final class ProxmoxSubnetProvisioner {
 
   /**
    * Creates or converges the SDN segment for {@code spec} and returns the versioned provider
-   * handle. Retries converge on the same handle (adopt-on-retry); success is reported only
-   * after the VNet is visible on every eligible node.
+   * handle. Retries converge on the same handle (adopt-on-retry); success is reported only after
+   * the VNet is visible on every eligible node.
    */
   public String provisionSubnet(SubnetSpec spec) {
     FabricNetworkConfig.Sdn config = requireSdnConfig(spec);
@@ -92,9 +105,9 @@ public final class ProxmoxSubnetProvisioner {
   }
 
   /**
-   * Deletes the segment named by a versioned handle. Absent objects succeed; foreign-owned
-   * objects fail terminally untouched; a VNet carrying foreign subnets is left in place with a
-   * dependency diagnostic.
+   * Deletes the segment named by a versioned handle. Absent objects succeed; foreign-owned objects
+   * fail terminally untouched; a VNet carrying foreign subnets is left in place with a dependency
+   * diagnostic.
    */
   public void deleteSubnet(String providerHandle, UUID expectedProviderId) {
     SubnetProviderHandle handle =
@@ -125,18 +138,17 @@ public final class ProxmoxSubnetProvisioner {
     }
     List<SdnSubnet> remaining = subnetsOnVnet(handle.vnet());
     List<String> foreign =
-        remaining.stream()
-            .map(SdnSubnet::id)
-            .filter(id -> !handle.subnet().equals(id))
-            .toList();
+        remaining.stream().map(SdnSubnet::id).filter(id -> !handle.subnet().equals(id)).toList();
     if (!foreign.isEmpty()) {
       throw new NetworkProviderException(
           ProviderErrorCategory.CONFLICT,
-          "VNet '" + handle.vnet() + "' still carries subnets not owned by this segment "
-              + foreign + "; remove them first");
+          "VNet '"
+              + handle.vnet()
+              + "' still carries subnets not owned by this segment "
+              + foreign
+              + "; remove them first");
     }
-    boolean ourRowPresent =
-        remaining.stream().anyMatch(row -> handle.subnet().equals(row.id()));
+    boolean ourRowPresent = remaining.stream().anyMatch(row -> handle.subnet().equals(row.id()));
     if (vnetRow == null && !ourRowPresent) {
       return;
     }
@@ -150,8 +162,11 @@ public final class ProxmoxSubnetProvisioner {
   // ---- create path ----
 
   private FabricNetworkConfig.Sdn requireSdnConfig(SubnetSpec spec) {
-    if (spec == null || spec.subnetId() == null || spec.cidr() == null
-        || spec.providerId() == null || spec.vpcId() == null) {
+    if (spec == null
+        || spec.subnetId() == null
+        || spec.cidr() == null
+        || spec.providerId() == null
+        || spec.vpcId() == null) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
           "subnet spec is missing subnet, CIDR, provider, or VPC identity");
@@ -159,7 +174,9 @@ public final class ProxmoxSubnetProvisioner {
     if (spec.fabricNetworkExternalId() == null || spec.fabricNetworkExternalId().isBlank()) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "subnet " + spec.subnetId() + " names no fabric (SDN zone); "
+          "subnet "
+              + spec.subnetId()
+              + " names no fabric (SDN zone); "
               + "set the fabric network external id to the zone id");
     }
     Map<String, Object> raw = spec.fabricConfig() == null ? Map.of() : spec.fabricConfig();
@@ -184,13 +201,17 @@ public final class ProxmoxSubnetProvisioner {
       throw new NetworkProviderException(
           ProviderErrorCategory.UNSUPPORTED,
           "Proxmox SDN provisioner does not serve realization mode '"
-              + parsed.realizationMode() + "'");
+              + parsed.realizationMode()
+              + "'");
     }
     if (!spec.fabricNetworkExternalId().equals(sdn.zoneId())) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "fabric external id '" + spec.fabricNetworkExternalId()
-              + "' does not match the configured SDN zoneId '" + sdn.zoneId() + "'");
+          "fabric external id '"
+              + spec.fabricNetworkExternalId()
+              + "' does not match the configured SDN zoneId '"
+              + sdn.zoneId()
+              + "'");
     }
     return sdn;
   }
@@ -206,22 +227,32 @@ public final class ProxmoxSubnetProvisioner {
     if (!zoneTypes.containsKey(zoneId)) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "SDN zone '" + zoneId + "' does not exist on the cluster; "
+          "SDN zone '"
+              + zoneId
+              + "' does not exist on the cluster; "
               + "the operator must create it before subnets can provision");
     }
     String actualType = zoneTypes.get(zoneId);
     if ("evpn".equalsIgnoreCase(actualType)) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "SDN zone '" + zoneId + "' is type EVPN, which requires Enterprise BGP "
+          "SDN zone '"
+              + zoneId
+              + "' is type EVPN, which requires Enterprise BGP "
               + "control-plane support and is not available in OSS");
     }
-    if (actualType != null && config.zoneType() != null
+    if (actualType != null
+        && config.zoneType() != null
         && !actualType.equalsIgnoreCase(config.zoneType())) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "SDN zone '" + zoneId + "' type mismatch: cluster reports '" + actualType
-              + "' but fabric config declares '" + config.zoneType() + "'");
+          "SDN zone '"
+              + zoneId
+              + "' type mismatch: cluster reports '"
+              + actualType
+              + "' but fabric config declares '"
+              + config.zoneType()
+              + "'");
     }
     SdnVnet existing = sdn.getVnet(vnet);
     if (existing == null) {
@@ -276,20 +307,22 @@ public final class ProxmoxSubnetProvisioner {
 
   /** Visible for tests: drift comparison between a listed row and desired state. */
   static boolean subnetConverged(SdnSubnet listed, SdnSubnetSpec desired) {
-    if (desired.gateway() != null && listed.gateway() != null
+    if (desired.gateway() != null
+        && listed.gateway() != null
         && !desired.gateway().equals(listed.gateway())) {
       return false;
     }
-    if (desired.dhcpRanges() != null && listed.dhcpRanges() != null
+    if (desired.dhcpRanges() != null
+        && listed.dhcpRanges() != null
         && !desired.dhcpRanges().equals(listed.dhcpRanges())) {
       return false;
     }
-    if (desired.dnsServers() != null && listed.dnsServers() != null
+    if (desired.dnsServers() != null
+        && listed.dnsServers() != null
         && !desired.dnsServers().equals(listed.dnsServers())) {
       return false;
     }
-    if (desired.snat() != null && listed.snat() != null
-        && !desired.snat().equals(listed.snat())) {
+    if (desired.snat() != null && listed.snat() != null && !desired.snat().equals(listed.snat())) {
       return false;
     }
     return true;
@@ -333,8 +366,7 @@ public final class ProxmoxSubnetProvisioner {
           generation,
           () -> {
             String upid = sdn.applySdn();
-            poller.awaitOrThrow(
-                ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
+            poller.awaitOrThrow(ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
             awaitVisible(vnet, nodes);
             return null;
           });
@@ -351,8 +383,7 @@ public final class ProxmoxSubnetProvisioner {
           generation,
           () -> {
             String upid = sdn.applySdn();
-            poller.awaitOrThrow(
-                ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
+            poller.awaitOrThrow(ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
             awaitGone(vnet);
             return null;
           });
@@ -379,7 +410,10 @@ public final class ProxmoxSubnetProvisioner {
         throw new ProxmoxApiException(
             ProxmoxApiException.Kind.TIMEOUT,
             -1,
-            "VNet '" + vnet + "' not visible on nodes " + missing
+            "VNet '"
+                + vnet
+                + "' not visible on nodes "
+                + missing
                 + " after apply; refusing to report ACTIVE before visibility");
       }
       sleep();
@@ -401,8 +435,7 @@ public final class ProxmoxSubnetProvisioner {
 
   private boolean nodeShowsVnet(String node, String vnet) {
     try {
-      return discovery.listNodeNetworks(node).stream()
-          .anyMatch(row -> vnet.equals(row.iface()));
+      return discovery.listNodeNetworks(node).stream().anyMatch(row -> vnet.equals(row.iface()));
     } catch (ProxmoxApiException e) {
       return false;
     }
@@ -417,5 +450,4 @@ public final class ProxmoxSubnetProvisioner {
           ProxmoxApiException.Kind.TIMEOUT, -1, "SDN convergence wait was interrupted");
     }
   }
-
 }

@@ -83,9 +83,21 @@ class EdgeNamespaceTest {
     bash.append("ip link set ").append(rightDev).append(" up\n");
     appendTwice(bash, DataplaneRenderer.render(left));
     appendTwice(bash, DataplaneRenderer.render(right));
-    bash.append("ip route show table ").append(leftTable).append(" | grep -q 'dev ").append(leftDev).append("'\n");
-    bash.append("ip route show table ").append(rightTable).append(" | grep -q 'dev ").append(rightDev).append("'\n");
-    bash.append("ip route show table ").append(leftTable).append(" | grep -q '").append(rightDev).append("' && exit 1 || true\n");
+    bash.append("ip route show table ")
+        .append(leftTable)
+        .append(" | grep -q 'dev ")
+        .append(leftDev)
+        .append("'\n");
+    bash.append("ip route show table ")
+        .append(rightTable)
+        .append(" | grep -q 'dev ")
+        .append(rightDev)
+        .append("'\n");
+    bash.append("ip route show table ")
+        .append(leftTable)
+        .append(" | grep -q '")
+        .append(rightDev)
+        .append("' && exit 1 || true\n");
     assertEquals(0, unshare(bash.toString()));
   }
 

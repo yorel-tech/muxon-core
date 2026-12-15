@@ -42,7 +42,8 @@ class ProxmoxClusterInspectorTest {
 
   private void stubHealthyCluster() {
     server.enqueueGet(
-        "/api2/json/nodes", "[{\"node\":\"pve1\",\"status\":\"online\"},{\"node\":\"pve2\",\"status\":\"online\"}]");
+        "/api2/json/nodes",
+        "[{\"node\":\"pve1\",\"status\":\"online\"},{\"node\":\"pve2\",\"status\":\"online\"}]");
     server.enqueueGet(
         "/api2/json/nodes/pve1/network",
         "[{\"iface\":\"vmbr0\",\"type\":\"bridge\",\"active\":1,\"bridge_ports\":\"enp1s0\",\"bridge_vlan_aware\":1},"
@@ -75,14 +76,14 @@ class ProxmoxClusterInspectorTest {
     assertEquals(Boolean.TRUE, result.state().clusterFirewallEnabled());
     assertEquals(
         PermissionVerdict.GRANTED, result.state().permissionVerdicts().get("mutate-firewall"));
-    assertEquals(
-        PermissionVerdict.GRANTED, result.state().permissionVerdicts().get("mutate-sdn"));
+    assertEquals(PermissionVerdict.GRANTED, result.state().permissionVerdicts().get("mutate-sdn"));
   }
 
   @Test
   void offlineNodesAreSkippedForInventory() {
     server.enqueueGet(
-        "/api2/json/nodes", "[{\"node\":\"pve1\",\"status\":\"online\"},{\"node\":\"down\",\"status\":\"unknown\"}]");
+        "/api2/json/nodes",
+        "[{\"node\":\"pve1\",\"status\":\"online\"},{\"node\":\"down\",\"status\":\"unknown\"}]");
     server.enqueueGet("/api2/json/nodes/pve1/network", "[]");
     server.enqueueGet("/api2/json/cluster/sdn/zones", "[]");
     server.enqueueGet("/api2/json/cluster/firewall/options", "{\"enable\":1}");
@@ -139,15 +140,12 @@ class ProxmoxClusterInspectorTest {
     server.enqueueGet("/api2/json/nodes", "[]");
     server.enqueueGet("/api2/json/cluster/sdn/zones", "[]");
     server.enqueueGet("/api2/json/cluster/firewall/options", "{\"enable\":1}");
-    server.enqueueGet(
-        "/api2/json/access/permissions", "{\"/\":{\"Sys.Audit\":1,\"SDN.Audit\":1}}");
+    server.enqueueGet("/api2/json/access/permissions", "{\"/\":{\"Sys.Audit\":1,\"SDN.Audit\":1}}");
 
     InspectionResult result = inspector().inspect(Set.of());
 
-    assertEquals(
-        PermissionVerdict.GRANTED, result.state().permissionVerdicts().get("audit-nodes"));
-    assertEquals(
-        PermissionVerdict.DENIED, result.state().permissionVerdicts().get("mutate-sdn"));
+    assertEquals(PermissionVerdict.GRANTED, result.state().permissionVerdicts().get("audit-nodes"));
+    assertEquals(PermissionVerdict.DENIED, result.state().permissionVerdicts().get("mutate-sdn"));
     assertEquals(
         PermissionVerdict.DENIED, result.state().permissionVerdicts().get("mutate-firewall"));
     assertEquals(

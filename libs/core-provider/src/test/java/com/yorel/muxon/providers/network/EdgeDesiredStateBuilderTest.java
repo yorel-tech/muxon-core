@@ -52,8 +52,10 @@ class EdgeDesiredStateBuilderTest {
   @Test
   void duplicateDeliveryKeepsOneGeneration() {
     EdgeGenerationLedger ledger = new EdgeGenerationLedger();
-    EdgeDesiredState first = ledger.accept(EdgeDesiredStateBuilder.build(snapshot("ON_LINK", null)));
-    EdgeDesiredState second = ledger.accept(EdgeDesiredStateBuilder.build(snapshot("ON_LINK", null)));
+    EdgeDesiredState first =
+        ledger.accept(EdgeDesiredStateBuilder.build(snapshot("ON_LINK", null)));
+    EdgeDesiredState second =
+        ledger.accept(EdgeDesiredStateBuilder.build(snapshot("ON_LINK", null)));
     assertEquals(first.generation(), second.generation());
     assertEquals(first.digest(), second.digest());
     EdgeVpcSnapshot changed = snapshot("STATIC_ROUTE", "192.168.1.1");
@@ -141,18 +143,21 @@ class EdgeDesiredStateBuilderTest {
         List.of(
             new RouteEntry("0.0.0.0/0", "INTERNET_GATEWAY", "igw"),
             new RouteEntry("192.0.2.0/24", "INSTANCE", "10.0.1.8")),
-        List.of(new NatGateway(
-            UUID.fromString("55555555-5555-5555-5555-555555555555"),
-            SUBNET,
-            "203.0.113.10",
-            List.of("10.0.2.0/24"))),
-        List.of(new FloatingAssociation(
-            UUID.fromString("66666666-6666-6666-6666-666666666666"),
-            "203.0.113.20",
-            "10.0.1.5",
-            UUID.fromString("77777777-7777-7777-7777-777777777777"))),
         List.of(
-            new AddressService(SUBNET, "EDGE_DHCP", "10.0.1.0/24", "10.0.1.10", "10.0.1.50", List.of("10.0.1.1")),
+            new NatGateway(
+                UUID.fromString("55555555-5555-5555-5555-555555555555"),
+                SUBNET,
+                "203.0.113.10",
+                List.of("10.0.2.0/24"))),
+        List.of(
+            new FloatingAssociation(
+                UUID.fromString("66666666-6666-6666-6666-666666666666"),
+                "203.0.113.20",
+                "10.0.1.5",
+                UUID.fromString("77777777-7777-7777-7777-777777777777"))),
+        List.of(
+            new AddressService(
+                SUBNET, "EDGE_DHCP", "10.0.1.0/24", "10.0.1.10", "10.0.1.50", List.of("10.0.1.1")),
             new AddressService(other, "PROXMOX_DHCP", "10.0.2.0/24", null, null, List.of())),
         List.of());
   }

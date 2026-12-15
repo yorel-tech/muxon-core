@@ -19,7 +19,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** One in-flight reconciliation per provider. A second caller observes the lock and does not enter. */
+/**
+ * One in-flight reconciliation per provider. A second caller observes the lock and does not enter.
+ */
 public final class NetworkReconcileLock {
 
   private final Set<UUID> held = ConcurrentHashMap.newKeySet();

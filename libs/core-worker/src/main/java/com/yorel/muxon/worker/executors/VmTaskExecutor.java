@@ -15,8 +15,6 @@
  */
 package com.yorel.muxon.worker.executors;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.customization.ScriptFetcher;
 import com.yorel.muxon.customization.iso.SeedIsoBuilder;
@@ -32,9 +30,9 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
-import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
@@ -89,6 +87,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Executes VM tasks claimed from the {@link CommandQueue}.

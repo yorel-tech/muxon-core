@@ -54,8 +54,7 @@ public final class EdgeRouteRenderer {
   }
 
   private static DataplaneCommand address(String ip) {
-    return command(
-        OnFailure.REQUIRE, "ip", "addr", "replace", ip + "/32", "dev", PUBLIC_IFACE);
+    return command(OnFailure.REQUIRE, "ip", "addr", "replace", ip + "/32", "dev", PUBLIC_IFACE);
   }
 
   private static List<DataplaneCommand> route(EdgeDesiredState state, EdgeRoute route, int table) {
@@ -75,7 +74,8 @@ public final class EdgeRouteRenderer {
           List.of(
               replace(
                   route.destinationCidr(),
-                  List.of("via", route.targetRef(), "dev", deviceForAddress(state, route.targetRef())),
+                  List.of(
+                      "via", route.targetRef(), "dev", deviceForAddress(state, route.targetRef())),
                   tableId));
       case "VPC_PEERING" ->
           throw new EdgeAgentException(

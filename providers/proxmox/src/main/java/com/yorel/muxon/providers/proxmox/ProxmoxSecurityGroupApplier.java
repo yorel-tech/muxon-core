@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewall.FirewallRule;
@@ -12,8 +25,8 @@ import java.util.UUID;
 
 /**
  * Installs one security-group policy. Deny-unmatched ingress is posted before allow rules are
- * inserted ahead of it. Operator rules and IP-set entries without a Muxon marker are left in
- * place. A second apply of the same revision posts nothing new.
+ * inserted ahead of it. Operator rules and IP-set entries without a Muxon marker are left in place.
+ * A second apply of the same revision posts nothing new.
  */
 public final class ProxmoxSecurityGroupApplier {
 
@@ -111,8 +124,7 @@ public final class ProxmoxSecurityGroupApplier {
    */
   public void applyNic(String node, long vmid, String iface, String nicDevice, Policy policy) {
     applyGroup(policy);
-    String comment =
-        ProxmoxSecurityGroupNames.comment(policy.securityGroupId(), policy.revision());
+    String comment = ProxmoxSecurityGroupNames.comment(policy.securityGroupId(), policy.revision());
     List<FirewallRule> vmRules = admin.listVmRules(node, vmid);
     if (!references(vmRules, "in", policy.groupName(), iface)) {
       admin.addVmRule(node, vmid, reference("in", policy.groupName(), iface, comment));
@@ -231,9 +243,7 @@ public final class ProxmoxSecurityGroupApplier {
   private static boolean references(
       List<FirewallRule> rules, String direction, String group, String iface) {
     for (FirewallRule rule : rules) {
-      if (direction.equals(rule.type())
-          && group.equals(rule.action())
-          && eq(iface, rule.iface())) {
+      if (direction.equals(rule.type()) && group.equals(rule.action()) && eq(iface, rule.iface())) {
         return true;
       }
     }

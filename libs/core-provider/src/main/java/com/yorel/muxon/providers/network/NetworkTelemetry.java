@@ -32,7 +32,12 @@ public final class NetworkTelemetry {
   private final List<Sample> samples = new ArrayList<>();
 
   public record Sample(
-      String name, UUID providerId, String resourceId, String category, long value, String detail) {}
+      String name,
+      UUID providerId,
+      String resourceId,
+      String category,
+      long value,
+      String detail) {}
 
   public synchronized Sample record(
       String name, UUID providerId, String resourceId, String category, long value, String detail) {

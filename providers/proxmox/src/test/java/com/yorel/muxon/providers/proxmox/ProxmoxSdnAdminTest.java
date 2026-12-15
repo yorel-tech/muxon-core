@@ -38,8 +38,7 @@ class ProxmoxSdnAdminTest {
   }
 
   private ProxmoxSdnAdmin admin() {
-    return new ProxmoxSdnAdmin(
-        new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t")));
+    return new ProxmoxSdnAdmin(new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t")));
   }
 
   @Test
@@ -128,7 +127,8 @@ class ProxmoxSdnAdminTest {
 
     String id =
         admin()
-            .ensureSubnet(new SdnSubnetSpec("10.0.0.0/24", "vnet-10", "10.0.0.1", null, null, null));
+            .ensureSubnet(
+                new SdnSubnetSpec("10.0.0.0/24", "vnet-10", "10.0.0.1", null, null, null));
 
     assertEquals("vnet-10-10.0.0.0-24", id);
     assertEquals(0, server.countRequests("POST", "/api2/json/cluster/sdn/subnets"));
@@ -136,7 +136,8 @@ class ProxmoxSdnAdminTest {
 
   @Test
   void applySdnReturnsUpidAndRejectsEmptyData() {
-    server.enqueue("PUT", "/api2/json/cluster/sdn", 200, "{\"data\":\"UPID:pve1:1:2:srv:sdn:root@pam:\"}");
+    server.enqueue(
+        "PUT", "/api2/json/cluster/sdn", 200, "{\"data\":\"UPID:pve1:1:2:srv:sdn:root@pam:\"}");
 
     assertEquals("UPID:pve1:1:2:srv:sdn:root@pam:", admin().applySdn());
 
@@ -152,10 +153,7 @@ class ProxmoxSdnAdminTest {
   void deletesTargetExactPaths() {
     server.enqueue("DELETE", "/api2/json/cluster/sdn/vnets/vnet-10", 200, "{\"data\":null}");
     server.enqueue(
-        "DELETE",
-        "/api2/json/cluster/sdn/subnets/vnet-10-10.0.0.0-24",
-        200,
-        "{\"data\":null}");
+        "DELETE", "/api2/json/cluster/sdn/subnets/vnet-10-10.0.0.0-24", 200, "{\"data\":null}");
 
     admin().deleteVnet("vnet-10");
     admin().deleteSubnet("vnet-10-10.0.0.0-24");

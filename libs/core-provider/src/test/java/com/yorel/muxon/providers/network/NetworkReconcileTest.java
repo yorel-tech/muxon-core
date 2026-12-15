@@ -124,10 +124,16 @@ class NetworkReconcileTest {
 
   @Test
   void runbooksPointAtDiagnostics() throws Exception {
-    Path doc = Path.of("dev-docs/providers/network-reconciliation-runbooks.md");
-    if (!Files.exists(doc)) {
-      doc = Path.of("muxon-core/dev-docs/providers/network-reconciliation-runbooks.md");
+    // Gradle runs tests from the module directory; look upward for the repository's dev-docs.
+    Path doc = null;
+    for (Path dir = Path.of("").toAbsolutePath(); dir != null; dir = dir.getParent()) {
+      Path candidate = dir.resolve("dev-docs/providers/network-reconciliation-runbooks.md");
+      if (Files.exists(candidate)) {
+        doc = candidate;
+        break;
+      }
     }
+    assertTrue(doc != null, "network-reconciliation-runbooks.md not found above the module");
     String text = Files.readString(doc);
     assertTrue(text.contains("/api/v1/providers/{providerId}/network-operations"));
     assertTrue(text.contains("SYSTEM_SETTINGS"));

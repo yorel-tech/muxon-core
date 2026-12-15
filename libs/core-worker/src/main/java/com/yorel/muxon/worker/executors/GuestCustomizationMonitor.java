@@ -15,7 +15,6 @@
  */
 package com.yorel.muxon.worker.executors;
 
-import tools.jackson.databind.ObjectMapper;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.customization.model.CustomizationPhase;
 import com.yorel.muxon.customization.model.CustomizationStatus;
@@ -37,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Asynchronously polls the QEMU guest agent after a VM is started.

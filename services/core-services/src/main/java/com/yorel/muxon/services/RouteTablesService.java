@@ -104,7 +104,8 @@ public class RouteTablesService {
     RouteTableEntryEntity entry =
         routeTableEntryRepository
             .findById(entryId)
-            .orElseThrow(() -> new EntityNotFoundException("Route table entry not found: " + entryId));
+            .orElseThrow(
+                () -> new EntityNotFoundException("Route table entry not found: " + entryId));
     UUID vpcId =
         entry.getRouteTable() != null && entry.getRouteTable().getVpc() != null
             ? entry.getRouteTable().getVpc().getId()

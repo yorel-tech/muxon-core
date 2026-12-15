@@ -61,7 +61,8 @@ class FabricNetworkConfigCodecTest {
   @Test
   void roundTripIsStable() {
     FabricNetworkConfig parsed = FabricNetworkConfigCodec.parse(SDN_JSON);
-    FabricNetworkConfig reparsed = FabricNetworkConfigCodec.parse(FabricNetworkConfigCodec.serialize(parsed));
+    FabricNetworkConfig reparsed =
+        FabricNetworkConfigCodec.parse(FabricNetworkConfigCodec.serialize(parsed));
     assertEquals(parsed, reparsed);
   }
 
@@ -70,8 +71,9 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":2,\"realizationMode\":\"SDN\"}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":2,\"realizationMode\":\"SDN\"}"));
     assertEquals("schemaVersion", failure.getField());
   }
 
@@ -80,8 +82,9 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"EVPN_MESH\"}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"EVPN_MESH\"}"));
     assertEquals("realizationMode", failure.getField());
   }
 
@@ -97,9 +100,10 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"BRIDGE_VLAN\",\"bridge\":\"vmbr0\","
-                    + "\"vlanPool\":{\"start\":400,\"end\":100}}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"BRIDGE_VLAN\",\"bridge\":\"vmbr0\","
+                        + "\"vlanPool\":{\"start\":400,\"end\":100}}"));
     assertEquals("vlanPool", failure.getField());
   }
 
@@ -108,9 +112,10 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"BRIDGE_VLAN\",\"bridge\":\"vmbr0\","
-                    + "\"vlanPool\":{\"start\":1,\"end\":4095}}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"BRIDGE_VLAN\",\"bridge\":\"vmbr0\","
+                        + "\"vlanPool\":{\"start\":1,\"end\":4095}}"));
     assertEquals("vlanPool", failure.getField());
   }
 
@@ -119,9 +124,10 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneId\":\"z\","
-                    + "\"zoneType\":\"vxlan\",\"underlayBridge\":\"vmbr0\",\"mtu\":1300}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneId\":\"z\","
+                        + "\"zoneType\":\"vxlan\",\"underlayBridge\":\"vmbr0\",\"mtu\":1300}"));
     assertEquals("mtu", failure.getField());
     assertTrue(failure.getMessage().contains("VXLAN"));
   }
@@ -140,9 +146,10 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneId\":\"z\","
-                    + "\"zoneType\":\"evpn\",\"underlayBridge\":\"vmbr0\"}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneId\":\"z\","
+                        + "\"zoneType\":\"evpn\",\"underlayBridge\":\"vmbr0\"}"));
     assertEquals("zoneType", failure.getField());
     assertTrue(failure.getMessage().contains("Enterprise"));
   }
@@ -152,9 +159,10 @@ class FabricNetworkConfigCodecTest {
     FabricConfigException failure =
         assertThrows(
             FabricConfigException.class,
-            () -> FabricNetworkConfigCodec.parse(
-                "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneType\":\"simple\","
-                    + "\"underlayBridge\":\"vmbr0\"}"));
+            () ->
+                FabricNetworkConfigCodec.parse(
+                    "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneType\":\"simple\","
+                        + "\"underlayBridge\":\"vmbr0\"}"));
     assertEquals("zoneId", failure.getField());
   }
 }

@@ -114,9 +114,7 @@ class ProxmoxFabricReadinessServiceTest {
     UUID fabricId = UUID.randomUUID();
     ProviderEntity proxmox =
         provider(
-            ProviderType.PROXMOX,
-            "https://127.0.0.1:1",
-            Map.of("apiToken", "s3cret-token-value"));
+            ProviderType.PROXMOX, "https://127.0.0.1:1", Map.of("apiToken", "s3cret-token-value"));
     FabricNetworkEntity fabric = fabric(fabricId, proxmox, null, null);
 
     ProxmoxReadinessReport report =
@@ -140,7 +138,6 @@ class ProxmoxFabricReadinessServiceTest {
                 "{\"schemaVersion\":1,\"realizationMode\":\"BRIDGE_VLAN\"}")
             .get("realizationMode"));
     // Malformed JSON never throws here; the codec fails closed downstream.
-    assertFalse(
-        ProxmoxFabricReadinessService.parseConfig("{nope").isEmpty());
+    assertFalse(ProxmoxFabricReadinessService.parseConfig("{nope").isEmpty());
   }
 }

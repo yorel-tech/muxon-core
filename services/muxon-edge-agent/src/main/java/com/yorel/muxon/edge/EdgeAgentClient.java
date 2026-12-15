@@ -38,8 +38,7 @@ public final class EdgeAgentClient implements AutoCloseable {
         GrpcSslContexts.configure(
                 SslContextBuilder.forClient().keyManager(clientKeys).trustManager(serverTrust))
             .build();
-    this.channel =
-        NettyChannelBuilder.forAddress(host, port).sslContext(ssl).build();
+    this.channel = NettyChannelBuilder.forAddress(host, port).sslContext(ssl).build();
   }
 
   public String health() {

@@ -29,8 +29,8 @@ import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 
 /**
- * Contract tests for {@link NetworkProvider} defaults: stubs fail closed with stable,
- * non-retryable {@code UNSUPPORTED} diagnostics instead of silently claiming success.
+ * Contract tests for {@link NetworkProvider} defaults: stubs fail closed with stable, non-retryable
+ * {@code UNSUPPORTED} diagnostics instead of silently claiming success.
  */
 class NetworkProviderContractTest {
 
@@ -73,9 +73,9 @@ class NetworkProviderContractTest {
         new FabricValidationRequest(
             UUID.randomUUID(), UUID.randomUUID(), "BRIDGE", "TENANT_OVERLAY", "vmbr0", null, null);
     CompletionException failure =
-        assertThrows(
-            CompletionException.class, () -> stub().validateFabric(request).join());
-    NetworkProviderException typed = assertInstanceOf(NetworkProviderException.class, failure.getCause());
+        assertThrows(CompletionException.class, () -> stub().validateFabric(request).join());
+    NetworkProviderException typed =
+        assertInstanceOf(NetworkProviderException.class, failure.getCause());
     assertEquals(ProviderErrorCategory.UNSUPPORTED, typed.getCategory());
     assertFalse(typed.isRetryable());
   }
@@ -84,14 +84,16 @@ class NetworkProviderContractTest {
   void defaultObserveSubnetFailsClosedUnsupported() {
     CompletionException failure =
         assertThrows(CompletionException.class, () -> stub().observeSubnet("handle").join());
-    NetworkProviderException typed = assertInstanceOf(NetworkProviderException.class, failure.getCause());
+    NetworkProviderException typed =
+        assertInstanceOf(NetworkProviderException.class, failure.getCause());
     assertEquals(ProviderErrorCategory.UNSUPPORTED, typed.getCategory());
     assertFalse(typed.isRetryable());
   }
 
   @Test
   void errorCategoriesCarryExpectedRetryability() {
-    assertTrue(new NetworkProviderException(ProviderErrorCategory.UNAVAILABLE, "down").isRetryable());
+    assertTrue(
+        new NetworkProviderException(ProviderErrorCategory.UNAVAILABLE, "down").isRetryable());
     assertTrue(
         new NetworkProviderException(ProviderErrorCategory.TIMEOUT_UNKNOWN, "lost").isRetryable());
     assertFalse(
@@ -108,8 +110,14 @@ class NetworkProviderContractTest {
   void capabilityModeMatching() {
     NetworkCapabilities capabilities =
         new NetworkCapabilities(
-            true, false, true, false, false,
-            List.of("simple", "vlan"), List.of(), List.of("PROXMOX_DHCP"));
+            true,
+            false,
+            true,
+            false,
+            false,
+            List.of("simple", "vlan"),
+            List.of(),
+            List.of("PROXMOX_DHCP"));
     assertTrue(capabilities.supportsMode("SDN"));
     assertTrue(capabilities.supportsMode("sdn"));
     assertFalse(capabilities.supportsMode("BRIDGE_VLAN"));

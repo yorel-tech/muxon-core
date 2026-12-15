@@ -32,11 +32,22 @@ import org.junit.jupiter.api.Test;
 
 class ProxmoxFabricReadinessTest {
 
-  private static final List<ProxmoxNodeNetwork> DUAL_UPLINK = List.of(
-      new ProxmoxNodeNetwork("enp1s0", "eth", true, List.of(), false, List.of(), null, null, 1500),
-      new ProxmoxNodeNetwork("enp2s0", "eth", true, List.of(), false, List.of(), null, null, 1500),
-      new ProxmoxNodeNetwork(
-          "vmbr0", "bridge", true, List.of("enp1s0", "enp2s0"), true, List.of(), null, null, 1500));
+  private static final List<ProxmoxNodeNetwork> DUAL_UPLINK =
+      List.of(
+          new ProxmoxNodeNetwork(
+              "enp1s0", "eth", true, List.of(), false, List.of(), null, null, 1500),
+          new ProxmoxNodeNetwork(
+              "enp2s0", "eth", true, List.of(), false, List.of(), null, null, 1500),
+          new ProxmoxNodeNetwork(
+              "vmbr0",
+              "bridge",
+              true,
+              List.of("enp1s0", "enp2s0"),
+              true,
+              List.of(),
+              null,
+              null,
+              1500));
 
   private static FabricNetworkConfig.BridgeVlan bridgeVlan(String addressService) {
     return new FabricNetworkConfig.BridgeVlan(
@@ -44,8 +55,7 @@ class ProxmoxFabricReadinessTest {
   }
 
   private static FabricNetworkConfig.Sdn sdn(String zoneType, Integer mtu, String addressService) {
-    return new FabricNetworkConfig.Sdn(
-        "zone1", zoneType, "vmbr0", mtu, addressService, false);
+    return new FabricNetworkConfig.Sdn("zone1", zoneType, "vmbr0", mtu, addressService, false);
   }
 
   private InspectionResult inspection(
@@ -144,7 +154,8 @@ class ProxmoxFabricReadinessTest {
         new ProxmoxNodeNetwork(
             "vmbr0", "bridge", true, List.of("enp1s0"), true, List.of(), null, null, 1400);
     ProxmoxNodeNetwork smallNic =
-        new ProxmoxNodeNetwork("enp1s0", "eth", true, List.of(), false, List.of(), null, null, 1400);
+        new ProxmoxNodeNetwork(
+            "enp1s0", "eth", true, List.of(), false, List.of(), null, null, 1400);
     Map<String, List<ProxmoxNodeNetwork>> networks = Map.of("pve1", List.of(smallNic, jumboBridge));
 
     ProxmoxReadinessReport report =
@@ -305,12 +316,7 @@ class ProxmoxFabricReadinessTest {
                 "vmbr0", "bridge", true, List.of("enp1s0"), true, List.of(), null, null, 1500));
     FabricNetworkConfig.BridgeVlan lab =
         new FabricNetworkConfig.BridgeVlan(
-            "vmbr0",
-            "LINUX",
-            new VlanPool(100, 399),
-            List.of(10, 20, 30, 40),
-            1500,
-            "EXTERNAL");
+            "vmbr0", "LINUX", new VlanPool(100, 399), List.of(10, 20, 30, 40), 1500, "EXTERNAL");
 
     ProxmoxReadinessReport report =
         ProxmoxFabricReadiness.evaluate(
@@ -325,8 +331,7 @@ class ProxmoxFabricReadinessTest {
 
     assertTrue(report.usable());
     assertEquals(3, report.nodes().size());
-    assertTrue(
-        report.warnings().stream().filter(w -> w.contains("non-production")).count() >= 3);
+    assertTrue(report.warnings().stream().filter(w -> w.contains("non-production")).count() >= 3);
   }
 
   @Test
@@ -335,6 +340,9 @@ class ProxmoxFabricReadinessTest {
         IllegalArgumentException.class,
         () ->
             ProxmoxFabricReadiness.evaluate(
-                null, List.of(), inspection(twoNodes(), Map.of(), true, PermissionVerdict.GRANTED), true));
+                null,
+                List.of(),
+                inspection(twoNodes(), Map.of(), true, PermissionVerdict.GRANTED),
+                true));
   }
 }

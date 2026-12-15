@@ -85,7 +85,8 @@ public interface NetworkProvider {
    * Validate that a fabric is usable on every eligible node (bridge presence, VLAN awareness, SDN
    * availability, MTU). Default fails closed so providers must opt in explicitly.
    */
-  default CompletableFuture<FabricValidationResult> validateFabric(FabricValidationRequest request) {
+  default CompletableFuture<FabricValidationResult> validateFabric(
+      FabricValidationRequest request) {
     return CompletableFuture.failedFuture(
         new NetworkProviderException(
             ProviderErrorCategory.UNSUPPORTED,

@@ -16,13 +16,13 @@
 package com.yorel.muxon.providers.network;
 
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeDhcpSubnet;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeFloatingIp;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeListener;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeLoadBalancer;
-import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
-import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeFloatingIp;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeNatGateway;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeRoute;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.AddressService;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.FloatingAssociation;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.NatGateway;
@@ -196,7 +196,8 @@ public final class EdgeDesiredStateBuilder {
             new EdgeListener(listener.protocol(), listener.port(), listener.targetPort(), targets));
       }
       listeners.sort(Comparator.comparing(listener -> listener.protocol() + ":" + listener.port()));
-      normalized.add(new EdgeLoadBalancer(lb.loadBalancerId(), lb.scheme(), lb.frontendIp(), listeners));
+      normalized.add(
+          new EdgeLoadBalancer(lb.loadBalancerId(), lb.scheme(), lb.frontendIp(), listeners));
     }
     normalized.sort(Comparator.comparing(EdgeLoadBalancer::loadBalancerId));
     return List.copyOf(normalized);

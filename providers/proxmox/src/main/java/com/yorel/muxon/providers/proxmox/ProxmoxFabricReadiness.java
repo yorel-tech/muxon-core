@@ -56,8 +56,8 @@ public final class ProxmoxFabricReadiness {
    * @param config parsed fabric config (SDN or bridge/VLAN)
    * @param eligibleNodeNames in-scope nodes; empty means every cluster member
    * @param inspection cluster state plus per-node inventory failures
-   * @param edgeAvailable whether a reachable edge node exists; null defers edge-owned checks with
-   *     a warning (subnet activation enforces them strictly)
+   * @param edgeAvailable whether a reachable edge node exists; null defers edge-owned checks with a
+   *     warning (subnet activation enforces them strictly)
    */
   public static ProxmoxReadinessReport evaluate(
       FabricNetworkConfig config,
@@ -238,8 +238,7 @@ public final class ProxmoxFabricReadiness {
                 + "'; set explicit interface MTUs before using VXLAN");
         return false;
       }
-      int requiredUnderlay =
-          sdn.mtu() != null ? sdn.mtu() : MIN_TENANT_MTU + VXLAN_OVERHEAD_BYTES;
+      int requiredUnderlay = sdn.mtu() != null ? sdn.mtu() : MIN_TENANT_MTU + VXLAN_OVERHEAD_BYTES;
       if (observedMtu < requiredUnderlay) {
         errors.add(
             "node '"
@@ -275,8 +274,7 @@ public final class ProxmoxFabricReadiness {
       FabricNetworkConfig.BridgeVlan vlan = (FabricNetworkConfig.BridgeVlan) config;
       ProxmoxNodeNetwork bridge = findIface(networks, vlan.bridge());
       if (bridge == null) {
-        errors.add(
-            "node '" + node.name() + "': fabric bridge '" + vlan.bridge() + "' is absent");
+        errors.add("node '" + node.name() + "': fabric bridge '" + vlan.bridge() + "' is absent");
         return false;
       }
       boolean typeOk =
@@ -438,6 +436,7 @@ public final class ProxmoxFabricReadiness {
           case GRANTED -> {
             // Satisfied; nothing to report.
           }
+          default -> throw new IllegalStateException("Unhandled permission verdict: " + verdict);
         }
       }
     }
@@ -454,11 +453,12 @@ public final class ProxmoxFabricReadiness {
     private Integer underlayMtu(List<ProxmoxNodeNetwork> networks, ProxmoxNodeNetwork bridge) {
       Integer mtu = bridge.mtu();
       Map<String, ProxmoxNodeNetwork> byName = new HashMap<>();
-      networks.forEach(network -> {
-        if (network.iface() != null) {
-          byName.put(network.iface(), network);
-        }
-      });
+      networks.forEach(
+          network -> {
+            if (network.iface() != null) {
+              byName.put(network.iface(), network);
+            }
+          });
       List<String> carriers = new ArrayList<>(bridge.bridgePorts());
       carriers.addAll(bridge.slaves());
       for (String carrier : carriers) {

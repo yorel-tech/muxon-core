@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,8 +85,7 @@ class ProxmoxSecurityGroupApplierTest {
       List<String> bodies =
           server.requests().stream()
               .filter(
-                  request ->
-                      "POST".equals(request.method()) && rulesPath.equals(request.rawPath()))
+                  request -> "POST".equals(request.method()) && rulesPath.equals(request.rawPath()))
               .map(request -> request.body())
               .toList();
       assertTrue(bodies.get(0).contains("action=DROP"));
@@ -103,8 +115,7 @@ class ProxmoxSecurityGroupApplierTest {
   void foreignGroupIsNeverModified() {
     MockPveServer server = new MockPveServer();
     try {
-      Policy policy =
-          ProxmoxSecurityGroupTranslator.translate(GROUP, List.of(), Map.of());
+      Policy policy = ProxmoxSecurityGroupTranslator.translate(GROUP, List.of(), Map.of());
       server.enqueueGet(
           "/api2/json/cluster/firewall/groups",
           "[{\"group\":\"" + policy.groupName() + "\",\"comment\":\"operator\"}]");
@@ -135,8 +146,7 @@ class ProxmoxSecurityGroupApplierTest {
       server.enqueueGet(setPath, "[]");
       server.enqueue("POST", setPath, 200, "{\"data\":null}");
       applier(server).applyGroup(first);
-      assertTrue(
-          server.lastRequest("POST", setPath).body().contains("cidr=10.0.0.5%2F32"));
+      assertTrue(server.lastRequest("POST", setPath).body().contains("cidr=10.0.0.5%2F32"));
       assertFalsePosted(server, setPath, "10.0.0.9");
 
       Policy second =
@@ -188,8 +198,7 @@ class ProxmoxSecurityGroupApplierTest {
       assertThrows(RuntimeException.class, () -> applier(server).applyGroup(policy));
       assertEquals(
           0,
-          server.countRequests(
-              "POST", "/api2/json/cluster/firewall/groups/" + policy.groupName()));
+          server.countRequests("POST", "/api2/json/cluster/firewall/groups/" + policy.groupName()));
     } finally {
       server.close();
     }

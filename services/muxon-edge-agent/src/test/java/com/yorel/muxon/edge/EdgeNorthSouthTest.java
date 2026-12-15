@@ -49,7 +49,11 @@ class EdgeNorthSouthTest {
 
   @Test
   void routesNatAndFloatingIpsPassTraffic() throws Exception {
-    assumeTrue(commandExists("ip") && commandExists("nft") && commandExists("unshare") && commandExists("nsenter"));
+    assumeTrue(
+        commandExists("ip")
+            && commandExists("nft")
+            && commandExists("unshare")
+            && commandExists("nsenter"));
     EdgeDesiredState state = onLink();
     String script = NftablesRenderer.render(List.of(state));
     NftablesRenderer.requireMuxonScoped(script);
@@ -101,8 +105,7 @@ class EdgeNorthSouthTest {
     bash.append("nsenter -t $BPID -n ping -c 1 -W 2 203.0.113.2\n");
     bash.append("nsenter -t $UPID -n ping -c 1 -W 2 203.0.113.20\n");
     bash.append("nsenter -t $APID -n ip addr add 192.0.2.9/32 dev ten-a\n");
-    bash.append(
-        "nsenter -t $APID -n ping -c 1 -W 1 -I 192.0.2.9 203.0.113.2 && exit 1 || true\n");
+    bash.append("nsenter -t $APID -n ping -c 1 -W 1 -I 192.0.2.9 203.0.113.2 && exit 1 || true\n");
     bash.append("nft list table inet muxon | grep -E -q 'packets [1-9]'\n");
     assertEquals(0, unshare(bash.toString()));
   }

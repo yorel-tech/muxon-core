@@ -12,6 +12,7 @@ dependencies {
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)
     implementation(libs.grpc.netty.shaded)
+    implementation(libs.grpc.stub)
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly("org.slf4j:slf4j-nop:2.0.17")

@@ -30,7 +30,8 @@ public final class IpvsPlanner {
 
   private IpvsPlanner() {}
 
-  public static List<List<String>> plan(List<VirtualService> previous, List<VirtualService> desired) {
+  public static List<List<String>> plan(
+      List<VirtualService> previous, List<VirtualService> desired) {
     Map<String, VirtualService> before = index(previous);
     Map<String, VirtualService> after = index(desired);
     List<List<String>> commands = new ArrayList<>();
@@ -52,7 +53,8 @@ public final class IpvsPlanner {
       Map<String, RealServer> newReals = reals(service);
       for (RealServer real : oldReals.values()) {
         if (!newReals.containsKey(realKey(real))) {
-          commands.add(List.of("ipvsadm", "-d", flag(service), endpoint(service), "-r", endpoint(real)));
+          commands.add(
+              List.of("ipvsadm", "-d", flag(service), endpoint(service), "-r", endpoint(real)));
         }
       }
       for (RealServer real : newReals.values()) {

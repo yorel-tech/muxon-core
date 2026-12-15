@@ -100,11 +100,8 @@ public class NetworkEdgeNodesService {
   }
 
   private NetworkEdgeNodeStatus readyStatus(String capabilities) {
-    EdgeNodeReadiness.Assessment assessment =
-        EdgeNodeReadiness.evaluate(capabilities, healthProbe);
-    return assessment.ready()
-        ? NetworkEdgeNodeStatus.ACTIVE
-        : NetworkEdgeNodeStatus.INACTIVE;
+    EdgeNodeReadiness.Assessment assessment = EdgeNodeReadiness.evaluate(capabilities, healthProbe);
+    return assessment.ready() ? NetworkEdgeNodeStatus.ACTIVE : NetworkEdgeNodeStatus.INACTIVE;
   }
 
   @Transactional

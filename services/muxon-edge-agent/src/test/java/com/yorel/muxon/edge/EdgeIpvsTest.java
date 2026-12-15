@@ -16,7 +16,6 @@
 package com.yorel.muxon.edge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -62,7 +61,8 @@ class EdgeIpvsTest {
             IpvsRenderer.render(
                 List.of(
                     stateWith(
-                        new EdgeListener("HTTP", 80, 80, List.of(new EdgeTarget("10.0.8.10", 80, 1)))))));
+                        new EdgeListener(
+                            "HTTP", 80, 80, List.of(new EdgeTarget("10.0.8.10", 80, 1)))))));
   }
 
   @Test
@@ -77,9 +77,12 @@ class EdgeIpvsTest {
     bash.append("ip addr add 10.0.8.10/32 dev lo\n");
     bash.append("ip addr add 10.0.8.11/32 dev lo\n");
     bash.append("ip addr add 10.0.8.12/32 dev lo\n");
-    bash.append("(while true; do echo A | nc -l -s 10.0.8.10 -p 9001 -N; done) >/tmp/a.log 2>&1 &\n");
-    bash.append("(while true; do echo B | nc -l -s 10.0.8.11 -p 9001 -N; done) >/tmp/b.log 2>&1 &\n");
-    bash.append("(while true; do echo C | nc -l -s 10.0.8.12 -p 9001 -N; done) >/tmp/c.log 2>&1 &\n");
+    bash.append(
+        "(while true; do echo A | nc -l -s 10.0.8.10 -p 9001 -N; done) >/tmp/a.log 2>&1 &\n");
+    bash.append(
+        "(while true; do echo B | nc -l -s 10.0.8.11 -p 9001 -N; done) >/tmp/b.log 2>&1 &\n");
+    bash.append(
+        "(while true; do echo C | nc -l -s 10.0.8.12 -p 9001 -N; done) >/tmp/c.log 2>&1 &\n");
     bash.append("sleep 0.3\n");
     append(bash, IpvsPlanner.plan(List.of(), first));
     append(bash, IpvsPlanner.plan(first, first));

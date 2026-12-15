@@ -23,8 +23,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Process entrypoint. Listens with mTLS and blocks until the process is signalled.
  *
- * <p>Arguments: {@code --port}, {@code --keystore}, {@code --truststore}, {@code --password},
- * and one or more {@code --identity} common names.
+ * <p>Arguments: {@code --port}, {@code --keystore}, {@code --truststore}, {@code --password}, and
+ * one or more {@code --identity} common names.
  */
 public final class EdgeAgentMain {
 

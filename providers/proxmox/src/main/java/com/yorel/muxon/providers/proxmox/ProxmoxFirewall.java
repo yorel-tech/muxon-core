@@ -15,11 +15,11 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Proxmox firewall value objects.

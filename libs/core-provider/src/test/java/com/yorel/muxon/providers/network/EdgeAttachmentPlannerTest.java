@@ -68,8 +68,7 @@ class EdgeAttachmentPlannerTest {
   @Test
   void newTrunkVlanUpdatesTheExistingNic() {
     Request request = new Request("VLAN_TRUNK", "vmbr1", "vmbr0", null, 130, 8, 8);
-    List<NicSlot> existing =
-        List.of(new NicSlot(2, "virtio,bridge=vmbr0,trunks=120,firewall=1"));
+    List<NicSlot> existing = List.of(new NicSlot(2, "virtio,bridge=vmbr0,trunks=120,firewall=1"));
     Plan plan = EdgeAttachmentPlanner.plan(request, existing);
     assertEquals("UPDATE", plan.action());
     assertEquals(2, plan.netIndex());

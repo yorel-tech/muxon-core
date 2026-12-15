@@ -20,7 +20,9 @@ import com.yorel.muxon.edge.IpvsRenderer.VirtualService;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Applies one IPVS generation and remembers it so the next generation can delete stale services. */
+/**
+ * Applies one IPVS generation and remembers it so the next generation can delete stale services.
+ */
 public final class IpvsApplicator {
 
   private final CommandRunner runner;

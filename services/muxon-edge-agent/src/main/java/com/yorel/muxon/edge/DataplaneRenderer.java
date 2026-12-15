@@ -26,9 +26,9 @@ import java.util.UUID;
 /**
  * Per-VPC VRF, connected routes, and policy rules.
  *
- * <p>Each VPC owns one routing table and one VRF. Overlapping tenant CIDRs stay isolated because
- * a packet is forwarded only inside the VRF selected by its ingress interface. Commands never
- * flush the main table or any other VRF.
+ * <p>Each VPC owns one routing table and one VRF. Overlapping tenant CIDRs stay isolated because a
+ * packet is forwarded only inside the VRF selected by its ingress interface. Commands never flush
+ * the main table or any other VRF.
  */
 public final class DataplaneRenderer {
 
@@ -101,7 +101,8 @@ public final class DataplaneRenderer {
               dev,
               "table",
               Integer.toString(table)));
-      commands.add(cmd(OnFailure.IGNORE_MISSING, "ip", "rule", "del", "pref", Integer.toString(pref)));
+      commands.add(
+          cmd(OnFailure.IGNORE_MISSING, "ip", "rule", "del", "pref", Integer.toString(pref)));
       commands.add(
           cmd(
               OnFailure.IGNORE_EXISTS,
@@ -115,11 +116,7 @@ public final class DataplaneRenderer {
               "pref",
               Integer.toString(pref)));
       commands.add(
-          cmd(
-              OnFailure.REQUIRE,
-              "sysctl",
-              "-w",
-              "net.ipv4.conf." + dev + ".forwarding=1"));
+          cmd(OnFailure.REQUIRE, "sysctl", "-w", "net.ipv4.conf." + dev + ".forwarding=1"));
       index++;
     }
     if (needsPublicUplink(state)) {
@@ -136,7 +133,8 @@ public final class DataplaneRenderer {
       return true;
     }
     for (var route : state.routes()) {
-      if ("INTERNET_GATEWAY".equals(route.targetType()) || "NAT_GATEWAY".equals(route.targetType())) {
+      if ("INTERNET_GATEWAY".equals(route.targetType())
+          || "NAT_GATEWAY".equals(route.targetType())) {
         return true;
       }
     }

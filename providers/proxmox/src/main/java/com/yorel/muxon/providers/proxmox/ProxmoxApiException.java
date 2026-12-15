@@ -18,9 +18,9 @@ package com.yorel.muxon.providers.proxmox;
 /**
  * Typed failure for Proxmox VE REST calls.
  *
- * <p>Messages are built exclusively from redacted response snippets, so ticket values, CSRF
- * tokens, API-token secrets, and passwords can never leak into logs or persisted
- * {@code network_operation} rows. The original secret-bearing payload is never retained.
+ * <p>Messages are built exclusively from redacted response snippets, so ticket values, CSRF tokens,
+ * API-token secrets, and passwords can never leak into logs or persisted {@code network_operation}
+ * rows. The original secret-bearing payload is never retained.
  */
 public final class ProxmoxApiException extends RuntimeException {
 
@@ -70,12 +70,12 @@ public final class ProxmoxApiException extends RuntimeException {
   }
 
   public static ProxmoxApiException network(String redactedDetail, Throwable cause) {
-    return new ProxmoxApiException(Kind.NETWORK, -1, "Proxmox API unreachable: " + redactedDetail, cause);
+    return new ProxmoxApiException(
+        Kind.NETWORK, -1, "Proxmox API unreachable: " + redactedDetail, cause);
   }
 
   public static ProxmoxApiException timeout(String path, Throwable cause) {
-    return new ProxmoxApiException(
-        Kind.TIMEOUT, -1, "Proxmox API timed out for " + path, cause);
+    return new ProxmoxApiException(Kind.TIMEOUT, -1, "Proxmox API timed out for " + path, cause);
   }
 
   public Kind kind() {

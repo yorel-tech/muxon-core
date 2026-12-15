@@ -15,20 +15,20 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewall.FirewallRule;
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewall.IpSetEntry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Proxmox firewall administration for security-group enforcement.
  *
  * <p>Covers the cluster level (security groups, group rules, IP sets) and the VM level (firewall
- * enable flag, group-reference rules, QEMU NIC rewiring). Group and IP-set creation are
- * idempotent; rule insertion is append-only by PVE design and callers de-duplicate via
- * {@link #listGroupRules} first.
+ * enable flag, group-reference rules, QEMU NIC rewiring). Group and IP-set creation are idempotent;
+ * rule insertion is append-only by PVE design and callers de-duplicate via {@link #listGroupRules}
+ * first.
  */
 public final class ProxmoxFirewallAdmin {
 
@@ -87,8 +87,7 @@ public final class ProxmoxFirewallAdmin {
   /** Deletes a group rule by position. */
   public void deleteGroupRule(String group, int pos) {
     requireNonBlank(group, "group");
-    client.delete(
-        "/cluster/firewall/groups/" + ProxmoxApiClient.encodeSegment(group) + "/" + pos);
+    client.delete("/cluster/firewall/groups/" + ProxmoxApiClient.encodeSegment(group) + "/" + pos);
   }
 
   /** Ensures a cluster IP set exists; returns {@code true} when created here. */
@@ -140,8 +139,8 @@ public final class ProxmoxFirewallAdmin {
   }
 
   /**
-   * Comment stored on a cluster security group, or {@code null} when the group does not exist.
-   * An empty string means the group exists with no comment.
+   * Comment stored on a cluster security group, or {@code null} when the group does not exist. An
+   * empty string means the group exists with no comment.
    */
   public String findGroupComment(String group) {
     requireNonBlank(group, "group");
@@ -192,13 +191,12 @@ public final class ProxmoxFirewallAdmin {
 
   /** Enables or disables the firewall on a VM ({@code PUT .../firewall/options}). */
   public void setVmFirewallEnabled(String node, long vmid, boolean enabled) {
-    client.putForm(
-        vmBase(node, vmid) + "/firewall/options", Map.of("enable", enabled ? "1" : "0"));
+    client.putForm(vmBase(node, vmid) + "/firewall/options", Map.of("enable", enabled ? "1" : "0"));
   }
 
   /**
-   * Attaches a cluster security group to a VM by appending an in/out group-reference rule to the
-   * VM firewall.
+   * Attaches a cluster security group to a VM by appending an in/out group-reference rule to the VM
+   * firewall.
    */
   public void referenceSecurityGroup(String node, long vmid, String direction, String group) {
     FirewallRule rule = FirewallRule.groupReference(direction, group);

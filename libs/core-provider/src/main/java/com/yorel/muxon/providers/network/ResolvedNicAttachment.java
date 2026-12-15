@@ -26,8 +26,8 @@ import java.util.Objects;
  * carries the attachment identity plus the fields Proxmox and Libvirt renderers need — VLAN tag,
  * device model, MAC, firewall enablement, rate limit, MTU, and opaque provider metadata.
  *
- * <p>Legacy {@code network(...)}/{@code bridge(...)} factories keep their previous meaning and
- * fill the new fields with safe defaults, so existing Libvirt call sites compile unchanged.
+ * <p>Legacy {@code network(...)}/{@code bridge(...)} factories keep their previous meaning and fill
+ * the new fields with safe defaults, so existing Libvirt call sites compile unchanged.
  */
 public record ResolvedNicAttachment(
     AttachmentType attachmentType,
@@ -73,7 +73,16 @@ public record ResolvedNicAttachment(
   /** Legacy libvirt network attachment with safe defaults. */
   public static ResolvedNicAttachment network(String networkName) {
     return new ResolvedNicAttachment(
-        AttachmentType.NETWORK, networkName, null, null, "virtio", null, false, null, null, Map.of());
+        AttachmentType.NETWORK,
+        networkName,
+        null,
+        null,
+        "virtio",
+        null,
+        false,
+        null,
+        null,
+        Map.of());
   }
 
   /** Bridge attachment without VLAN tag and firewall disabled (legacy default). */

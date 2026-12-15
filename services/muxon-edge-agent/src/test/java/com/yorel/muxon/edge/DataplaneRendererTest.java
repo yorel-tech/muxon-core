@@ -32,8 +32,14 @@ class DataplaneRendererTest {
 
   @Test
   void overlappingCidrsUseDistinctTablesAndVrfs() {
-    EdgeDesiredState left = state(vpc("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), subnet("11111111-1111-1111-1111-111111111111"));
-    EdgeDesiredState right = state(vpc("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), subnet("22222222-2222-2222-2222-222222222222"));
+    EdgeDesiredState left =
+        state(
+            vpc("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            subnet("11111111-1111-1111-1111-111111111111"));
+    EdgeDesiredState right =
+        state(
+            vpc("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+            subnet("22222222-2222-2222-2222-222222222222"));
     List<DataplaneCommand> leftCommands = DataplaneRenderer.render(left);
     List<DataplaneCommand> rightCommands = DataplaneRenderer.render(right);
     String leftText = text(leftCommands);
@@ -49,13 +55,20 @@ class DataplaneRendererTest {
 
   @Test
   void crossVpcForwardingIsDroppedInsideTheMuxonTableOnly() {
-    EdgeDesiredState left = state(vpc("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), subnet("11111111-1111-1111-1111-111111111111"));
-    EdgeDesiredState right = state(vpc("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), subnet("22222222-2222-2222-2222-222222222222"));
+    EdgeDesiredState left =
+        state(
+            vpc("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+            subnet("11111111-1111-1111-1111-111111111111"));
+    EdgeDesiredState right =
+        state(
+            vpc("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
+            subnet("22222222-2222-2222-2222-222222222222"));
     String script = NftablesRenderer.render(List.of(left, right));
     NftablesRenderer.requireMuxonScoped(script);
     String leftIface = EdgeNames.iface(left.subnets().get(0).subnetId());
     String rightIface = EdgeNames.iface(right.subnets().get(0).subnetId());
-    assertTrue(script.contains("iifname \"" + leftIface + "\" oifname \"" + rightIface + "\" drop"));
+    assertTrue(
+        script.contains("iifname \"" + leftIface + "\" oifname \"" + rightIface + "\" drop"));
     assertTrue(script.contains("flush chain inet muxon forward"));
     assertFalse(script.contains("flush ruleset"));
     assertEquals(script, NftablesRenderer.render(List.of(left, right)));

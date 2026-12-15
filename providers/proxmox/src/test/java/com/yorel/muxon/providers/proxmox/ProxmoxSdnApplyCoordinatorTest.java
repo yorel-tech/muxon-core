@@ -1,5 +1,18 @@
-/* Copyright 2026 Yorel. Licensed under the Apache License, Version 2.0. See LICENSE. */
-
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package com.yorel.muxon.providers.proxmox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,7 +36,12 @@ class ProxmoxSdnApplyCoordinatorTest {
     AtomicInteger applies = new AtomicInteger();
 
     long gen = coordinator.nextGeneration();
-    coordinator.awaitApplied(gen, () -> { applies.incrementAndGet(); return null; });
+    coordinator.awaitApplied(
+        gen,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
 
     assertEquals(1, applies.get());
   }
@@ -34,8 +52,18 @@ class ProxmoxSdnApplyCoordinatorTest {
     AtomicInteger applies = new AtomicInteger();
 
     long first = coordinator.nextGeneration();
-    coordinator.awaitApplied(first, () -> { applies.incrementAndGet(); return null; });
-    coordinator.awaitApplied(first, () -> { applies.incrementAndGet(); return null; });
+    coordinator.awaitApplied(
+        first,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
+    coordinator.awaitApplied(
+        first,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
 
     assertEquals(1, applies.get());
   }
@@ -92,9 +120,19 @@ class ProxmoxSdnApplyCoordinatorTest {
     AtomicInteger applies = new AtomicInteger();
 
     long first = coordinator.nextGeneration();
-    coordinator.awaitApplied(first, () -> { applies.incrementAndGet(); return null; });
+    coordinator.awaitApplied(
+        first,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
     long second = coordinator.nextGeneration();
-    coordinator.awaitApplied(second, () -> { applies.incrementAndGet(); return null; });
+    coordinator.awaitApplied(
+        second,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
 
     assertEquals(2, applies.get());
   }
@@ -109,24 +147,27 @@ class ProxmoxSdnApplyCoordinatorTest {
     RuntimeException failure =
         assertThrows(
             RuntimeException.class,
-            () -> coordinator.awaitApplied(
-                gen,
-                () -> {
-                  applies.incrementAndGet();
-                  throw boom;
-                }));
+            () ->
+                coordinator.awaitApplied(
+                    gen,
+                    () -> {
+                      applies.incrementAndGet();
+                      throw boom;
+                    }));
     assertEquals("apply exploded", failure.getMessage());
-    coordinator.awaitApplied(gen, () -> { applies.incrementAndGet(); return null; });
+    coordinator.awaitApplied(
+        gen,
+        () -> {
+          applies.incrementAndGet();
+          return null;
+        });
     assertEquals(2, applies.get());
   }
 
   @Test
   void nodeFromUpidExtractsNode() {
-    assertEquals(
-        "pve1", ProxmoxSdnApplyCoordinator.nodeFromUpid("UPID:pve1:0001:2:sdn:root@pam:"));
-    assertThrows(
-        ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid("bogus"));
-    assertThrows(
-        ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid(null));
+    assertEquals("pve1", ProxmoxSdnApplyCoordinator.nodeFromUpid("UPID:pve1:0001:2:sdn:root@pam:"));
+    assertThrows(ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid("bogus"));
+    assertThrows(ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid(null));
   }
 }

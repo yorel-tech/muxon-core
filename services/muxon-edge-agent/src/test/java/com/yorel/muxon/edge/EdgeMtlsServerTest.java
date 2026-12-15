@@ -37,8 +37,7 @@ class EdgeMtlsServerTest {
   void trustedCertificatePassesHealthAndUntrustedIdentityChangesNothing() throws Exception {
     TestCertificates certs = TestCertificates.generate(temp);
     RecordingRunner runner = new RecordingRunner();
-    EdgeAgentService service =
-        EdgeAgentMain.serviceFor(Set.of("edge-trusted"), runner);
+    EdgeAgentService service = EdgeAgentMain.serviceFor(Set.of("edge-trusted"), runner);
     try (EdgeMtlsServer server =
         EdgeMtlsServer.start(
             0,

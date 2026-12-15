@@ -15,19 +15,19 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import tools.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Proxmox SDN administration for EVPN/VXLAN and VLAN zones.
  *
  * <p>All {@code ensure*} operations are idempotent: they list first, create only when absent, and
  * tolerate an {@code already exists} race from a concurrent writer by re-listing. Ownership of
- * Muxon-managed objects is recorded in the {@code alias/comment} field and digested by
- * {@code SubnetProviderHandleCodec}; this class never interprets that comment.
+ * Muxon-managed objects is recorded in the {@code alias/comment} field and digested by {@code
+ * SubnetProviderHandleCodec}; this class never interprets that comment.
  *
  * <p>Wire format follows the PVE 8 {@code /cluster/sdn/*} API; real-cluster conformance is pinned
  * by the integration gate, not by these unit tests.
@@ -64,10 +64,9 @@ public final class ProxmoxSdnAdmin {
       Boolean snat) {}
 
   /**
-   * A listed SDN subnet row. {@code id} is the raw PVE section id (used for delete paths);
-   * {@code subnet} is the CIDR parsed back out of that id, or null when the id has an
-   * unexpected shape. Option fields are null when the list endpoint omits them (unknown, not
-   * empty).
+   * A listed SDN subnet row. {@code id} is the raw PVE section id (used for delete paths); {@code
+   * subnet} is the CIDR parsed back out of that id, or null when the id has an unexpected shape.
+   * Option fields are null when the list endpoint omits them (unknown, not empty).
    */
   public record SdnSubnet(
       String id,
@@ -106,8 +105,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Creates the VNet without listing first. Tolerates an {@code already exists} race; the
-   * caller must re-read and prove ownership afterwards when adoption is possible.
+   * Creates the VNet without listing first. Tolerates an {@code already exists} race; the caller
+   * must re-read and prove ownership afterwards when adoption is possible.
    */
   public void createVnet(SdnVnetSpec spec) {
     requireNonBlank(spec.vnet(), "vnet");
@@ -151,8 +150,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Creates the subnet without listing first. Tolerates an {@code already exists} race; the
-   * caller must re-read afterwards. Returns nothing — the PVE section id is derived on re-list.
+   * Creates the subnet without listing first. Tolerates an {@code already exists} race; the caller
+   * must re-read afterwards. Returns nothing — the PVE section id is derived on re-list.
    */
   public void createSubnet(SdnSubnetSpec spec) {
     requireNonBlank(spec.subnet(), "subnet cidr");
@@ -178,9 +177,9 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Ensures the subnet exists on the VNet and returns its PVE section id. Matching is by
-   * {@code (vnet, cidr)} against the list endpoint; the PVE section-id format is never
-   * constructed locally.
+   * Ensures the subnet exists on the VNet and returns its PVE section id. Matching is by {@code
+   * (vnet, cidr)} against the list endpoint; the PVE section-id format is never constructed
+   * locally.
    */
   public String ensureSubnet(SdnSubnetSpec spec) {
     requireNonBlank(spec.subnet(), "subnet cidr");
@@ -254,8 +253,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Updates zone/tag/alias on an existing VNet. Callers must prove ownership first via
-   * {@link ProxmoxSubnetOwnership#requireOwned} — this method performs no adoption check.
+   * Updates zone/tag/alias on an existing VNet. Callers must prove ownership first via {@link
+   * ProxmoxSubnetOwnership#requireOwned} — this method performs no adoption check.
    */
   public void updateVnet(SdnVnetSpec spec) {
     requireNonBlank(spec.vnet(), "vnet");
@@ -268,8 +267,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Updates gateway/DHCP/DNS/SNAT on an existing SDN subnet section. Callers must prove
-   * ownership of the parent VNet first.
+   * Updates gateway/DHCP/DNS/SNAT on an existing SDN subnet section. Callers must prove ownership
+   * of the parent VNet first.
    */
   public void updateSubnet(String subnetId, SdnSubnetSpec spec) {
     requireNonBlank(subnetId, "subnet id");
@@ -282,13 +281,12 @@ public final class ProxmoxSdnAdmin {
       params.put("dns", List.of(String.join(",", spec.dnsServers())));
     }
     putSingle(params, "snat", spec.snat() == null ? null : (spec.snat() ? "1" : "0"));
-    client.putFormMulti(
-        "/cluster/sdn/subnets/" + ProxmoxApiClient.encodeSegment(subnetId), params);
+    client.putFormMulti("/cluster/sdn/subnets/" + ProxmoxApiClient.encodeSegment(subnetId), params);
   }
 
   /**
-   * Deletes a VNet by name. Absent VNets succeed (idempotent retry); ownership must be proven
-   * by the caller before invoking.
+   * Deletes a VNet by name. Absent VNets succeed (idempotent retry); ownership must be proven by
+   * the caller before invoking.
    */
   public void deleteVnet(String vnet) {
     requireNonBlank(vnet, "vnet");
@@ -302,8 +300,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Deletes an SDN subnet by its PVE section id (as returned by {@link #ensureSubnet}).
-   * Absent subnets succeed (idempotent retry).
+   * Deletes an SDN subnet by its PVE section id (as returned by {@link #ensureSubnet}). Absent
+   * subnets succeed (idempotent retry).
    */
   public void deleteSubnet(String subnetId) {
     requireNonBlank(subnetId, "subnet id");
@@ -317,8 +315,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * Applies pending SDN configuration cluster-wide ({@code PUT /cluster/sdn}) and returns the
-   * task UPID for {@link ProxmoxTaskPoller}.
+   * Applies pending SDN configuration cluster-wide ({@code PUT /cluster/sdn}) and returns the task
+   * UPID for {@link ProxmoxTaskPoller}.
    */
   public String applySdn() {
     JsonNode data = client.putForm("/cluster/sdn", Map.of());
@@ -340,8 +338,8 @@ public final class ProxmoxSdnAdmin {
   }
 
   /**
-   * PVE names SDN subnet sections {@code <vnet>-<cidr with / as ->}; strips the known vnet
-   * prefix (exact, so dashes inside vnet names are safe) and restores the mask separator.
+   * PVE names SDN subnet sections {@code <vnet>-<cidr with / as ->}; strips the known vnet prefix
+   * (exact, so dashes inside vnet names are safe) and restores the mask separator.
    */
   static String parseCidrFromId(String id, String vnet) {
     if (id == null || vnet == null || vnet.isBlank()) {
@@ -391,11 +389,12 @@ public final class ProxmoxSdnAdmin {
     }
     if (node.isArray()) {
       List<String> values = new ArrayList<>();
-      node.forEach(item -> {
-        if (item.isTextual() && !item.asText().isBlank()) {
-          values.add(item.asText());
-        }
-      });
+      node.forEach(
+          item -> {
+            if (item.isTextual() && !item.asText().isBlank()) {
+              values.add(item.asText());
+            }
+          });
       return values.isEmpty() ? null : List.copyOf(values);
     }
     if (node.isTextual() && !node.asText().isBlank()) {

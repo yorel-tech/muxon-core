@@ -24,7 +24,6 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.GuestAgentInfo;
-import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderCapabilities;
 import com.yorel.muxon.providers.ProviderError;
@@ -47,6 +46,7 @@ import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
+import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import fr.freshperf.pve4j.Proxmox;
 import fr.freshperf.pve4j.SecurityConfig;
 import fr.freshperf.pve4j.entities.nodes.PveNodesIndex;
@@ -657,13 +657,10 @@ public class ProxmoxVmProvider implements VmProvider {
     if (nics == null || nics.isEmpty()) {
       if (request.subnetId() != null) {
         throw new IllegalArgumentException(
-            "subnet-backed VM "
-                + request.vmId()
-                + " has no resolved NIC; refusing vmbr0 fallback");
+            "subnet-backed VM " + request.vmId() + " has no resolved NIC; refusing vmbr0 fallback");
       }
       if (!ProxmoxNicRenderer.legacyEnabled(context.getMetadata())) {
-        throw new IllegalArgumentException(
-            "legacy vmbr0 NIC is disabled for VM " + request.vmId());
+        throw new IllegalArgumentException("legacy vmbr0 NIC is disabled for VM " + request.vmId());
       }
       logger.warn(
           "Deprecated legacy NIC for VM {}: attaching vmbr0 because the request has no subnet",

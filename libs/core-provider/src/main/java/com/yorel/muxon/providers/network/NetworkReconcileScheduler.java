@@ -18,9 +18,8 @@ package com.yorel.muxon.providers.network;
 import java.util.UUID;
 
 /**
- * Runs provider reconciliation for startup, periodic, post-inventory, and on-demand triggers.
- * The provider lock is held for the whole body so two triggers cannot reconcile one provider
- * together.
+ * Runs provider reconciliation for startup, periodic, post-inventory, and on-demand triggers. The
+ * provider lock is held for the whole body so two triggers cannot reconcile one provider together.
  */
 public final class NetworkReconcileScheduler {
 

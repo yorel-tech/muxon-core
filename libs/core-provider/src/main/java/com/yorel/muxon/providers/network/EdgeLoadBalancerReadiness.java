@@ -50,7 +50,8 @@ public final class EdgeLoadBalancerReadiness {
     if (frontend == null || frontend.isBlank()) {
       errors.add("frontend address is unavailable");
     }
-    if ("INTERNET_FACING".equals(loadBalancer.scheme()) && (frontend == null || frontend.isBlank())) {
+    if ("INTERNET_FACING".equals(loadBalancer.scheme())
+        && (frontend == null || frontend.isBlank())) {
       errors.add("internet-facing load balancer requires a floating IP");
     }
     for (EdgeListener listener : loadBalancer.listeners()) {

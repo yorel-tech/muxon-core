@@ -18,9 +18,9 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
@@ -62,11 +62,15 @@ class FabricNetworksServiceTest {
     dc.setId(datacenterId);
     dc.setName("dc1");
     dc.setNodeCluster(cluster);
-    when(datacenterRepository.findByIdWithNodeClusterAndProvider(datacenterId))
+    // Shared setup; validation-failure tests stop before some of these calls.
+    lenient()
+        .when(datacenterRepository.findByIdWithNodeClusterAndProvider(datacenterId))
         .thenReturn(Optional.of(dc));
-    when(fabricNetworkRepository.existsByNodeClusterIdAndName(clusterId, "overlay"))
+    lenient()
+        .when(fabricNetworkRepository.existsByNodeClusterIdAndName(clusterId, "overlay"))
         .thenReturn(false);
-    when(fabricNetworkRepository.save(any(FabricNetworkEntity.class)))
+    lenient()
+        .when(fabricNetworkRepository.save(any(FabricNetworkEntity.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
   }
 
@@ -78,8 +82,13 @@ class FabricNetworksServiceTest {
   void validSdnConfigPersists() {
     FabricNetworkEntity created =
         service.create(
-            datacenterId, "overlay", FabricNetworkType.BRIDGE, FabricNetworkRole.TENANT_OVERLAY,
-            "mxzone1", null, SDN_CONFIG);
+            datacenterId,
+            "overlay",
+            FabricNetworkType.BRIDGE,
+            FabricNetworkRole.TENANT_OVERLAY,
+            "mxzone1",
+            null,
+            SDN_CONFIG);
     assertEquals(SDN_CONFIG, created.getConfig());
     verify(fabricNetworkRepository).save(any(FabricNetworkEntity.class));
   }
@@ -88,8 +97,13 @@ class FabricNetworksServiceTest {
   void nullConfigPersistsForUnmanagedFabrics() {
     FabricNetworkEntity created =
         service.create(
-            datacenterId, "overlay", FabricNetworkType.BRIDGE, FabricNetworkRole.TENANT_OVERLAY,
-            "vmbr0", null, null);
+            datacenterId,
+            "overlay",
+            FabricNetworkType.BRIDGE,
+            FabricNetworkRole.TENANT_OVERLAY,
+            "vmbr0",
+            null,
+            null);
     verify(fabricNetworkRepository).save(any(FabricNetworkEntity.class));
   }
 
@@ -103,8 +117,13 @@ class FabricNetworksServiceTest {
             FabricNetworkValidationException.class,
             () ->
                 service.create(
-                    datacenterId, "overlay", FabricNetworkType.VLAN,
-                    FabricNetworkRole.TENANT_OVERLAY, "vmbr0", null, badConfig));
+                    datacenterId,
+                    "overlay",
+                    FabricNetworkType.VLAN,
+                    FabricNetworkRole.TENANT_OVERLAY,
+                    "vmbr0",
+                    null,
+                    badConfig));
     assertEquals("vlanPool", failure.getField());
     verify(fabricNetworkRepository, never()).save(any(FabricNetworkEntity.class));
   }
@@ -119,8 +138,13 @@ class FabricNetworksServiceTest {
             FabricNetworkValidationException.class,
             () ->
                 service.create(
-                    datacenterId, "overlay", FabricNetworkType.VXLAN,
-                    FabricNetworkRole.TENANT_OVERLAY, "z", null, badConfig));
+                    datacenterId,
+                    "overlay",
+                    FabricNetworkType.VXLAN,
+                    FabricNetworkRole.TENANT_OVERLAY,
+                    "z",
+                    null,
+                    badConfig));
     assertEquals("mtu", failure.getField());
   }
 }
