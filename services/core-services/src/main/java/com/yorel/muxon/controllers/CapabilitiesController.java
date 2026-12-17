@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.AuthenticatedOnly;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
@@ -41,6 +42,7 @@ public class CapabilitiesController {
   }
 
   @GetMapping("/capabilities")
+  @AuthenticatedOnly
   public ResponseEntity<Object> getMyCapabilities() {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     if (auth == null || !(auth.getPrincipal() instanceof UserPrincipal principal)) {

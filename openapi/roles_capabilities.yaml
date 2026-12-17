@@ -51,6 +51,10 @@ components:
           $ref: "#/components/schemas/ContainerCapabilities"
         network:
           $ref: "#/components/schemas/NetworkCapabilities"
+        stack:
+          $ref: "#/components/schemas/StackCapabilities"
+        contentLibrary:
+          $ref: "#/components/schemas/ContentLibraryCapabilities"
         storage:
           $ref: "#/components/schemas/UserRbacStorageCapabilities"
         project:
@@ -66,13 +70,27 @@ components:
 
     VmCapabilities:
       type: object
+      description: Each flag mirrors the action the matching VM endpoint requires.
       properties:
-        create: { type: boolean }
-        start: { type: boolean }
-        stop: { type: boolean }
-        delete: { type: boolean }
-        view: { type: boolean }
-        consoleAccess: { type: boolean }
+        create: { type: boolean, description: "Create VMs (vm:manage)." }
+        start: { type: boolean, description: "Power operations (vm:manage)." }
+        stop: { type: boolean, description: "Power operations (vm:manage)." }
+        update: { type: boolean, description: "Update VM settings (vm:edit)." }
+        delete: { type: boolean, description: "Delete VMs (vm:manage)." }
+        view: { type: boolean, description: "Read VMs (vm:read)." }
+        consoleAccess: { type: boolean, description: "Open the VM console (vm:console)." }
+        attachIso: { type: boolean, description: "Attach or detach ISOs (vm:manage)." }
+        publishTemplate:
+          type: boolean
+          description: Publish a VM as a template (content_library:publish_template).
+
+    ContentLibraryCapabilities:
+      type: object
+      properties:
+        view: { type: boolean, description: "Read content libraries and items (content_library:read)." }
+        write:
+          type: boolean
+          description: Create libraries and upload, change or delete items (content_library:write).
 
     ContainerCapabilities:
       type: object
@@ -85,10 +103,42 @@ components:
     NetworkCapabilities:
       type: object
       properties:
-        create: { type: boolean }
+        view:
+          type: boolean
+          description: Read VPCs and their contents (vpc:read).
+        create:
+          type: boolean
+          description: Create VPCs (vpc:manage).
+        update:
+          type: boolean
+          description: Update VPCs or their contents (vpc:edit or network:edit).
+        delete:
+          type: boolean
+          description: Delete VPCs (vpc:manage).
+        editContents:
+          type: boolean
+          description: Create, update and delete subnets, route tables, security groups, gateways, floating IPs and load balancers (network:edit).
+        manageSubnetAccess:
+          type: boolean
+          description: Manage subnet access bindings (subnet_rbac:manage).
         attach: { type: boolean }
         detach: { type: boolean }
-        view: { type: boolean }
+
+    StackCapabilities:
+      type: object
+      properties:
+        view:
+          type: boolean
+          description: Read stacks (stack:read).
+        create:
+          type: boolean
+          description: Create stacks (stack:manage).
+        update:
+          type: boolean
+          description: Update stacks (stack:edit).
+        delete:
+          type: boolean
+          description: Delete stacks (stack:manage).
 
     UserRbacStorageCapabilities:
       type: object

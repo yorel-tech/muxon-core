@@ -45,7 +45,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   @Autowired private ComputeProfileService computeProfileService;
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_CREATE)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_CREATE)
   public ResponseEntity<ComputeProfile> createComputeProfile(
       @Valid @RequestBody ComputeProfileCreate computeProfileCreate) {
     ComputeProfile profile = computeProfileService.createProfile(computeProfileCreate);
@@ -53,7 +53,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_READ)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_READ)
   public ResponseEntity<ComputeProfile> getComputeProfile(
       @NotNull @PathVariable("profileId") UUID profileId) {
     ComputeProfile profile = computeProfileService.getProfile(profileId);
@@ -61,7 +61,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_READ)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_READ)
   public ResponseEntity<ComputeProfileList> listComputeProfiles(
       @RequestParam(value = "page", required = false, defaultValue = "1") Integer page,
       @RequestParam(value = "perPage", required = false, defaultValue = "20") Integer perPage,
@@ -79,7 +79,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_EDIT)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_EDIT)
   public ResponseEntity<ComputeProfile> updateComputeProfile(
       @NotNull @PathVariable("profileId") UUID profileId,
       @Valid @RequestBody ComputeProfileUpdate computeProfileUpdate) {
@@ -88,7 +88,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_MANAGE)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_MANAGE)
   public ResponseEntity<Void> deleteComputeProfile(
       @NotNull @PathVariable("profileId") UUID profileId) {
     computeProfileService.deleteProfile(profileId);
@@ -96,7 +96,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_READ)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_READ)
   public ResponseEntity<Map<String, String>> getComputeProfileMetadata(
       @NotNull @PathVariable("profileId") UUID profileId) {
     Map<String, String> metadata = computeProfileService.getEntityMetadata(profileId);
@@ -104,7 +104,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_EDIT)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_EDIT)
   public ResponseEntity<Map<String, String>> updateComputeProfileMetadata(
       @NotNull @PathVariable("profileId") UUID profileId,
       @Valid @RequestBody Map<String, String> requestBody) {
@@ -114,7 +114,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
-  @RequiresPermission(Permission.COMPUTE_PROFILE_EDIT)
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_EDIT)
   public ResponseEntity<ComputeProfile> patchComputeProfile(
       @NotNull @PathVariable("profileId") UUID profileId,
       @Valid @RequestBody ComputeProfileUpdate computeProfileUpdate) {

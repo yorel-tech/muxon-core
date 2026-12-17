@@ -212,7 +212,7 @@ public class SystemInitService {
    * @return the created IdpUserEntity
    */
   @Transactional
-  @RequiresPermission(Permission.SYSTEM_SETTINGS)
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public IdpUserEntity addSystemAdminUser(AddSystemAdminRequest request) {
     // Find system IDP
     List<IdentityProviderEntity> systemProviders = idpRepository.findSystemProvider();
@@ -290,7 +290,7 @@ public class SystemInitService {
    * @return number of rows updated
    */
   @Transactional
-  @RequiresPermission(Permission.SYSTEM_SETTINGS)
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public int markBootstrapAsReady() {
     return systemInitRepository.markAsReady();
   }

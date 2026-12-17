@@ -1,0 +1,57 @@
+# Proxmox API Token Roles
+
+Source of truth for privilege names: `ProxmoxRequiredPrivileges` (probes) and the example role
+below. The readiness check validates the example role against those probes in
+`ProxmoxRequiredPrivilegesTest` — if a probe needs a privilege the role lacks, the test fails.
+
+## What Muxon needs and why
+
+| Operation | Privilege | Path | Notes |
+|---|---|---|---|
+| Audit nodes + interfaces | `Sys.Audit` | `/` | `GET /nodes`, per-node `/network` |
+| Audit SDN zones/VNets | `SDN.Audit` | `/` | SDN mode only |
+| Audit cluster firewall | `Sys.Audit` | `/` | groups, rules, IP sets, options |
+| Manage SDN zones/VNets/subnets + cluster apply | `SDN.Allocate` | `/` | SDN mode only; never writes node network files |
+| Attach/rewire VM NICs | `VM.Config.Network` | `/` | `PUT .../qemu/{vmid}/config` net devices |
+| VM firewall options + VM rules | `VM.Config.Options` | `/` | `PUT .../firewall/options`, VM-scope rules |
+| Manage cluster firewall | `Sys.Modify` | `/` | groups, rules, IP sets, options — PVE cannot scope this to a URI prefix |
+| Use SDN VNets from VMs | `SDN.Use` | `/` | evaluated per-VNet at provisioning; not probed |
+
+Muxon never writes node `/etc/network/interfaces`, so `Sys.Modify` is needed **only** for
+firewall management. There is deliberately no `Administrator`, `Permissions.Modify`, or
+`User.Modify` in the role.
+
+## Example role (least privilege)
+
+```bash
+# Dedicated user + token with privilege separation (token gets ONLY this role).
+pveum user add muxon-net@pve
+pveum role add MuxonNetAdmin -privs "Sys.Audit SDN.Audit SDN.Allocate SDN.Use VM.Audit VM.Config.Network VM.Config.Options Sys.Modify"
+pveum acl modify / -user muxon-net@pve -role MuxonNetAdmin
+pveum user token add muxon-net@pve muxon --privsep 1
+pveum acl modify / --tokens 'muxon-net@pve!muxon' -role MuxonNetAdmin
+```
+
+Apply permissions to the **token**, not just the user (`--privsep 1` keeps the token limited to
+its own ACLs). Store the token secret (`user@realm!tokenid=secret`) as the provider's
+`apiToken` credential.
+
+## How readiness validates the credential
+
+1. `GET /access/permissions` (no params) returns the caller's own effective map
+   `{"/path": {"PRIV": 1}}`.
+2. Each probe in `ProxmoxRequiredPrivileges.PROBES` is evaluated: `GRANTED` (present),
+   `DENIED` (absent), `UNKNOWN` (endpoint unreadable).
+3. `DENIED` on a mutation probe fails readiness **before** tenant provisioning with the exact
+   missing privilege, path, and operation. `UNKNOWN` warns; first real use still fails closed.
+4. A read-only token (e.g. `PVEAuditor`) therefore reports missing `SDN.Allocate`,
+   `VM.Config.Network`, `VM.Config.Options`, and `Sys.Modify` up front instead of failing
+   mid-provision.
+
+## Verifying by hand
+
+```bash
+# Effective permissions for the token (omit userid for self):
+curl -sk -H "Authorization: PVEAPIToken=muxon-net@pve!muxon=<secret>" \
+  'https://pve.example.com:8006/api2/json/access/permissions' | jq '.data."/ "'
+```

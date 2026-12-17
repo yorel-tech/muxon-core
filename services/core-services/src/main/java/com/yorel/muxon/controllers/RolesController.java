@@ -18,6 +18,8 @@ package com.yorel.muxon.controllers;
 import com.yorel.muxon.api.RolesApi;
 import com.yorel.muxon.api.model.Role;
 import com.yorel.muxon.api.model.RoleList;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.auth.RoleRegistry;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -33,6 +35,7 @@ public class RolesController implements RolesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.ROLE_READ)
   public ResponseEntity<RoleList> listRoles() {
     RoleList result = new RoleList();
     result.setItems(roleRegistry.getRoles().stream().map(this::mapRole).toList());
@@ -41,6 +44,7 @@ public class RolesController implements RolesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.TENANT_ROLE_READ)
   public ResponseEntity<RoleList> listTenantRoles(UUID tenantId) {
     RoleList result = new RoleList();
     // OSS: tenant-visible roles are the built-in registry roles (tenant_global + any system roles

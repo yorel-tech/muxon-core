@@ -21,6 +21,8 @@ import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeStatus;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeType;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.NetworkEdgeNodeRepository;
+import com.yorel.muxon.providers.network.EdgeHealthProbe;
+import com.yorel.muxon.providers.network.EdgeNodeReadiness;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Optional;
@@ -35,6 +37,16 @@ public class NetworkEdgeNodesService {
   @Autowired private NetworkEdgeNodeRepository edgeNodeRepository;
 
   @Autowired private DatacenterRepository datacenterRepository;
+
+  private EdgeHealthProbe healthProbe = (endpoint, identity) -> false;
+
+  /** Overrides the fail-closed probe. A null probe keeps appliances unreachable. */
+  @Autowired(required = false)
+  public void setHealthProbe(EdgeHealthProbe healthProbe) {
+    if (healthProbe != null) {
+      this.healthProbe = healthProbe;
+    }
+  }
 
   public List<NetworkEdgeNodeEntity> listByDatacenter(UUID datacenterId) {
     return edgeNodeRepository.findByDatacenterId(datacenterId);
@@ -62,8 +74,8 @@ public class NetworkEdgeNodesService {
     entity.setName(name);
     entity.setHost(host);
     entity.setType(type);
-    entity.setStatus(NetworkEdgeNodeStatus.ACTIVE);
     entity.setCapabilities(capabilities);
+    entity.setStatus(readyStatus(capabilities));
     return edgeNodeRepository.save(entity);
   }
 
@@ -80,8 +92,16 @@ public class NetworkEdgeNodesService {
     if (name != null) entity.setName(name);
     if (host != null) entity.setHost(host);
     if (type != null) entity.setType(type);
-    if (capabilities != null) entity.setCapabilities(capabilities);
+    if (capabilities != null) {
+      entity.setCapabilities(capabilities);
+      entity.setStatus(readyStatus(capabilities));
+    }
     return edgeNodeRepository.save(entity);
+  }
+
+  private NetworkEdgeNodeStatus readyStatus(String capabilities) {
+    EdgeNodeReadiness.Assessment assessment = EdgeNodeReadiness.evaluate(capabilities, healthProbe);
+    return assessment.ready() ? NetworkEdgeNodeStatus.ACTIVE : NetworkEdgeNodeStatus.INACTIVE;
   }
 
   @Transactional

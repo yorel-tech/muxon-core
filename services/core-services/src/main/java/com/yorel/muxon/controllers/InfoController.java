@@ -16,6 +16,7 @@
 package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.api.dto.InfoResponse;
+import com.yorel.muxon.auth.PublicEndpoint;
 import com.yorel.muxon.info.InfoService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -33,6 +34,7 @@ public class InfoController {
   }
 
   @GetMapping("/info")
+  @PublicEndpoint
   public ResponseEntity<InfoResponse> getInfo() {
     return ResponseEntity.ok(infoService.getInfo());
   }

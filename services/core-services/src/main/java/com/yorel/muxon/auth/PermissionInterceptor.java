@@ -17,8 +17,8 @@ package com.yorel.muxon.auth;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import java.lang.reflect.Method;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -26,29 +26,55 @@ import org.springframework.util.AntPathMatcher;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+/**
+ * Enforces the authorization marker of every API handler before it runs.
+ *
+ * <ul>
+ *   <li>{@link PublicEndpoint}: allowed.
+ *   <li>{@link AuthenticatedOnly}: requires an authenticated principal.
+ *   <li>{@link RequiresPermission} / {@link RequiresAnyPermission}: requires the action, checked in
+ *       the tenant of a {@code /api/v1/tenants/{tenantId}/...} path, otherwise at system scope.
+ *   <li>No marker, or more than one: denied with HTTP 403 (deny by default).
+ * </ul>
+ */
 @Component
 public class PermissionInterceptor implements HandlerInterceptor {
 
+  private static final Logger log = LoggerFactory.getLogger(PermissionInterceptor.class);
   private static final String PATTERN_V1 = "/api/v1/tenants/{tenantId}/**";
 
-  private final AntPathMatcher pathMatcher = new AntPathMatcher();
+  private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+  private final AuthorizationService authorizationService;
+  private final PermissionRegistry permissionRegistry;
 
-  @Autowired private AuthorizationService authorizationService;
+  public PermissionInterceptor(
+      AuthorizationService authorizationService, PermissionRegistry permissionRegistry) {
+    this.authorizationService = authorizationService;
+    this.permissionRegistry = permissionRegistry;
+  }
 
   @Override
   public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
       throws Exception {
     if (!(handler instanceof HandlerMethod handlerMethod)) {
-      return true; // not a method handler, allow
+      return true; // static resources and other non-controller handlers
     }
 
-    RequiresAnyPermission anyPerm =
-        findMethodAnnotation(handlerMethod, RequiresAnyPermission.class);
-    RequiresPermission singlePerm =
-        anyPerm == null ? findMethodAnnotation(handlerMethod, RequiresPermission.class) : null;
+    AuthorizationMarkers.Resolution resolution = AuthorizationMarkers.resolve(handlerMethod);
+    if (!resolution.isValid()) {
+      log.warn(
+          "Denying {} {}: handler {} has {} authorization markers (exactly one required)",
+          request.getMethod(),
+          request.getRequestURI(),
+          AuthorizationMarkers.describe(handlerMethod),
+          resolution.markers().size());
+      response.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
+      return false;
+    }
 
-    if (anyPerm == null && singlePerm == null) {
-      return true; // no permission required
+    AuthorizationMarkers.Marker marker = resolution.single();
+    if (marker.kind() == AuthorizationMarkers.Kind.PUBLIC) {
+      return true;
     }
 
     Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -57,28 +83,19 @@ public class PermissionInterceptor implements HandlerInterceptor {
       return false;
     }
 
-    String path = request.getRequestURI();
-    String tenantId = extractTenantIdFromPath(path);
+    if (marker.kind() == AuthorizationMarkers.Kind.AUTHENTICATED_ONLY) {
+      return true;
+    }
 
-    boolean allowed;
-    if (anyPerm != null) {
-      allowed = false;
-      for (Permission p : anyPerm.value()) {
-        if (isActionAllowed(user, p.getAction(), tenantId)) {
-          allowed = true;
-          break;
-        }
+    String tenantId = extractTenantIdFromPath(request.getRequestURI());
+    for (String action : marker.actions()) {
+      if (permissionRegistry.isAvailable(action) && isActionAllowed(user, action, tenantId)) {
+        return true;
       }
-    } else {
-      allowed = isActionAllowed(user, singlePerm.value().getAction(), tenantId);
     }
 
-    if (!allowed) {
-      response.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
-      return false;
-    }
-
-    return true;
+    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
+    return false;
   }
 
   private boolean isActionAllowed(UserPrincipal user, String action, String tenantId) {
@@ -88,41 +105,20 @@ public class PermissionInterceptor implements HandlerInterceptor {
     return authorizationService.isAllowed(user, action, Scope.SYSTEM, null);
   }
 
-  private <A extends java.lang.annotation.Annotation> A findMethodAnnotation(
-      HandlerMethod handlerMethod, Class<A> ann) {
-    A a = handlerMethod.getMethodAnnotation(ann);
-    if (a != null) {
-      return a;
-    }
-    Class<?>[] interfaces = handlerMethod.getMethod().getDeclaringClass().getInterfaces();
-    for (Class<?> interfaceClass : interfaces) {
-      try {
-        Method interfaceMethod =
-            interfaceClass.getMethod(
-                handlerMethod.getMethod().getName(), handlerMethod.getMethod().getParameterTypes());
-        a = interfaceMethod.getAnnotation(ann);
-        if (a != null) {
-          return a;
-        }
-      } catch (NoSuchMethodException | SecurityException e) {
-        // continue
-      }
-    }
-    return null;
-  }
-
   /**
-   * If the path is a tenant-scoped path (/api/v1/tenants/{tenantId}/... or
-   * /api/tenant/{tenantId}/...), returns the tenantId segment; otherwise returns null.
+   * If the path is a tenant-scoped path ({@code /api/v1/tenants/{tenantId}/...}), returns the
+   * tenantId segment; otherwise returns null.
    */
-  private String extractTenantIdFromPath(String path) {
-    if (path == null) return null;
+  static String extractTenantIdFromPath(String path) {
+    if (path == null) {
+      return null;
+    }
     if (path.equals("/api/v1/tenants")
         || path.startsWith("/api/v1/tenants/current")
         || path.startsWith("/api/v1/tenants?")) {
       return null;
     }
-    if (pathMatcher.match(PATTERN_V1, path)) {
+    if (PATH_MATCHER.match(PATTERN_V1, path)) {
       String[] parts = path.split("/");
       // Exactly /api/v1/tenants/{tenantId} (tenant CRUD) uses system-scoped permissions;
       // do not treat as tenant-scoped path (would check only TENANT role bindings).

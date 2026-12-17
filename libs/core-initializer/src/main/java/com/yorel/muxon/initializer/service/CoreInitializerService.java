@@ -17,6 +17,7 @@ package com.yorel.muxon.initializer.service;
 
 import static com.yorel.muxon.common.Constants.BOOTSTRAP_STATUS_KEY;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.yorel.muxon.api.enums.BootstrapStatus;
 import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.api.enums.RoleScopeType;
@@ -58,7 +59,6 @@ import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 

@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.StorageOverrideEntity;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import java.util.List;
@@ -55,6 +57,7 @@ public class StorageOverrideController {
    * @return list of all storage overrides
    */
   @GetMapping
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_READ)
   public ResponseEntity<List<StorageOverrideEntity>> getAllOverrides() {
     log.debug("Getting all storage overrides");
     List<StorageOverrideEntity> overrides = overrideRepository.findAll();
@@ -68,6 +71,7 @@ public class StorageOverrideController {
    * @return storage override entity
    */
   @GetMapping("/{id}")
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_READ)
   public ResponseEntity<StorageOverrideEntity> getOverride(@PathVariable UUID id) {
     log.debug("Getting storage override {}", id);
     Optional<StorageOverrideEntity> override = overrideRepository.findById(id);
@@ -81,6 +85,7 @@ public class StorageOverrideController {
    * @return list of overrides for the storage class
    */
   @GetMapping("/storage-class/{storageClassName}")
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_READ)
   public ResponseEntity<List<StorageOverrideEntity>> getOverridesByStorageClass(
       @PathVariable String storageClassName) {
     log.debug("Getting overrides for storage class {}", storageClassName);
@@ -96,6 +101,7 @@ public class StorageOverrideController {
    * @return list of overrides for the provider type
    */
   @GetMapping("/provider-type/{providerType}")
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_READ)
   public ResponseEntity<List<StorageOverrideEntity>> getOverridesByProviderType(
       @PathVariable String providerType) {
     log.debug("Getting overrides for provider type {}", providerType);
@@ -110,6 +116,7 @@ public class StorageOverrideController {
    * @return created storage override
    */
   @PostMapping
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_MANAGE)
   public ResponseEntity<StorageOverrideEntity> createOverride(
       @RequestBody StorageOverrideEntity override) {
     log.info(
@@ -139,6 +146,7 @@ public class StorageOverrideController {
    * @return updated storage override
    */
   @PutMapping("/{id}")
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_EDIT)
   public ResponseEntity<StorageOverrideEntity> updateOverride(
       @PathVariable UUID id, @RequestBody StorageOverrideEntity override) {
     log.info("Updating storage override {}", id);
@@ -163,6 +171,7 @@ public class StorageOverrideController {
    * @return no content
    */
   @DeleteMapping("/{id}")
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_MANAGE)
   public ResponseEntity<Void> deleteOverride(@PathVariable UUID id) {
     log.info("Deleting storage override {}", id);
 

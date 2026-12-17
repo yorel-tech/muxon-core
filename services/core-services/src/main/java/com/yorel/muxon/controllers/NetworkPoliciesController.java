@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.TenantNetworkPolicyEntity;
 import com.yorel.muxon.services.TenantNetworkPolicyService;
 import com.yorel.muxon.services.TenantNetworkPolicyService.EffectiveCapabilities;
@@ -34,12 +36,14 @@ public class NetworkPoliciesController {
   @Autowired private TenantNetworkPolicyService policyService;
 
   @GetMapping("/api/v1/admin/tenants/{tenantId}/network-policy")
+  @RequiresPermission(Permission.Actions.NETWORK_POLICY_READ)
   public ResponseEntity<TenantNetworkPolicyEntity> getTenantNetworkPolicy(
       @PathVariable UUID tenantId) {
     return ResponseEntity.ok(policyService.getPolicy(tenantId));
   }
 
   @PutMapping("/api/v1/admin/tenants/{tenantId}/network-policy")
+  @RequiresPermission(Permission.Actions.NETWORK_POLICY_MANAGE)
   public ResponseEntity<TenantNetworkPolicyEntity> updateTenantNetworkPolicy(
       @PathVariable UUID tenantId, @RequestBody Map<String, Object> body) {
     Integer maxVpcs =
@@ -63,6 +67,7 @@ public class NetworkPoliciesController {
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/network-capabilities")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<EffectiveCapabilities> getEffectiveCapabilities(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
     return ResponseEntity.ok(policyService.resolveEffectiveCapabilities(tenantId, datacenterId));

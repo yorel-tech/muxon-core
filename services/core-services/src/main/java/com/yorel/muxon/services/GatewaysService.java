@@ -31,7 +31,9 @@ import com.yorel.muxon.db.repository.InternetGatewayRepository;
 import com.yorel.muxon.db.repository.NatGatewayRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
+import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Optional;
@@ -60,6 +62,12 @@ public class GatewaysService {
   @Autowired private NetworkEdgeNodesService edgeNodesService;
 
   @Autowired private PublicIpPoolsService poolsService;
+
+  @Autowired(required = false)
+  private VmRepository vmRepository;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
 
   // ─── Internet Gateways ────────────────────────────────────────────────────
 
@@ -100,7 +108,9 @@ public class GatewaysService {
     entity.setName(name);
     entity.setStatus("ACTIVE");
     entity.setNetworkEdgeNode(edgeNode);
-    return igwRepository.save(entity);
+    InternetGatewayEntity saved = igwRepository.save(entity);
+    reconcile(vpcId);
+    return saved;
   }
 
   @Transactional
@@ -111,6 +121,7 @@ public class GatewaysService {
             .orElseThrow(
                 () -> new EntityNotFoundException("Internet gateway not found for VPC: " + vpcId));
     igwRepository.delete(igw);
+    reconcile(vpcId);
   }
 
   // ─── NAT Gateways ─────────────────────────────────────────────────────────
@@ -152,7 +163,9 @@ public class GatewaysService {
     entity.setName(name);
     entity.setStatus("ACTIVE");
     entity.setNetworkEdgeNode(edgeNode);
-    return natRepository.save(entity);
+    NatGatewayEntity saved = natRepository.save(entity);
+    reconcile(vpcId);
+    return saved;
   }
 
   public NatGatewayEntity getNatGateway(UUID natGatewayId) {
@@ -163,7 +176,10 @@ public class GatewaysService {
 
   @Transactional
   public void deleteNatGateway(UUID natGatewayId) {
-    natRepository.deleteById(natGatewayId);
+    NatGatewayEntity nat = getNatGateway(natGatewayId);
+    UUID vpcId = nat.getVpc() == null ? null : nat.getVpc().getId();
+    natRepository.delete(nat);
+    reconcile(vpcId);
   }
 
   // ─── Floating IPs ─────────────────────────────────────────────────────────
@@ -220,25 +236,52 @@ public class GatewaysService {
     entity.setAssociatedVmId(vmId);
     entity.setAssociatedPrivateIp(privateIp);
     entity.setStatus(FloatingIpStatus.ASSOCIATED);
-    return floatingIpRepository.save(entity);
+    FloatingIpEntity saved = floatingIpRepository.save(entity);
+    reconcileVm(vmId);
+    return saved;
   }
 
   @Transactional
   public FloatingIpEntity disassociateFloatingIp(UUID floatingIpId) {
     FloatingIpEntity entity = getFloatingIp(floatingIpId);
+    UUID vmId = entity.getAssociatedVmId();
     entity.setAssociatedVmId(null);
     entity.setAssociatedPrivateIp(null);
     entity.setStatus(FloatingIpStatus.AVAILABLE);
-    return floatingIpRepository.save(entity);
+    FloatingIpEntity saved = floatingIpRepository.save(entity);
+    reconcileVm(vmId);
+    return saved;
   }
 
   @Transactional
   public void releaseFloatingIp(UUID floatingIpId) {
     FloatingIpEntity entity = getFloatingIp(floatingIpId);
+    UUID vmId = entity.getAssociatedVmId();
     entity.setStatus(FloatingIpStatus.RELEASING);
     floatingIpRepository.save(entity);
     poolsService.decrementAllocated(entity.getPublicIpPool().getId());
     floatingIpRepository.deleteById(floatingIpId);
+    reconcileVm(vmId);
+  }
+
+  private void reconcile(UUID vpcId) {
+    if (edgeReconcileTriggers != null && vpcId != null) {
+      edgeReconcileTriggers.afterChange(vpcId);
+    }
+  }
+
+  private void reconcileVm(UUID vmId) {
+    if (vmRepository == null || vmId == null) {
+      return;
+    }
+    vmRepository
+        .findById(vmId)
+        .map(vm -> vm.getSubnetId())
+        .flatMap(subnetRepository::findById)
+        .map(subnet -> subnet.getVpc())
+        .filter(vpc -> vpc != null && vpc.getId() != null)
+        .map(vpc -> vpc.getId())
+        .ifPresent(this::reconcile);
   }
 
   private String generateIpFromPool(PublicIpPoolEntity pool) {

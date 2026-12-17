@@ -15,7 +15,6 @@
  */
 package com.yorel.muxon.worker.executors;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.customization.ScriptFetcher;
 import com.yorel.muxon.customization.iso.SeedIsoBuilder;
@@ -25,9 +24,15 @@ import com.yorel.muxon.customization.model.WindowsCustomizationSpec;
 import com.yorel.muxon.customization.renderer.CustomizationRenderer;
 import com.yorel.muxon.customization.renderer.CustomizationRendererFactory;
 import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.FabricNetworkEntity;
+import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
+import com.yorel.muxon.db.model.SubnetEntity;
+import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
+import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
@@ -45,6 +50,17 @@ import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
+import com.yorel.muxon.providers.network.NetworkProvider;
+import com.yorel.muxon.providers.network.NicAttachmentRef;
+import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.providers.network.TenantAwareNetworkProviderRegistry;
+import com.yorel.muxon.providers.proxmox.ProxmoxApiClient;
+import com.yorel.muxon.providers.proxmox.ProxmoxFirewallAdmin;
+import com.yorel.muxon.providers.proxmox.ProxmoxNicRenderer;
+import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupApplier;
+import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator;
+import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator.Policy;
+import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator.RuleIntent;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
@@ -71,6 +87,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Executes VM tasks claimed from the {@link CommandQueue}.
@@ -105,6 +123,18 @@ public class VmTaskExecutor {
   @Autowired private QueueEntryRepository queueEntryRepository;
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
+
+  @Autowired(required = false)
+  private SubnetRepository subnetRepository;
+
+  @Autowired(required = false)
+  private TenantAwareNetworkProviderRegistry networkProviders;
+
+  @Autowired(required = false)
+  private SecurityGroupRuleRepository securityGroupRuleRepository;
+
+  @Autowired(required = false)
+  private SecurityGroupAddressSource securityGroupAddressSource;
 
   @Autowired private ObjectMapper objectMapper;
 
@@ -286,16 +316,40 @@ public class VmTaskExecutor {
     }
 
     String requestId = correlationId(entry);
+    ProviderContext createContext = contextOpt.get();
+    List<VmNicPlanner.NicIntent> nicIntents =
+        VmNicPlanner.readIntents(readSpec(specJson), vm.getSubnetId());
+    for (VmNicPlanner.NicIntent intent : nicIntents) {
+      if (intent.subnetId() == null) {
+        log.warn("Deprecated legacy NIC on VM {}: request has no subnetId", vmId);
+      }
+    }
+    List<ResolvedNicAttachment> nicAttachments =
+        nicIntents.isEmpty()
+            ? List.of()
+            : VmNicPlanner.resolveAll(
+                nicIntents,
+                selectedNode(createContext),
+                this::eligibleNodes,
+                subnetId -> resolveSubnetNic(subnetId, createContext));
+    UUID requestSubnetId =
+        nicIntents.stream()
+            .map(VmNicPlanner.NicIntent::subnetId)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
     VmCreationRequest createRequest =
         VmCreationRequest.builder()
             .vmId(vmId)
             .spec(specJson)
-            .providerContext(contextOpt.get())
+            .providerContext(createContext)
             .correlationId(requestId)
             .sourceImagePath(sourceImagePath)
             .isoAttachments(isoAttachments)
             .customizationSeed(customizationSeed)
             .enableGuestAgent(customizationSeed != null)
+            .subnetId(requestSubnetId)
+            .nicAttachments(nicAttachments)
             .build();
 
     if (log.isDebugEnabled()) {
@@ -328,6 +382,26 @@ public class VmTaskExecutor {
       if (provider.id() != null) payload.put("provider_id", provider.id());
       if (customizationSeed != null) {
         payload.put("customizationSeedPath", customizationSeed.isoPath());
+      }
+      RuntimeException policyError = null;
+      try {
+        enforceFirewall(createContext, result, nicAttachments);
+      } catch (RuntimeException e) {
+        policyError = e;
+      }
+      if (VmFirewallActivation.eventType(policyError).equals(EntityEventTypes.VM_CREATION_FAILED)) {
+        log.warn("Firewall policy failed for VM {}: {}", vmId, policyError.getMessage());
+        publishEntityEvent(
+            EntityEventTypes.VM_CREATION_FAILED,
+            vmId,
+            entry.id(),
+            Map.of(
+                "error_code",
+                VmFirewallActivation.FAILURE_CODE,
+                "message",
+                String.valueOf(policyError.getMessage())));
+        failTask(entry, policyError.getMessage());
+        return;
       }
       publishEntityEvent(EntityEventTypes.VM_CREATED, vmId, entry.id(), payload);
 
@@ -1081,5 +1155,165 @@ public class VmTaskExecutor {
       sb.append(", meta=").append(meta);
     }
     return sb.toString();
+  }
+
+  private void enforceFirewall(
+      ProviderContext context, VmCreationResult result, List<ResolvedNicAttachment> nics) {
+    if (nics == null || nics.isEmpty()) {
+      return;
+    }
+    for (int i = 0; i < nics.size(); i++) {
+      List<UUID> groups = VmNicPlanner.payloads(List.of(nics.get(i))).get(0).securityGroupIds();
+      if (groups.isEmpty()) {
+        continue;
+      }
+      String node = selectedNode(context);
+      if (node == null || result.externalVmId() == null || result.externalVmId().isBlank()) {
+        throw new IllegalStateException(
+            "firewall policy requires the selected node and Proxmox VM id");
+      }
+      long vmid = Long.parseLong(result.externalVmId());
+      if (context.getConnectionInfo() == null || securityGroupRuleRepository == null) {
+        throw new IllegalStateException("firewall policy cannot be loaded for VM " + vmid);
+      }
+      ProxmoxSecurityGroupApplier applier =
+          new ProxmoxSecurityGroupApplier(
+              new ProxmoxFirewallAdmin(
+                  new ProxmoxApiClient(
+                      context.getConnectionInfo().endpoint(),
+                      context.getConnectionInfo().credentials())));
+      String device = ProxmoxNicRenderer.render(nics.get(i));
+      for (UUID groupId : groups) {
+        List<RuleIntent> intents = loadRuleIntents(groupId);
+        Policy policy =
+            ProxmoxSecurityGroupTranslator.translate(groupId, intents, knownAddresses(intents));
+        applier.applyNic(node, vmid, "net" + i, device, policy);
+      }
+    }
+  }
+
+  private List<RuleIntent> loadRuleIntents(UUID securityGroupId) {
+    List<RuleIntent> intents = new java.util.ArrayList<>();
+    for (SecurityGroupRuleEntity rule :
+        securityGroupRuleRepository.findBySecurityGroupId(securityGroupId)) {
+      UUID peer =
+          rule.getSourceSecurityGroup() == null ? null : rule.getSourceSecurityGroup().getId();
+      intents.add(
+          new RuleIntent(
+              rule.getDirection() == null ? null : rule.getDirection().name(),
+              rule.getProtocol() == null ? "ALL" : rule.getProtocol().name(),
+              rule.getPortRangeMin(),
+              rule.getPortRangeMax(),
+              rule.getCidr(),
+              peer));
+    }
+    return intents;
+  }
+
+  private java.util.Map<UUID, List<String>> knownAddresses(List<RuleIntent> intents) {
+    java.util.Map<UUID, List<String>> known = new java.util.LinkedHashMap<>();
+    for (RuleIntent intent : intents) {
+      UUID peer = intent.sourceSecurityGroupId();
+      if (peer == null || known.containsKey(peer)) {
+        continue;
+      }
+      List<String> addresses =
+          securityGroupAddressSource == null
+              ? List.of()
+              : securityGroupAddressSource.knownAddresses(peer);
+      known.put(peer, addresses == null ? List.of() : addresses);
+    }
+    return known;
+  }
+
+  private JsonNode readSpec(String specJson) {
+    if (specJson == null || specJson.isBlank() || objectMapper == null) {
+      return null;
+    }
+    try {
+      return objectMapper.readTree(specJson);
+    } catch (RuntimeException e) {
+      throw new IllegalArgumentException("VM spec JSON is not usable: " + e.getMessage(), e);
+    }
+  }
+
+  private static String selectedNode(ProviderContext context) {
+    if (context.getMetadata() != null && context.getMetadata().get("targetNode") != null) {
+      return context.getMetadata().get("targetNode").toString();
+    }
+    return context
+        .getPlacementInfo()
+        .map(info -> info.preferences() == null ? null : info.preferences().get("nodeName"))
+        .orElse(null);
+  }
+
+  private List<String> eligibleNodes(UUID subnetId) {
+    FabricNetworkEntity fabric = loadSubnet(subnetId).getFabricNetwork();
+    if (fabric == null
+        || fabric.getNodeCluster() == null
+        || fabric.getNodeCluster().getNodes() == null) {
+      return List.of();
+    }
+    return fabric.getNodeCluster().getNodes().stream()
+        .map(node -> node.getName())
+        .filter(name -> name != null && !name.isBlank())
+        .toList();
+  }
+
+  private ResolvedNicAttachment resolveSubnetNic(UUID subnetId, ProviderContext context) {
+    SubnetEntity subnet = loadSubnet(subnetId);
+    if (subnet.getStatus() != SubnetStatus.ACTIVE
+        || subnet.getProviderHandle() == null
+        || subnet.getProviderHandle().isBlank()) {
+      throw new IllegalStateException(
+          "subnet " + subnetId + " is not active; VM create was not sent");
+    }
+    if (networkProviders == null) {
+      throw new IllegalStateException("network provider registry is not configured");
+    }
+    UUID providerId = networkProviderId(context, subnet);
+    NetworkProvider network =
+        networkProviders.getNetworkProvider(
+            providerId,
+            () -> {
+              throw new IllegalStateException("no network provider for " + providerId);
+            });
+    FabricNetworkEntity fabric = subnet.getFabricNetwork();
+    NicAttachmentRef ref =
+        new NicAttachmentRef(
+            subnetId,
+            subnet.getCidr(),
+            subnet.getProviderHandle(),
+            fabric != null ? fabric.getExternalId() : null,
+            fabric != null && fabric.getType() != null ? fabric.getType().name() : null,
+            List.of());
+    return network.resolveNicAttachment(ref).join();
+  }
+
+  private SubnetEntity loadSubnet(UUID subnetId) {
+    if (subnetRepository == null) {
+      throw new IllegalStateException("subnet repository is not configured");
+    }
+    return subnetRepository
+        .findById(subnetId)
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "subnet " + subnetId + " was not found; VM create was not sent"));
+  }
+
+  private static UUID networkProviderId(ProviderContext context, SubnetEntity subnet) {
+    Object fromContext =
+        context.getMetadata() == null ? null : context.getMetadata().get("providerId");
+    if (fromContext != null && !fromContext.toString().isBlank()) {
+      return UUID.fromString(fromContext.toString());
+    }
+    FabricNetworkEntity fabric = subnet.getFabricNetwork();
+    if (fabric != null
+        && fabric.getNodeCluster() != null
+        && fabric.getNodeCluster().getProvider() != null) {
+      return fabric.getNodeCluster().getProvider().getId();
+    }
+    throw new IllegalStateException("subnet " + subnet.getId() + " has no network provider");
   }
 }

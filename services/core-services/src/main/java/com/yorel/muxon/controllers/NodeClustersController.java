@@ -21,6 +21,8 @@ import com.yorel.muxon.api.model.NodeClusterCreate;
 import com.yorel.muxon.api.model.NodeClusterList;
 import com.yorel.muxon.api.model.NodeClusterUpdate;
 import com.yorel.muxon.api.model.NodeList;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.NodeClustersService;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,6 +35,7 @@ public class NodeClustersController implements NodeClustersApi {
   @Autowired private NodeClustersService nodeClustersService;
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_MANAGE)
   public ResponseEntity<NodeCluster> createProviderNodeCluster(
       UUID providerId, NodeClusterCreate nodeClusterCreate) {
     NodeCluster nodeCluster =
@@ -41,18 +44,21 @@ public class NodeClustersController implements NodeClustersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_MANAGE)
   public ResponseEntity<Void> deleteNodeCluster(UUID clusterId) {
     nodeClustersService.deleteNodeCluster(clusterId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_READ)
   public ResponseEntity<NodeCluster> getNodeCluster(UUID clusterId) {
     NodeCluster nodeCluster = nodeClustersService.getNodeCluster(clusterId);
     return ResponseEntity.ok(nodeCluster);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_READ)
   public ResponseEntity<NodeClusterList> listProviderNodeClusters(
       UUID providerId, Integer page, Integer perPage, String sort, UUID datacenterId, String name) {
     NodeClusterList clusterList =
@@ -62,6 +68,7 @@ public class NodeClustersController implements NodeClustersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_READ)
   public ResponseEntity<NodeList> listClusterNodes(
       UUID clusterId, Integer page, Integer perPage, String sort) {
     NodeList nodeList = nodeClustersService.listClusterNodes(clusterId, page, perPage, sort);
@@ -69,6 +76,7 @@ public class NodeClustersController implements NodeClustersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_EDIT)
   public ResponseEntity<NodeCluster> patchNodeCluster(
       UUID clusterId, NodeClusterUpdate nodeClusterUpdate) {
     NodeCluster nodeCluster = nodeClustersService.updateNodeCluster(clusterId, nodeClusterUpdate);
@@ -76,6 +84,7 @@ public class NodeClustersController implements NodeClustersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_EDIT)
   public ResponseEntity<NodeCluster> updateNodeCluster(
       UUID clusterId, NodeClusterUpdate nodeClusterUpdate) {
     NodeCluster nodeCluster = nodeClustersService.updateNodeCluster(clusterId, nodeClusterUpdate);
@@ -83,6 +92,7 @@ public class NodeClustersController implements NodeClustersApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.NODE_CLUSTER_READ)
   public ResponseEntity<NodeClusterList> listDatacenterClusters(
       UUID datacenterId, Integer page, Integer perPage, String sort, String name) {
     NodeClusterList clusterList =

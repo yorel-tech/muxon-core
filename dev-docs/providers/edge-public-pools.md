@@ -1,0 +1,37 @@
+# Public pools and upstream return routes
+
+Muxon advertises public addresses from an edge appliance in one of two ways. Both are operator-owned: Muxon does not configure the upstream router and does not write `/etc/network/interfaces`.
+
+## ON_LINK
+
+The public pool is in a subnet that is directly attached to the edge uplink `muxonpub`. Muxon installs each floating address as a `/32` on that interface. Neighbor discovery answers for those addresses. Use this when the home-lab switch or Proxmox bridge places the pool on the same L2 segment as the edge.
+
+## STATIC_ROUTE
+
+The upstream router owns the pool and forwards it toward the edge. Muxon does not put the public addresses on-link. Default and public routes use the configured next hop:
+
+```
+ip route replace 0.0.0.0/0 via <upstream-next-hop> dev muxonpub table <vpc-table>
+```
+
+`BGP` is an Enterprise advertisement mode and is rejected.
+
+## Home-lab return route
+
+The edge address is configured in the edge namespace. The router then has a static route for the tenant prefix via that address. With the edge at `192.168.1.20` and the router at `192.168.1.1`:
+
+```bash
+ip link add upstream type veth peer name edge
+ip link set upstream up
+ip link set edge netns <edge-namespace>
+ip addr add 192.168.1.1/24 dev upstream
+ip addr add 192.168.1.20/24 dev edge
+ip route add 10.0.0.0/16 via 192.168.1.20 dev upstream
+ip route get 10.0.0.5 from 192.168.1.1
+```
+
+The lookup prints `via 192.168.1.20`. Traffic toward `10.0.0.0/16` returns to the edge, which DNATs floating IPs and SNATs NAT-gateway traffic. Replace the dummy interfaces with the real upstream and edge NICs in a lab; keep the same route.
+
+## What the edge will not change
+
+The agent writes only `table inet muxon` and the VRF routes for the VPC generation. Operator bridges, SDN zones, and the upstream router stay outside that generation.

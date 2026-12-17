@@ -16,11 +16,12 @@
 package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.api.dto.AddSystemAdminRequest;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.SystemInitService;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -46,7 +47,7 @@ public class SystemInitController {
    * @return IdentityProviderEntity if found, 404 otherwise
    */
   @GetMapping("/idpsettings")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<?> getSystemIdpSettings() {
     var idp = systemInitService.getSystemIdp();
     if (idp == null) {
@@ -61,7 +62,7 @@ public class SystemInitController {
    * @return List of IdpUserEntity if users exist, empty list otherwise
    */
   @GetMapping("/system-admin")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<List<?>> getSystemAdminUsers() {
     var users = systemInitService.getSystemAdminUsers();
     return ResponseEntity.ok(users);
@@ -73,7 +74,7 @@ public class SystemInitController {
    * @return TenantEntity if found, 404 otherwise
    */
   @GetMapping("/tenant")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<?> getTenant() {
     var tenant = systemInitService.getTenant();
     if (tenant == null) {
@@ -88,7 +89,7 @@ public class SystemInitController {
    * @return Created IdpUserEntity
    */
   @PostMapping("/system-admin")
-  @PreAuthorize("hasAuthority('SYSTEM_SETTINGS')")
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<?> addSystemAdminUser(@RequestBody AddSystemAdminRequest request) {
     var newUser = systemInitService.addSystemAdminUser(request);
     return ResponseEntity.status(201).body(newUser);

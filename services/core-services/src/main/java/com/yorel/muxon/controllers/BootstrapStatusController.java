@@ -17,6 +17,7 @@ package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.api.dto.BootstrapStatusDto;
 import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.PublicEndpoint;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.SystemInitService;
 import org.springframework.http.ResponseEntity;
@@ -47,6 +48,7 @@ public class BootstrapStatusController {
    * @return ResponseEntity with BootstrapStatusDto containing only systemStatus
    */
   @GetMapping("/status")
+  @PublicEndpoint
   public ResponseEntity<BootstrapStatusDto> getBootstrapStatus() {
     BootstrapStatusDto status = systemInitService.getBootstrapStatus();
     return ResponseEntity.ok(status);
@@ -59,7 +61,7 @@ public class BootstrapStatusController {
    * @return ResponseEntity with BootstrapStatusDto containing the updated status
    */
   @PutMapping("/status/ready")
-  @RequiresPermission(Permission.SYSTEM_SETTINGS)
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<BootstrapStatusDto> markBootstrapAsReady() {
     systemInitService.markBootstrapAsReady();
     BootstrapStatusDto status = systemInitService.getBootstrapStatus();

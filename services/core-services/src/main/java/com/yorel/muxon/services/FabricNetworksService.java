@@ -23,6 +23,9 @@ import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkType;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.FabricNetworkRepository;
+import com.yorel.muxon.providers.network.FabricConfigException;
+import com.yorel.muxon.providers.network.FabricNetworkConfigCodec;
+import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.UUID;
@@ -53,6 +56,13 @@ public class FabricNetworksService {
       String config) {
     if (role == null) {
       throw new IllegalArgumentException("role is required for fabric network creation");
+    }
+    if (config != null && !config.isBlank()) {
+      try {
+        FabricNetworkConfigCodec.parse(config);
+      } catch (FabricConfigException e) {
+        throw new FabricNetworkValidationException(e.getField(), e.getMessage());
+      }
     }
     DatacenterEntity dc = getDatacenter(datacenterId);
     NodeClusterEntity cluster = dc.getNodeCluster();

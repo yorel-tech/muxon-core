@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.SecurityGroupEntity;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity.SgDirection;
@@ -40,12 +42,14 @@ public class SecurityGroupsController {
   @Autowired private SecurityGroupsService securityGroupsService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<SecurityGroupEntity>> listSecurityGroups(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return ResponseEntity.ok(securityGroupsService.listByVpc(vpcId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<SecurityGroupEntity> createSecurityGroup(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -56,12 +60,14 @@ public class SecurityGroupsController {
   }
 
   @GetMapping("/{securityGroupId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<SecurityGroupEntity> getSecurityGroup(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID securityGroupId) {
     return ResponseEntity.ok(securityGroupsService.getById(securityGroupId));
   }
 
   @DeleteMapping("/{securityGroupId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteSecurityGroup(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID securityGroupId) {
     securityGroupsService.delete(securityGroupId);
@@ -69,12 +75,14 @@ public class SecurityGroupsController {
   }
 
   @GetMapping("/{securityGroupId}/rules")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<SecurityGroupRuleEntity>> listRules(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID securityGroupId) {
     return ResponseEntity.ok(securityGroupsService.listRules(securityGroupId));
   }
 
   @PostMapping("/{securityGroupId}/rules")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<SecurityGroupRuleEntity> createRule(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -101,6 +109,7 @@ public class SecurityGroupsController {
   }
 
   @DeleteMapping("/{securityGroupId}/rules/{ruleId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteRule(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,

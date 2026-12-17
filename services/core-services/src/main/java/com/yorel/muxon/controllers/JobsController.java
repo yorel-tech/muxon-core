@@ -67,7 +67,7 @@ public class JobsController {
    * @param size page size (default 20)
    */
   @GetMapping
-  @RequiresPermission(Permission.VM_READ)
+  @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<?> listJobs(
       @RequestParam(required = false) UUID entityId,
       @RequestParam(required = false) String entityType,
@@ -89,7 +89,7 @@ public class JobsController {
 
   /** Get a single job by ID. */
   @GetMapping("/{jobId}")
-  @RequiresPermission(Permission.VM_READ)
+  @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<?> getJob(@PathVariable UUID jobId) {
     try {
       JobResponse response =
@@ -102,7 +102,7 @@ public class JobsController {
 
   /** Cancel a job. */
   @PostMapping("/{jobId}/cancel")
-  @RequiresPermission(Permission.VM_MANAGE)
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
   public ResponseEntity<?> cancelJob(
       @PathVariable UUID jobId, @RequestBody(required = false) Map<String, String> body) {
     try {

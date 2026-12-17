@@ -572,6 +572,32 @@ tables:
       upstream_ws_csrf: { type: text, nullable: true }
       upstream_ws_authorization: { type: text, nullable: true }
 
+  provider_network_allocation:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      fabric_network_id: { type: uuid, nullable: false, references: fabric_network.id }
+      resource_type: { type: text, nullable: false }
+      numeric_value: { type: int, nullable: false }
+      owner_type: { type: text, nullable: false }
+      owner_id: { type: uuid, nullable: false }
+      status: { type: text, nullable: false }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  network_operation:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      resource_type: { type: text, nullable: false }
+      resource_id: { type: uuid, nullable: true }
+      operation: { type: text, nullable: false }
+      provider_task_id: { type: text, nullable: true }
+      attempt: { type: int, nullable: false }
+      status: { type: text, nullable: false }
+      error_category: { type: text, nullable: true }
+      error_message: { type: text, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
 views:
   user_role_bindings:
     columns:

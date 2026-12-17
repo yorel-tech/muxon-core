@@ -21,6 +21,8 @@ import com.yorel.muxon.api.dto.TaskResponse;
 import com.yorel.muxon.api.enums.EntityType;
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.services.task.TaskMonitoringService;
 import com.yorel.muxon.services.task.TaskOrchestrationService;
@@ -48,6 +50,7 @@ public class TasksController extends BaseController {
   @Autowired private TaskMonitoringService taskMonitoringService;
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.TASK_MANAGE)
   public ResponseEntity<TaskResponse> createTask(@RequestBody TaskCreateRequest request) {
     try {
       JobEntity task = taskOrchestrationService.createTask(request);
@@ -61,6 +64,7 @@ public class TasksController extends BaseController {
   }
 
   @GetMapping("/{taskId}")
+  @RequiresPermission(Permission.Actions.TASK_READ)
   public ResponseEntity<TaskResponse> getTask(@PathVariable UUID taskId) {
     try {
       TaskResponse response = taskOrchestrationService.getTaskDetails(taskId);
@@ -71,6 +75,7 @@ public class TasksController extends BaseController {
   }
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.TASK_READ)
   public ResponseEntity<Page<TaskResponse>> listTasks(
       @RequestParam(required = false) EntityType entityType,
       @RequestParam(required = false) UUID entityId,
@@ -87,6 +92,7 @@ public class TasksController extends BaseController {
   }
 
   @PostMapping("/{taskId}/cancel")
+  @RequiresPermission(Permission.Actions.TASK_MANAGE)
   public ResponseEntity<TaskResponse> cancelTask(
       @PathVariable UUID taskId, @RequestBody TaskCancelRequest request) {
     try {
@@ -101,6 +107,7 @@ public class TasksController extends BaseController {
   }
 
   @GetMapping("/stats")
+  @RequiresPermission(Permission.Actions.TASK_READ)
   public ResponseEntity<TaskMonitoringService.TaskMonitoringStats> getStats() {
     TaskMonitoringService.TaskMonitoringStats stats = taskMonitoringService.getMonitoringStats();
     return ResponseEntity.ok(stats);

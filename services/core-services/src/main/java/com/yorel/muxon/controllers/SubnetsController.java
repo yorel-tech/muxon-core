@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetRbacEntity;
 import com.yorel.muxon.db.model.SubnetRbacEntity.SubnetPrincipalType;
@@ -43,6 +45,7 @@ public class SubnetsController {
   @Autowired private SubnetRbacService subnetRbacService;
 
   @GetMapping("/subnets")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<SubnetEntity>> listSubnets(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -55,6 +58,7 @@ public class SubnetsController {
   }
 
   @PostMapping("/subnets")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<SubnetEntity> createSubnet(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -82,12 +86,14 @@ public class SubnetsController {
   }
 
   @GetMapping("/subnets/{subnetId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<SubnetEntity> getSubnet(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
     return ResponseEntity.ok(subnetService.getById(subnetId));
   }
 
   @DeleteMapping("/subnets/{subnetId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteSubnet(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
     subnetService.delete(subnetId);
@@ -95,12 +101,14 @@ public class SubnetsController {
   }
 
   @GetMapping("/subnets/{subnetId}/access")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<SubnetRbacEntity>> listSubnetRbac(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
     return ResponseEntity.ok(subnetRbacService.listBySubnet(subnetId));
   }
 
   @PostMapping("/subnets/{subnetId}/access")
+  @RequiresPermission(Permission.Actions.SUBNET_RBAC_MANAGE)
   public ResponseEntity<SubnetRbacEntity> createSubnetRbac(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -116,6 +124,7 @@ public class SubnetsController {
   }
 
   @DeleteMapping("/subnets/{subnetId}/access/{rbacId}")
+  @RequiresPermission(Permission.Actions.SUBNET_RBAC_MANAGE)
   public ResponseEntity<Void> deleteSubnetRbac(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,

@@ -48,6 +48,8 @@ public class EntityEventProcessor {
 
   @Autowired private ContentLibraryEntityEventHandler contentLibraryEntityEventHandler;
 
+  @Autowired private SubnetEntityEventHandler subnetEventHandler;
+
   @Scheduled(fixedDelay = 2000)
   public void processEntityEvents() {
     List<EntityEventMessage> events = entityEventQueue.pollEntityEvents(POLL_BATCH);
@@ -76,6 +78,8 @@ public class EntityEventProcessor {
       dispatchVmEvent(event);
     } else if (event.entityType() == EntityType.CONTENT_LIBRARY) {
       dispatchContentLibraryEvent(event);
+    } else if (event.entityType() == EntityType.SUBNET) {
+      dispatchSubnetEvent(event);
     } else {
       log.debug("No handler for entity type {} (event {})", event.entityType(), event.eventType());
     }
@@ -92,6 +96,21 @@ public class EntityEventProcessor {
       default ->
           log.debug(
               "Unhandled content library event type '{}' for entity {}",
+              event.eventType(),
+              event.entityId());
+    }
+  }
+
+  private void dispatchSubnetEvent(EntityEventMessage event) {
+    switch (event.eventType()) {
+      case EntityEventTypes.SUBNET_PROVISIONED -> subnetEventHandler.onProvisioned(event);
+      case EntityEventTypes.SUBNET_PROVISIONING_FAILED ->
+          subnetEventHandler.onProvisioningFailed(event);
+      case EntityEventTypes.SUBNET_DELETED -> subnetEventHandler.onDeleted(event);
+      case EntityEventTypes.SUBNET_DELETION_FAILED -> subnetEventHandler.onDeletionFailed(event);
+      default ->
+          log.debug(
+              "Unhandled subnet event type '{}' for entity {}",
               event.eventType(),
               event.entityId());
     }

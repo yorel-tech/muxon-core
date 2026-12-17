@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.StackEntity;
 import com.yorel.muxon.services.StackService;
 import java.util.List;
@@ -38,12 +40,14 @@ public class StacksController {
   @Autowired private StackService stackService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.STACK_READ)
   public ResponseEntity<List<StackEntity>> listStacks(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
     return ResponseEntity.ok(stackService.listByGrant(tenantId, datacenterId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.STACK_MANAGE)
   public ResponseEntity<StackEntity> createStack(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
@@ -57,12 +61,14 @@ public class StacksController {
   }
 
   @GetMapping("/{stackId}")
+  @RequiresPermission(Permission.Actions.STACK_READ)
   public ResponseEntity<StackEntity> getStack(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId, @PathVariable UUID stackId) {
     return ResponseEntity.ok(stackService.getByIdAndTenant(stackId, tenantId));
   }
 
   @PutMapping("/{stackId}")
+  @RequiresPermission(Permission.Actions.STACK_EDIT)
   public ResponseEntity<StackEntity> updateStack(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
@@ -76,6 +82,7 @@ public class StacksController {
   }
 
   @DeleteMapping("/{stackId}")
+  @RequiresPermission(Permission.Actions.STACK_MANAGE)
   public ResponseEntity<Void> deleteStack(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId, @PathVariable UUID stackId) {
     stackService.delete(stackId);

@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.VpcEntity;
 import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.UUID;
@@ -38,6 +39,9 @@ public class RouteTablesService {
 
   @Autowired private VpcRepository vpcRepository;
 
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
+
   public List<RouteTableEntity> listByVpc(UUID vpcId) {
     return routeTableRepository.findByVpcId(vpcId);
   }
@@ -52,7 +56,9 @@ public class RouteTablesService {
     entity.setVpc(vpc);
     entity.setName(name);
     entity.setMain(false);
-    return routeTableRepository.save(entity);
+    RouteTableEntity saved = routeTableRepository.save(entity);
+    reconcile(vpcId);
+    return saved;
   }
 
   public RouteTableEntity getById(UUID routeTableId) {
@@ -68,6 +74,9 @@ public class RouteTablesService {
       throw new IllegalStateException("CONFLICT: Cannot delete the main route table");
     }
     routeTableRepository.deleteById(routeTableId);
+    if (entity.getVpc() != null) {
+      reconcile(entity.getVpc().getId());
+    }
   }
 
   public List<RouteTableEntryEntity> listEntries(UUID routeTableId) {
@@ -83,14 +92,31 @@ public class RouteTablesService {
     entry.setDestinationCidr(destinationCidr);
     entry.setTargetType(targetType);
     entry.setTargetId(targetId);
-    return routeTableEntryRepository.save(entry);
+    RouteTableEntryEntity saved = routeTableEntryRepository.save(entry);
+    if (rt.getVpc() != null) {
+      reconcile(rt.getVpc().getId());
+    }
+    return saved;
   }
 
   @Transactional
   public void deleteEntry(UUID entryId) {
-    if (!routeTableEntryRepository.existsById(entryId)) {
-      throw new EntityNotFoundException("Route table entry not found: " + entryId);
-    }
+    RouteTableEntryEntity entry =
+        routeTableEntryRepository
+            .findById(entryId)
+            .orElseThrow(
+                () -> new EntityNotFoundException("Route table entry not found: " + entryId));
+    UUID vpcId =
+        entry.getRouteTable() != null && entry.getRouteTable().getVpc() != null
+            ? entry.getRouteTable().getVpc().getId()
+            : null;
     routeTableEntryRepository.deleteById(entryId);
+    reconcile(vpcId);
+  }
+
+  private void reconcile(UUID vpcId) {
+    if (edgeReconcileTriggers != null && vpcId != null) {
+      edgeReconcileTriggers.afterChange(vpcId);
+    }
   }
 }

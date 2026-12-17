@@ -24,15 +24,12 @@ import java.util.concurrent.CompletableFuture;
  * <p>Backed by fabric_network context; each provider type (Libvirt, Proxmox, Kubernetes) implements
  * this interface to manage virtual network segments and NIC attachments.
  *
- * <p>Methods:
- *
- * <ul>
- *   <li>{@link #createSubnetSegment} — provision a virtual network segment on the provider underlay
- *   <li>{@link #deleteSubnetSegment} — tear down a previously created segment
- *   <li>{@link #resolveNicAttachment} — translate a subnet reference to a provider-specific NIC
- *       attachment
- *   <li>{@link #applyNicPolicy} — apply security group rules at the virtual NIC level
- * </ul>
+ * <p>Core lifecycle ({@link #createSubnetSegment}, {@link #deleteSubnetSegment}, {@link
+ * #resolveNicAttachment}, {@link #applyNicPolicy}) is async and retry-safe: handles are stable so a
+ * retried create adopts the already-created segment instead of duplicating it. Capability discovery
+ * ({@link #capabilities}), fabric validation ({@link #validateFabric}), and observed-state reads
+ * ({@link #observeSubnet}) default to fail-closed {@code UNSUPPORTED} so stubs can never silently
+ * claim success.
  */
 public interface NetworkProvider {
 
@@ -59,7 +56,7 @@ public interface NetworkProvider {
    * provisioning flow to pass the correct network source to the provider driver.
    *
    * @param ref NIC attachment reference containing subnet context
-   * @return Resolved attachment with provider-specific bridge or network name
+   * @return Resolved attachment with provider-specific bridge, VNet, or network name
    */
   CompletableFuture<ResolvedNicAttachment> resolveNicAttachment(NicAttachmentRef ref);
 
@@ -74,5 +71,36 @@ public interface NetworkProvider {
   default CompletableFuture<Void> applyNicPolicy(
       String vmExternalId, String nicMacAddress, List<String> securityGroupRules) {
     return CompletableFuture.completedFuture(null);
+  }
+
+  /**
+   * Declared capabilities of this provider. Orchestration rejects requests for unadvertised modes
+   * before invoking any mutating operation.
+   */
+  default NetworkCapabilities capabilities() {
+    return NetworkCapabilities.none();
+  }
+
+  /**
+   * Validate that a fabric is usable on every eligible node (bridge presence, VLAN awareness, SDN
+   * availability, MTU). Default fails closed so providers must opt in explicitly.
+   */
+  default CompletableFuture<FabricValidationResult> validateFabric(
+      FabricValidationRequest request) {
+    return CompletableFuture.failedFuture(
+        new NetworkProviderException(
+            ProviderErrorCategory.UNSUPPORTED,
+            "validateFabric is not supported by provider " + id()));
+  }
+
+  /**
+   * Read observed provider state for a handle (existence, convergence, fingerprint). Used by
+   * reconciliation to detect drift without mutating anything.
+   */
+  default CompletableFuture<ObservedNetworkState> observeSubnet(String providerHandle) {
+    return CompletableFuture.failedFuture(
+        new NetworkProviderException(
+            ProviderErrorCategory.UNSUPPORTED,
+            "observeSubnet is not supported by provider " + id()));
   }
 }

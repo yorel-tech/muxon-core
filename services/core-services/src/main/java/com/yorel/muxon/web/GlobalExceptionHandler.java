@@ -19,6 +19,7 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.services.AuditService;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
+import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.ResourceNotFoundException;
 import java.util.HashMap;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -185,11 +187,32 @@ public class GlobalExceptionHandler {
     return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error);
   }
 
+  /**
+   * Fabric network configuration validation failures. Returns HTTP 422 Unprocessable Entity with
+   * the offending field so operators can fix zone, VLAN pool, or MTU settings directly.
+   */
+  @ExceptionHandler(FabricNetworkValidationException.class)
+  public ResponseEntity<ErrorResponse> handleFabricNetworkValidation(
+      FabricNetworkValidationException ex, WebRequest request) {
+
+    logError("Fabric network validation failed", ex, request);
+    auditService.logAction(
+        "validation:failed", null, Map.of("field", ex.getField(), "message", ex.getMessage()));
+
+    ErrorResponse error =
+        new ErrorResponse(
+            "FABRIC_CONFIG_INVALID",
+            ex.getMessage(),
+            System.currentTimeMillis(),
+            Map.of("field", ex.getField()));
+
+    return ResponseEntity.unprocessableEntity().body(error);
+  }
+
   /** Handle illegal argument / business validation exceptions. Returns HTTP 400 Bad Request. */
   @ExceptionHandler(IllegalArgumentException.class)
   public ResponseEntity<ErrorResponse> handleIllegalArgument(
       IllegalArgumentException ex, WebRequest request) {
-
     logError("Bad request", ex, request);
     logger.debug("Bad request detail", ex);
     auditService.logAction(
@@ -227,6 +250,22 @@ public class GlobalExceptionHandler {
   }
 
   /** Handle all other uncaught exceptions. Returns HTTP 500 Internal Server Error. */
+  /**
+   * Honours the status of a {@link ResponseStatusException} (for example 422 for an unknown
+   * permission action) instead of reporting it as an internal error.
+   */
+  @ExceptionHandler(ResponseStatusException.class)
+  public ResponseEntity<ErrorResponse> handleResponseStatus(
+      ResponseStatusException ex, WebRequest request) {
+    HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+    String code = status != null ? status.name() : String.valueOf(ex.getStatusCode().value());
+    if (ex.getStatusCode().is5xxServerError()) {
+      logger.error("Request failed with status {}", code, ex);
+    }
+    ErrorResponse error = new ErrorResponse(code, ex.getReason(), System.currentTimeMillis());
+    return ResponseEntity.status(ex.getStatusCode()).body(error);
+  }
+
   @ExceptionHandler(Exception.class)
   public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, WebRequest request) {
 

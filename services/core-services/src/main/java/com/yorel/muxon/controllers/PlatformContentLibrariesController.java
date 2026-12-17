@@ -60,6 +60,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> createPlatformContentLibrary(
       ContentLibraryCreate contentLibraryCreate) {
     return ResponseEntity.status(201)
@@ -69,7 +70,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> deletePlatformContentLibrary(UUID libraryId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
     contentLibraryService.delete(libraryId);
@@ -77,27 +78,27 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibrary> getPlatformContentLibrary(UUID libraryId) {
     return ResponseEntity.ok(contentLibraryService.getPlatform(libraryId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibraryList> listPlatformContentLibraries(
       Integer page, Integer perPage) {
     return ResponseEntity.ok(contentLibraryService.listPlatform(page, perPage));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentLibraryDistributionList> listPlatformContentLibraryDistributions(
       UUID libraryId) {
     return ResponseEntity.ok(contentLibraryPublishService.listForPlatformLibrary(libraryId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_READ)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_READ)
   public ResponseEntity<ContentItemDistributionList> listPlatformContentLibraryDistributionItems(
       UUID libraryId, UUID distributionId, String status, Integer page, Integer perPage) {
     return ResponseEntity.ok(
@@ -106,7 +107,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibraryDistribution> publishPlatformContentLibrary(
       UUID libraryId, PublishRequest publishRequest) {
     return ResponseEntity.status(201)
@@ -114,7 +115,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> replacePlatformContentLibrary(
       UUID libraryId, ContentLibraryUpdate contentLibraryUpdate) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -122,7 +123,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentReplicateResponse> replicatePlatformContentLibrary(UUID libraryId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
     return ResponseEntity.accepted()
@@ -130,7 +131,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentReplicateResponse> replicatePlatformContentLibraryDistribution(
       UUID libraryId, UUID distributionId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
@@ -139,14 +140,14 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentSyncResponse> syncPlatformContentLibrary(UUID libraryId) {
     contentLibraryService.requirePlatformLibrary(libraryId);
     return ResponseEntity.accepted().body(contentLibrarySyncService.enqueueSync(libraryId));
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<Void> unpublishPlatformContentLibraryDistribution(
       UUID libraryId, UUID distributionId) {
     contentLibraryPublishService.unpublishPlatform(libraryId, distributionId);
@@ -154,7 +155,7 @@ public class PlatformContentLibrariesController implements PlatformContentLibrar
   }
 
   @Override
-  @RequiresPermission(Permission.CONTENT_LIBRARY_WRITE)
+  @RequiresPermission(Permission.Actions.CONTENT_LIBRARY_WRITE)
   public ResponseEntity<ContentLibrary> updatePlatformContentLibrary(
       UUID libraryId, ContentLibraryUpdate contentLibraryUpdate) {
     contentLibraryService.requirePlatformLibrary(libraryId);

@@ -24,5 +24,7 @@ public enum EntityType {
   PROVIDER,
   USER,
   CONTENT_LIBRARY,
-  PLUGIN_RESOURCE
+  PLUGIN_RESOURCE,
+  SUBNET,
+  VPC
 }

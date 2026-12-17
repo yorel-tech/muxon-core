@@ -18,6 +18,7 @@ package com.yorel.muxon.worker;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.worker.executors.ContentTaskExecutor;
+import com.yorel.muxon.worker.executors.NetworkTaskExecutor;
 import com.yorel.muxon.worker.executors.ProviderTaskExecutor;
 import com.yorel.muxon.worker.executors.VmTaskExecutor;
 import com.yorel.muxon.worker.plugin.PluginResourceDispatcher;
@@ -41,6 +42,7 @@ public class TaskRouter {
   @Autowired private VmTaskExecutor vmTaskExecutor;
   @Autowired private ProviderTaskExecutor providerTaskExecutor;
   @Autowired private ContentTaskExecutor contentTaskExecutor;
+  @Autowired private NetworkTaskExecutor networkTaskExecutor;
   @Autowired private ResourceTypeRegistry resourceTypeRegistry;
   @Autowired private PluginResourceDispatcher pluginResourceDispatcher;
 
@@ -57,6 +59,12 @@ public class TaskRouter {
     switch (type) {
       case VM -> vmTaskExecutor.execute(command);
       case PROVIDER -> providerTaskExecutor.execute(command);
+      case SUBNET -> networkTaskExecutor.execute(command);
+      case VPC -> {
+        if (networkTaskExecutor != null) {
+          networkTaskExecutor.execute(command);
+        }
+      }
       case CONTENT_LIBRARY -> contentTaskExecutor.execute(command);
       case PLUGIN_RESOURCE -> routePluginResource(command);
       default -> log.warn("No executor for entityType={} commandId={}", type, command.id());

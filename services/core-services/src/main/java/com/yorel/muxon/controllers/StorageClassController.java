@@ -22,6 +22,8 @@ import com.yorel.muxon.api.model.StorageClassCreate;
 import com.yorel.muxon.api.model.StorageClassList;
 import com.yorel.muxon.api.model.StorageClassOverrides;
 import com.yorel.muxon.api.model.StorageClassUpdate;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
 import com.yorel.muxon.db.repository.ProviderStorageRepository;
 import com.yorel.muxon.services.storage.ProviderStorageApiConverter;
@@ -52,33 +54,39 @@ public class StorageClassController implements StorageClassesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_MANAGE)
   public ResponseEntity<StorageClass> createStorageClass(StorageClassCreate storageClassCreate) {
     StorageClass created = storageClassesService.createStorageClass(storageClassCreate);
     return ResponseEntity.status(201).body(created);
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_MANAGE)
   public ResponseEntity<Void> deleteStorageClass(String name) {
     storageClassesService.deleteStorageClass(name);
     return ResponseEntity.noContent().build();
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_READ)
   public ResponseEntity<StorageClass> getStorageClass(String name) {
     return ResponseEntity.ok(storageClassesService.getStorageClass(name));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_READ)
   public ResponseEntity<StorageClassOverrides> getStorageClassOverrides(String name) {
     return ResponseEntity.ok(storageClassesService.getStorageClassOverrides(name));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_READ)
   public ResponseEntity<StorageClassList> listStorageClasses(Integer page, Integer perPage) {
     return ResponseEntity.ok(storageClassesService.listStorageClasses(page, perPage));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_READ)
   public ResponseEntity<ProviderStorageList> listProviderStorageForStorageClass(
       String name, Integer page, Integer perPage) {
     providerStorageMappingService.requireStorageClassExists(name);
@@ -92,12 +100,14 @@ public class StorageClassController implements StorageClassesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_EDIT)
   public ResponseEntity<StorageClass> replaceStorageClass(
       String name, StorageClassUpdate storageClassUpdate) {
     return ResponseEntity.ok(storageClassesService.replaceStorageClass(name, storageClassUpdate));
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_OVERRIDE_EDIT)
   public ResponseEntity<StorageClassOverrides> replaceStorageClassOverrides(
       String name, StorageClassOverrides storageClassOverrides) {
     return ResponseEntity.ok(
@@ -105,6 +115,7 @@ public class StorageClassController implements StorageClassesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.STORAGE_CLASS_EDIT)
   public ResponseEntity<StorageClass> updateStorageClass(
       String name, StorageClassUpdate storageClassUpdate) {
     return ResponseEntity.ok(storageClassesService.updateStorageClass(name, storageClassUpdate));

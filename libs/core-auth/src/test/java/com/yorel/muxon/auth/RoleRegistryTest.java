@@ -1,0 +1,215 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.auth;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+class RoleRegistryTest {
+
+  private static final Set<String> MUTATING_NETWORK_OR_STACK =
+      Set.of("vpc:manage", "vpc:edit", "network:edit", "subnet_rbac:manage", "ipam:manage");
+
+  private final RoleRegistry roles = new RoleRegistry();
+
+  private static Set<String> coreActions(Permission.Scope... scopes) {
+    Set<Permission.Scope> wanted = Set.of(scopes);
+    return Arrays.stream(Permission.values())
+        .filter(p -> wanted.contains(p.getScope()))
+        .map(Permission::getAction)
+        .collect(Collectors.toSet());
+  }
+
+  @Test
+  void systemAdminHoldsEveryAvailableAction() {
+    assertEquals(
+        coreActions(
+            Permission.Scope.SYSTEM, Permission.Scope.TENANT, Permission.Scope.TENANT_GLOBAL),
+        roles.getActionsForRole(RoleRegistry.SYSTEM_ADMIN));
+  }
+
+  @Test
+  void adminRolesIncludeActionsContributedLater() {
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    registry.register(
+        "enterprise",
+        List.of(
+            new PermissionDefinition("catalog:approve", "", Permission.Scope.SYSTEM),
+            new PermissionDefinition("vpc_peering:manage", "", Permission.Scope.TENANT)));
+    RoleRegistry withEnterprise = new RoleRegistry(registry);
+
+    Set<String> systemAdmin = withEnterprise.getActionsForRole(RoleRegistry.SYSTEM_ADMIN);
+    Set<String> tenantAdmin = withEnterprise.getActionsForRole(RoleRegistry.TENANT_ADMIN);
+
+    assertTrue(systemAdmin.containsAll(Set.of("catalog:approve", "vpc_peering:manage")));
+    assertTrue(tenantAdmin.contains("vpc_peering:manage"));
+    assertFalse(tenantAdmin.contains("catalog:approve"));
+
+    registry.markUnavailable("enterprise");
+    assertFalse(
+        withEnterprise.getActionsForRole(RoleRegistry.SYSTEM_ADMIN).contains("catalog:approve"));
+  }
+
+  @Test
+  void tenantAdminHoldsExactlyTheTenantActions() {
+    Set<String> actions = roles.getActionsForRole(RoleRegistry.TENANT_ADMIN);
+
+    assertEquals(coreActions(Permission.Scope.TENANT, Permission.Scope.TENANT_GLOBAL), actions);
+    assertTrue(
+        actions.containsAll(
+            Set.of(
+                "vpc:read",
+                "vpc:edit",
+                "vpc:manage",
+                "network:edit",
+                "subnet_rbac:manage",
+                "ipam:manage",
+                "stack:read",
+                "stack:edit",
+                "stack:manage")));
+    assertFalse(actions.contains("datacenter:manage"));
+    assertFalse(actions.contains("task:read"));
+  }
+
+  @Test
+  void workloadOperatorExactActions() {
+    assertEquals(
+        Set.of(
+            "vm:create",
+            "vm:manage",
+            "vm:edit",
+            "vm:read",
+            "vm:console",
+            "compute_profile:read",
+            "compute_profile:edit",
+            "content_library:read",
+            "vpc:read",
+            "stack:read",
+            "stack:edit",
+            "stack:manage"),
+        roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
+  }
+
+  @Test
+  void workloadUserExactActions() {
+    assertEquals(
+        Set.of(
+            "vm:read",
+            "vm:console",
+            "compute_profile:read",
+            "content_library:read",
+            "vpc:read",
+            "stack:read"),
+        roles.getActionsForRole(RoleRegistry.WORKLOAD_USER));
+  }
+
+  @Test
+  void workloadRolesCannotChangeNetworkTopology() {
+    for (String role : List.of(RoleRegistry.WORKLOAD_OPERATOR, RoleRegistry.WORKLOAD_USER)) {
+      Set<String> actions = roles.getActionsForRole(role);
+      for (String mutating : MUTATING_NETWORK_OR_STACK) {
+        assertFalse(actions.contains(mutating), role + " must not hold " + mutating);
+      }
+    }
+    assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("stack:manage"));
+    assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("vm:create"));
+  }
+
+  @Test
+  void unknownRoleHasNoActions() {
+    assertEquals(Set.of(), roles.getActionsForRole("nope"));
+    assertEquals(Set.of(), roles.getActionsForRole(null));
+  }
+
+  @Test
+  void networkAndStackCapabilityBucketsPerRole() {
+    Map<String, Boolean> tenantAdminNetwork =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.TENANT_ADMIN)).get("network");
+    Map<String, Boolean> operatorNetwork =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_OPERATOR)).get("network");
+    Map<String, Boolean> operatorStack =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_OPERATOR)).get("stack");
+    Map<String, Boolean> userStack =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER)).get("stack");
+
+    assertEquals(
+        Map.of(
+            "view", true,
+            "create", true,
+            "update", true,
+            "delete", true,
+            "editContents", true,
+            "manageSubnetAccess", true,
+            "attach", true,
+            "detach", true),
+        tenantAdminNetwork);
+    assertTrue(operatorNetwork.get("view"));
+    assertFalse(operatorNetwork.get("create"));
+    assertFalse(operatorNetwork.get("editContents"));
+    assertEquals(
+        Map.of("view", true, "create", true, "update", true, "delete", true), operatorStack);
+    assertEquals(
+        Map.of("view", true, "create", false, "update", false, "delete", false), userStack);
+    assertTrue(
+        roles
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("stack")
+            .get("create"));
+  }
+
+  @Test
+  void builtInRoleIdsAreStable() {
+    assertEquals(4, roles.getRoles().size());
+    assertEquals(
+        roles.getRoleByName(RoleRegistry.SYSTEM_ADMIN).id(),
+        new RoleRegistry().getRoleByName(RoleRegistry.SYSTEM_ADMIN).id());
+  }
+
+  @Test
+  void vmAndContentLibraryBucketsMirrorEndpointActions() {
+    RoleRegistry roles = new RoleRegistry();
+    Map<String, Boolean> userVm =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER)).get("vm");
+    Map<String, Boolean> userLib =
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER)).get("contentLibrary");
+    assertEquals(Boolean.TRUE, userVm.get("view"));
+    assertEquals(Boolean.TRUE, userVm.get("consoleAccess"));
+    for (String mutating : List.of("create", "start", "stop", "update", "delete", "attachIso")) {
+      assertEquals(Boolean.FALSE, userVm.get(mutating), mutating);
+    }
+    assertEquals(Boolean.TRUE, userLib.get("view"));
+    assertEquals(Boolean.FALSE, userLib.get("write"));
+
+    // A custom set holding only vm:create cannot call the create endpoint (vm:manage).
+    assertEquals(
+        Boolean.FALSE,
+        RoleRegistry.capabilitiesFromActions(Set.of("vm:create")).get("vm").get("create"));
+    assertEquals(
+        Boolean.TRUE,
+        roles
+            .getCapabilitiesForRoles(List.of(RoleRegistry.TENANT_ADMIN))
+            .get("contentLibrary")
+            .get("write"));
+  }
+}

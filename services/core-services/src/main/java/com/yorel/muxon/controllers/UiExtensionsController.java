@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.AuthenticatedOnly;
 import com.yorel.muxon.services.plugin.UiExtensionService;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +37,7 @@ public class UiExtensionsController {
   @Autowired private UiExtensionService uiExtensionService;
 
   @GetMapping("/extensions")
+  @AuthenticatedOnly
   public ResponseEntity<Map<String, Object>> listUiExtensions(
       @RequestParam UUID tenantId, Authentication authentication) {
 

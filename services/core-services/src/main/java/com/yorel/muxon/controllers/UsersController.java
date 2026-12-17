@@ -42,14 +42,14 @@ public class UsersController implements UsersApi {
   @Autowired private UsersService usersService;
 
   @Override
-  @RequiresPermission(Permission.SYSTEM_USER_READ)
+  @RequiresPermission(Permission.Actions.SYSTEM_USER_READ)
   public ResponseEntity<UserList> listSystemUsers(Integer page, Integer perPage, String q) {
     UserList result = usersService.listSystemUsers(page, perPage, q);
     return ResponseEntity.ok(result);
   }
 
   @Override
-  @RequiresPermission(Permission.USER_READ)
+  @RequiresPermission(Permission.Actions.USER_READ)
   public ResponseEntity<UserList> listTenantUsers(
       UUID tenantId, Integer page, Integer perPage, String q) {
     UserList result = usersService.listTenantUsers(tenantId, page, perPage, q);
@@ -57,7 +57,7 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.USER_READ)
+  @RequiresPermission(Permission.Actions.USER_READ)
   public ResponseEntity<OidcUserList> listIdpUsers(
       @PathVariable UUID idpId, Integer page, Integer perPage, String q) {
     OidcUserList result = usersService.listIdpUsers(idpId, page, perPage, q);
@@ -65,7 +65,7 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.SYSTEM_USER_MANAGE)
+  @RequiresPermission(Permission.Actions.SYSTEM_USER_MANAGE)
   public ResponseEntity<RoleBindingList> addSystemUsers(
       @RequestBody RoleBindingBulkCreate roleBindingBulkCreate) {
     RoleBindingList result = usersService.addSystemUsers(roleBindingBulkCreate);
@@ -73,7 +73,7 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.USER_MANAGE)
+  @RequiresPermission(Permission.Actions.USER_MANAGE)
   public ResponseEntity<RoleBindingList> addTenantUsers(
       @PathVariable UUID tenantId, @RequestBody RoleBindingBulkCreate roleBindingBulkCreate) {
     RoleBindingList result = usersService.addTenantUsers(tenantId, roleBindingBulkCreate);
@@ -81,14 +81,14 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.SYSTEM_USER_MANAGE)
+  @RequiresPermission(Permission.Actions.SYSTEM_USER_MANAGE)
   public ResponseEntity<Void> deleteSystemUser(@PathVariable UUID userId) {
     usersService.deleteSystemUser(userId);
     return ResponseEntity.noContent().build();
   }
 
   @Override
-  @RequiresPermission(Permission.USER_MANAGE)
+  @RequiresPermission(Permission.Actions.USER_MANAGE)
   public ResponseEntity<Void> deleteTenantUser(
       @PathVariable UUID tenantId, @PathVariable UUID userId) {
     usersService.deleteTenantUser(tenantId, userId);
@@ -96,7 +96,7 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.SYSTEM_USER_MANAGE)
+  @RequiresPermission(Permission.Actions.SYSTEM_USER_MANAGE)
   public ResponseEntity<RoleBinding> updateSystemUserRole(
       @PathVariable UUID userId, @RequestBody RoleUpdateRequest roleUpdateRequest) {
     RoleBinding result = usersService.updateSystemUserRole(userId, roleUpdateRequest);
@@ -104,7 +104,7 @@ public class UsersController implements UsersApi {
   }
 
   @Override
-  @RequiresPermission(Permission.USER_MANAGE)
+  @RequiresPermission(Permission.Actions.USER_MANAGE)
   public ResponseEntity<RoleBinding> updateTenantUserRole(
       @PathVariable UUID tenantId,
       @PathVariable UUID userId,

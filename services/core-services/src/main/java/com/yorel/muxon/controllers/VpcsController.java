@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.VpcEntity;
 import com.yorel.muxon.services.VpcService;
 import java.util.List;
@@ -38,11 +40,13 @@ public class VpcsController {
   @Autowired private VpcService vpcService;
 
   @GetMapping
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<List<VpcEntity>> listVpcs(@PathVariable UUID tenantId) {
     return ResponseEntity.ok(vpcService.listByTenant(tenantId));
   }
 
   @PostMapping
+  @RequiresPermission(Permission.Actions.VPC_MANAGE)
   public ResponseEntity<VpcEntity> createVpc(
       @PathVariable UUID tenantId, @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
@@ -55,11 +59,13 @@ public class VpcsController {
   }
 
   @GetMapping("/{vpcId}")
+  @RequiresPermission(Permission.Actions.VPC_READ)
   public ResponseEntity<VpcEntity> getVpc(@PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return ResponseEntity.ok(vpcService.getByIdAndTenant(vpcId, tenantId));
   }
 
   @PutMapping("/{vpcId}")
+  @RequiresPermission(Permission.Actions.VPC_EDIT)
   public ResponseEntity<VpcEntity> updateVpc(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
@@ -70,6 +76,7 @@ public class VpcsController {
   }
 
   @DeleteMapping("/{vpcId}")
+  @RequiresPermission(Permission.Actions.VPC_MANAGE)
   public ResponseEntity<Void> deleteVpc(@PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     vpcService.delete(vpcId);
     return ResponseEntity.noContent().build();

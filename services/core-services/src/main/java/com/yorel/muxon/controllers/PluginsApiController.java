@@ -48,7 +48,7 @@ public class PluginsApiController {
   @Autowired private PluginHealthMonitorService healthMonitorService;
 
   @PostMapping
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<PluginEntity> registerPlugin(@Valid @RequestBody Map<String, Object> body) {
     try {
       Map<String, Object> manifest = extractManifest(body);
@@ -64,13 +64,13 @@ public class PluginsApiController {
   }
 
   @GetMapping
-  @RequiresPermission(Permission.PLUGIN_READ)
+  @RequiresPermission(Permission.Actions.PLUGIN_READ)
   public ResponseEntity<List<PluginEntity>> listPlugins() {
     return ResponseEntity.ok(pluginService.listPlugins());
   }
 
   @GetMapping("/{pluginId}")
-  @RequiresPermission(Permission.PLUGIN_READ)
+  @RequiresPermission(Permission.Actions.PLUGIN_READ)
   public ResponseEntity<PluginEntity> getPlugin(@PathVariable UUID pluginId) {
     try {
       return ResponseEntity.ok(pluginService.getPlugin(pluginId));
@@ -80,7 +80,7 @@ public class PluginsApiController {
   }
 
   @PostMapping("/{pluginId}/activate")
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<PluginEntity> activatePlugin(@PathVariable UUID pluginId) {
     try {
       return ResponseEntity.ok(pluginService.activatePlugin(pluginId));
@@ -92,7 +92,7 @@ public class PluginsApiController {
   }
 
   @PostMapping("/{pluginId}/disable")
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<PluginEntity> disablePlugin(@PathVariable UUID pluginId) {
     try {
       return ResponseEntity.ok(pluginService.disablePlugin(pluginId));
@@ -102,7 +102,7 @@ public class PluginsApiController {
   }
 
   @DeleteMapping("/{pluginId}")
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<Void> deletePlugin(@PathVariable UUID pluginId) {
     try {
       pluginService.deletePlugin(pluginId);
@@ -115,7 +115,7 @@ public class PluginsApiController {
   }
 
   @GetMapping("/{pluginId}/capabilities")
-  @RequiresPermission(Permission.PLUGIN_READ)
+  @RequiresPermission(Permission.Actions.PLUGIN_READ)
   public ResponseEntity<List<PluginCapabilityEntity>> listCapabilities(
       @PathVariable UUID pluginId) {
     try {
@@ -126,7 +126,7 @@ public class PluginsApiController {
   }
 
   @PostMapping("/{pluginId}/health-check")
-  @RequiresPermission(Permission.PLUGIN_MANAGE)
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<Map<String, Object>> triggerHealthCheck(@PathVariable UUID pluginId) {
     try {
       return ResponseEntity.ok(healthMonitorService.checkNow(pluginId));

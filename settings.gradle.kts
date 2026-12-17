@@ -15,6 +15,7 @@ include(
     "services:core-services",
     "services:orchestrator",
     "services:console-proxy",
+    "services:muxon-edge-agent",
     "providers:mock",
     "providers:libvirt",
     "providers:proxmox",
