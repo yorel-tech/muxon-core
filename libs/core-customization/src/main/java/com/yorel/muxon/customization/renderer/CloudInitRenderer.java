@@ -38,6 +38,7 @@ import java.util.Map;
 public class CloudInitRenderer implements CustomizationRenderer {
 
   private static final String VOLUME_LABEL = "CIDATA";
+  private static final String GUEST_AGENT = "qemu-guest-agent";
 
   @Override
   public String volumeLabel() {
@@ -113,21 +114,24 @@ public class CloudInitRenderer implements CustomizationRenderer {
           }
         }
         if (u.getPassword() != null && !u.getPassword().isBlank()) {
-          // Pass the raw password; cloud-init will hash it with SHA-512 via chpasswd.
+          // "passwd" expects a hash; this key takes the password itself and cloud-init hashes it.
           sb.append("    lock_passwd: false\n");
-          sb.append("    passwd: ").append(yamlScalar(u.getPassword())).append("\n");
+          sb.append("    plain_text_passwd: ").append(yamlScalar(u.getPassword())).append("\n");
         }
       }
     }
 
-    // Packages
-    if (linux != null && linux.getPackages() != null && !linux.getPackages().isEmpty()) {
-      sb.append("packages:\n");
-      for (String pkg : linux.getPackages()) {
-        sb.append("  - ").append(yamlScalar(pkg)).append("\n");
-      }
-      sb.append("package_update: true\n");
+    // Packages. The guest agent is how the VM reports progress and its addresses.
+    List<String> packages = new ArrayList<>();
+    packages.add(GUEST_AGENT);
+    if (linux != null && linux.getPackages() != null) {
+      linux.getPackages().stream().filter(p -> !GUEST_AGENT.equals(p)).forEach(packages::add);
     }
+    sb.append("packages:\n");
+    for (String pkg : packages) {
+      sb.append("  - ").append(yamlScalar(pkg)).append("\n");
+    }
+    sb.append("package_update: true\n");
 
     // write_files
     if (linux != null && linux.getWriteFiles() != null && !linux.getWriteFiles().isEmpty()) {
@@ -164,6 +168,8 @@ public class CloudInitRenderer implements CustomizationRenderer {
 
     // runcmd (final stage, after all modules)
     List<String> runcmds = new ArrayList<>();
+    // The package installs the agent without starting it.
+    runcmds.add("systemctl start " + GUEST_AGENT);
     if (linux != null && linux.getRuncmd() != null) {
       runcmds.addAll(linux.getRuncmd());
     }
@@ -202,7 +208,9 @@ public class CloudInitRenderer implements CustomizationRenderer {
       String iface = "eth" + i;
       sb.append("  ").append(iface).append(":\n");
       sb.append("    match:\n");
-      sb.append("      name: \"").append(iface.replace("eth", "en")).append("*\"\n");
+      // Guests name a lone NIC in several ways (ens18, enp0s3), so match any.
+      String match = nics.size() == 1 ? "en*" : iface.replace("eth", "en") + "*";
+      sb.append("      name: \"").append(match).append("\"\n");
 
       if (nic.isStatic()) {
         sb.append("    dhcp4: false\n");

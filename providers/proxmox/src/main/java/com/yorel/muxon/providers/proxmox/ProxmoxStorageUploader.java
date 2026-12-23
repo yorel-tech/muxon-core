@@ -320,6 +320,15 @@ public final class ProxmoxStorageUploader {
     }
   }
 
+  /**
+   * The node a task runs on, taken from its UPID ({@code UPID:<node>:...}). An upload to another
+   * cluster node runs as a task on the endpoint node, so it cannot be looked up on the target.
+   */
+  static String taskNode(String upid, String fallback) {
+    String[] parts = upid.split(":");
+    return parts.length > 2 && "UPID".equals(parts[0]) && !parts[1].isBlank() ? parts[1] : fallback;
+  }
+
   private static void waitForTask(
       HttpClient httpClient,
       String endpoint,
@@ -330,10 +339,11 @@ public final class ProxmoxStorageUploader {
       throws IOException {
     Endpoint ep = Endpoint.parse(endpoint);
     String encodedUpid = urlPathSegment(upid);
+    String taskNode = taskNode(upid, nodeName);
     long deadline = System.nanoTime() + Duration.ofSeconds(Math.max(1, maxWaitSeconds)).toNanos();
     while (System.nanoTime() < deadline) {
       String url =
-          ep.baseApi() + "/nodes/" + urlPathSegment(nodeName) + "/tasks/" + encodedUpid + "/status";
+          ep.baseApi() + "/nodes/" + urlPathSegment(taskNode) + "/tasks/" + encodedUpid + "/status";
       HttpRequest request =
           HttpRequest.newBuilder(URI.create(url))
               .timeout(Duration.ofSeconds(60))
