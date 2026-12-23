@@ -21,21 +21,28 @@ import com.yorel.muxon.api.model.DatacenterCreate;
 import com.yorel.muxon.api.model.DatacenterList;
 import com.yorel.muxon.api.model.DatacenterSettings;
 import com.yorel.muxon.api.model.DatacenterUpdate;
+import com.yorel.muxon.api.model.DatacenterUsage;
 import com.yorel.muxon.api.model.EntityReference;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.StorageClassValidationResult;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.NodeClusterEntity;
+import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
+import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -49,6 +56,12 @@ public class DatacentersService {
   @Autowired private NodeClusterRepository nodeClusterRepository;
 
   @Autowired private ProviderRepository providerRepository;
+
+  @Autowired private NodeRepository nodeRepository;
+
+  /** Must be longer than the orchestrator's {@code muxon.provider.usage-refresh-interval-ms}. */
+  @Value("${muxon.provider.usage-stale-after:5m}")
+  private Duration usageStaleAfter;
 
   @Autowired
   private com.yorel.muxon.services.storage.StorageClassValidationService
@@ -116,30 +129,7 @@ public class DatacentersService {
     entity.setDescription(datacenterCreate.getDescription());
     entity.setNodeCluster(nodeCluster);
 
-    // Set capacity
-    DatacenterCapacity capacity = datacenterCreate.getCapacity();
-    if (capacity != null) {
-      // Initialize calculated fields
-      if (capacity.getAvailableCpus() == null) {
-        capacity.setAvailableCpus(capacity.getTotalCpus());
-      }
-      if (capacity.getAvailableMemoryGb() == null) {
-        capacity.setAvailableMemoryGb(capacity.getTotalMemoryGb());
-      }
-      if (capacity.getAvailableStorageGb() == null) {
-        capacity.setAvailableStorageGb(capacity.getTotalStorageGb());
-      }
-      if (capacity.getUsedCpus() == null) {
-        capacity.setUsedCpus(0);
-      }
-      if (capacity.getUsedMemoryGb() == null) {
-        capacity.setUsedMemoryGb(0);
-      }
-      if (capacity.getUsedStorageGb() == null) {
-        capacity.setUsedStorageGb(0);
-      }
-    }
-    entity.setCapacity(capacity);
+    entity.setCapacity(DatacenterLiveStatus.capacity(datacenterCreate.getCapacity(), null));
 
     // Set settings with derived provider type
     DatacenterSettings settings = datacenterCreate.getSettings();
@@ -209,8 +199,7 @@ public class DatacentersService {
       entityPage = datacenterRepository.findAll(pageable);
     }
 
-    List<Datacenter> apiDatacenters =
-        entityPage.getContent().stream().map(this::mapEntityToApi).toList();
+    List<Datacenter> apiDatacenters = mapEntitiesToApi(entityPage.getContent());
 
     DatacenterList datacenterList = new DatacenterList();
     datacenterList.setTotal((int) entityPage.getTotalElements());
@@ -235,8 +224,7 @@ public class DatacentersService {
 
     // Update capacity if provided
     if (datacenterUpdate.getCapacity() != null) {
-      DatacenterCapacity capacity = datacenterUpdate.getCapacity();
-      entity.setCapacity(capacity);
+      entity.setCapacity(DatacenterLiveStatus.capacity(datacenterUpdate.getCapacity(), null));
     }
 
     // Update settings if provided (but provider type is read-only)
@@ -273,7 +261,7 @@ public class DatacentersService {
 
     // Update capacity if provided
     if (datacenterUpdate.getCapacity() != null) {
-      entity.setCapacity(datacenterUpdate.getCapacity());
+      entity.setCapacity(DatacenterLiveStatus.capacity(datacenterUpdate.getCapacity(), null));
     }
 
     // Update settings if provided (but provider type is read-only)
@@ -365,28 +353,55 @@ public class DatacentersService {
                     new RuntimeException(
                         "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
 
-    entity.setCapacity(capacity);
+    entity.setCapacity(DatacenterLiveStatus.capacity(capacity, null));
     entity.setUpdatedAt(Instant.now());
     DatacenterEntity saved = datacenterRepository.save(entity);
     return saved.getCapacity();
   }
 
+  /** The datacenter without node health or measured usage, which tenants do not get to see. */
+  public Datacenter getDatacenterForTenant(UUID datacenterId) {
+    Datacenter datacenter = getDatacenter(datacenterId);
+    datacenter.setHealth(null);
+    datacenter.setUsage(null);
+    datacenter.setCapacity(DatacenterLiveStatus.capacity(datacenter.getCapacity(), null));
+    return datacenter;
+  }
+
   private Datacenter mapEntityToApi(DatacenterEntity entity) {
+    return mapEntitiesToApi(List.of(entity)).getFirst();
+  }
+
+  private List<Datacenter> mapEntitiesToApi(List<DatacenterEntity> entities) {
+    List<UUID> clusterIds = entities.stream().map(dc -> dc.getNodeCluster().getId()).toList();
+    Map<UUID, List<NodeEntity>> nodesByCluster =
+        nodeRepository.findByCluster_IdIn(clusterIds).stream()
+            .collect(Collectors.groupingBy(node -> node.getCluster().getId()));
+    return entities.stream()
+        .map(
+            dc ->
+                mapEntityToApi(
+                    dc, nodesByCluster.getOrDefault(dc.getNodeCluster().getId(), List.of())))
+        .toList();
+  }
+
+  private Datacenter mapEntityToApi(DatacenterEntity entity, List<NodeEntity> nodes) {
     Datacenter api = new Datacenter();
     api.setId(entity.getId());
     api.setName(entity.getName());
     api.setDescription(entity.getDescription());
 
     // Map node cluster
-    if (entity.getNodeCluster() != null) {
-      EntityReference apiNodeCluster = new EntityReference();
-      apiNodeCluster.setId(entity.getNodeCluster().getId());
-      apiNodeCluster.setName(entity.getNodeCluster().getName());
-      api.setNodeCluster(apiNodeCluster);
-    }
+    EntityReference apiNodeCluster = new EntityReference();
+    apiNodeCluster.setId(entity.getNodeCluster().getId());
+    apiNodeCluster.setName(entity.getNodeCluster().getName());
+    api.setNodeCluster(apiNodeCluster);
 
-    // Map capacity
-    api.setCapacity(entity.getCapacity());
+    // Map capacity, usage and health
+    DatacenterUsage usage = DatacenterLiveStatus.usage(entity.getNodeCluster().getResources());
+    api.setUsage(usage);
+    api.setCapacity(DatacenterLiveStatus.capacity(entity.getCapacity(), usage));
+    api.setHealth(DatacenterLiveStatus.health(nodes, Instant.now(), usageStaleAfter));
 
     // Map settings
     api.setSettings(entity.getSettings());

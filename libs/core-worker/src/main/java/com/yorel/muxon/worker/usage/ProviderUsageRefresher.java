@@ -1,0 +1,217 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.worker.usage;
+
+import com.yorel.muxon.api.model.Node;
+import com.yorel.muxon.api.model.ProviderType;
+import com.yorel.muxon.db.model.NodeEntity;
+import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.db.repository.NodeClusterRepository;
+import com.yorel.muxon.db.repository.NodeRepository;
+import com.yorel.muxon.db.repository.ProviderRepository;
+import com.yorel.muxon.providers.libvirt.LibvirtUsageReader;
+import com.yorel.muxon.providers.proxmox.ProxmoxUsageReader;
+import com.yorel.muxon.providers.usage.NodeUsage;
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Periodically reads usage from every provider and stores it on the node clusters, along with the
+ * status of the known nodes. It never adds or removes nodes; inventory sync does that.
+ *
+ * <p>Per-node usage is deliberately not stored in {@code nodes.resources}: libvirt placement would
+ * start choosing hosts by it.
+ *
+ * <p>Hypervisor calls run on their own threads and outside any transaction, so a host that hangs
+ * delays neither the command pollers nor the other providers.
+ */
+@Component
+public class ProviderUsageRefresher {
+
+  private static final Logger log = LoggerFactory.getLogger(ProviderUsageRefresher.class);
+
+  private final ProviderRepository providerRepository;
+  private final NodeRepository nodeRepository;
+  private final NodeClusterRepository nodeClusterRepository;
+  private final TransactionTemplate transaction;
+  private final long nodeTimeoutSeconds;
+  private final ExecutorService executor =
+      Executors.newCachedThreadPool(
+          Thread.ofPlatform().daemon().name("usage-refresh-", 0).factory());
+
+  /** Ids of the providers and nodes with a read in progress. */
+  private final Set<UUID> inFlight = ConcurrentHashMap.newKeySet();
+
+  public ProviderUsageRefresher(
+      ProviderRepository providerRepository,
+      NodeRepository nodeRepository,
+      NodeClusterRepository nodeClusterRepository,
+      PlatformTransactionManager transactionManager,
+      @Value("${muxon.provider.usage-node-timeout-seconds:20}") long nodeTimeoutSeconds) {
+    this.providerRepository = providerRepository;
+    this.nodeRepository = nodeRepository;
+    this.nodeClusterRepository = nodeClusterRepository;
+    this.transaction = new TransactionTemplate(transactionManager);
+    this.nodeTimeoutSeconds = nodeTimeoutSeconds;
+  }
+
+  @Scheduled(
+      initialDelayString = "${muxon.provider.usage-refresh-initial-delay-ms:15000}",
+      fixedDelayString = "${muxon.provider.usage-refresh-interval-ms:60000}")
+  public void refreshAll() {
+    for (ProviderEntity provider : providerRepository.findAll()) {
+      if (!inFlight.add(provider.getId())) {
+        log.debug("Usage refresh still running for provider {}", provider.getId());
+        continue;
+      }
+      executor.execute(
+          () -> {
+            try {
+              refresh(provider);
+            } catch (Exception e) {
+              log.warn(
+                  "Usage refresh failed for provider {}: {}", provider.getId(), e.getMessage());
+            } finally {
+              inFlight.remove(provider.getId());
+            }
+          });
+    }
+  }
+
+  void refresh(ProviderEntity provider) {
+    List<NodeEntity> nodes = nodeRepository.findByProviderId(provider.getId());
+    if (nodes.isEmpty()) {
+      return;
+    }
+    Map<UUID, NodeUsage> usage;
+    if (provider.getType() == ProviderType.PROXMOX) {
+      usage = readProxmox(provider, nodes);
+    } else if (provider.getType() == ProviderType.LIBVIRT) {
+      usage = readLibvirt(nodes);
+    } else {
+      return;
+    }
+    Instant measuredAt = Instant.now();
+    transaction.executeWithoutResult(status -> store(provider.getId(), usage, measuredAt));
+  }
+
+  private Map<UUID, NodeUsage> readProxmox(ProviderEntity provider, List<NodeEntity> nodes) {
+    Map<String, NodeUsage> byName =
+        ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getCredentials()).read();
+    Map<UUID, NodeUsage> usage = new HashMap<>();
+    for (NodeEntity node : nodes) {
+      NodeUsage reading = byName.get(node.getExternalId());
+      if (reading != null) {
+        usage.put(node.getId(), reading);
+      }
+    }
+    return usage;
+  }
+
+  private Map<UUID, NodeUsage> readLibvirt(List<NodeEntity> nodes) {
+    Map<UUID, Future<NodeUsage>> pending = new HashMap<>();
+    Map<UUID, NodeUsage> usage = new HashMap<>();
+    for (NodeEntity node : nodes) {
+      // A native libvirt call cannot be interrupted, so do not stack up threads on a hung host.
+      if (!inFlight.add(node.getId())) {
+        usage.put(node.getId(), NodeUsage.offline());
+        continue;
+      }
+      pending.put(
+          node.getId(),
+          executor.submit(
+              () -> {
+                try {
+                  return LibvirtUsageReader.read(node);
+                } finally {
+                  inFlight.remove(node.getId());
+                }
+              }));
+    }
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(nodeTimeoutSeconds);
+    pending.forEach((id, future) -> usage.put(id, await(id, future, deadline)));
+    return usage;
+  }
+
+  private static NodeUsage await(UUID nodeId, Future<NodeUsage> future, long deadline) {
+    try {
+      return future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+    } catch (ExecutionException e) {
+      log.warn("Libvirt node {} could not be read: {}", nodeId, e.getCause().getMessage());
+    } catch (TimeoutException e) {
+      log.warn("Libvirt node {} did not answer in time", nodeId);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while reading libvirt nodes", e);
+    }
+    return NodeUsage.offline();
+  }
+
+  private void store(UUID providerId, Map<UUID, NodeUsage> usage, Instant measuredAt) {
+    Map<UUID, List<NodeUsage>> byCluster = new HashMap<>();
+    // Load the rows again: they may have changed or gone while the provider was being read.
+    for (NodeEntity node : nodeRepository.findByProviderId(providerId)) {
+      NodeUsage reading = usage.get(node.getId());
+      if (reading == null) {
+        continue;
+      }
+      if (reading.online()) {
+        node.setLastSeenAt(measuredAt);
+      }
+      if (node.getStatus() != Node.StatusEnum.MAINTENANCE) {
+        node.setStatus(reading.online() ? Node.StatusEnum.READY : Node.StatusEnum.DOWN);
+      }
+      nodeRepository.save(node);
+      if (node.getCluster() != null) {
+        byCluster.computeIfAbsent(node.getCluster().getId(), key -> new ArrayList<>()).add(reading);
+      }
+    }
+    byCluster.forEach(
+        (clusterId, readings) ->
+            nodeClusterRepository
+                .findById(clusterId)
+                .ifPresent(
+                    cluster -> {
+                      cluster.setResources(UsageAggregator.sum(readings, measuredAt));
+                      nodeClusterRepository.save(cluster);
+                    }));
+  }
+
+  @PreDestroy
+  void shutdown() {
+    executor.shutdownNow();
+  }
+}
