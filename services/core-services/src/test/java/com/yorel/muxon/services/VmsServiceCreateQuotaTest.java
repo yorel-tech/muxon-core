@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmSpec;
@@ -57,6 +59,7 @@ class VmsServiceCreateQuotaTest {
   private final TenantDatacenterGrantRepository grants =
       mock(TenantDatacenterGrantRepository.class);
   private final VmRepository vms = mock(VmRepository.class);
+  private final ComputeProfileService profiles = mock(ComputeProfileService.class);
   private final TenantQuotaService quota = mock(TenantQuotaService.class);
   private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
@@ -73,6 +76,7 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
+    ReflectionTestUtils.setField(service, "computeProfileService", profiles);
 
     TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
     grant.setId(grantId);
@@ -86,7 +90,7 @@ class VmsServiceCreateQuotaTest {
             });
     request.setName("web-1");
     request.setTenantDatacenterGrantId(grantId);
-    request.setSpec(new VmSpec());
+    request.setSpec(new VmSpec().compute(new ComputeSpec().cpus(2).memorySizeMb(2048)));
   }
 
   @Test
@@ -123,5 +127,30 @@ class VmsServiceCreateQuotaTest {
     assertThrows(RuntimeException.class, () -> service.createVm(tenantId, request));
 
     verify(vms).markCreateDispatchFailed(vmId);
+  }
+
+  @Test
+  void profileSizeIsCheckedStoredAndDispatched() {
+    UUID profileId = UUID.randomUUID();
+    ComputeSpec fromProfile = new ComputeSpec().cpus(4).memorySizeMb(8192);
+    when(profiles.applyProfile(profileId, grantId, null)).thenReturn(fromProfile);
+    when(workflow.createVM(any())).thenReturn(JobResponse.newBuilder().setJobId("job-1").build());
+    request.setSpec(new VmSpec());
+    request.setComputeProfileId(profileId);
+
+    service.createVm(tenantId, request);
+
+    verify(quota).checkVmFits(eq(grantId), argThat(spec -> fromProfile.equals(spec.getCompute())));
+    verify(vms).save(argThat(vm -> vm.getSpec().contains("\"memorySizeMb\":8192")));
+    verify(workflow).createVM(argThat(r -> r.getSpecJson().contains("\"cpus\":4")));
+  }
+
+  @Test
+  void rejectsVmWithoutASize() {
+    request.setSpec(new VmSpec().compute(new ComputeSpec().cpus(2)));
+
+    assertThrows(IllegalArgumentException.class, () -> service.createVm(tenantId, request));
+
+    verifyNoInteractions(quota, workflow);
   }
 }
