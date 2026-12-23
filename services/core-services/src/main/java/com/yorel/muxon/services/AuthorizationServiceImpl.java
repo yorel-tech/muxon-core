@@ -25,14 +25,13 @@ import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 @Service("authorizationService")
@@ -41,27 +40,33 @@ public class AuthorizationServiceImpl implements AuthorizationService {
   private final UserRoleBindingViewRepository userRoleRepo;
   private final RoleRegistry roleRegistry;
   private final PermissionRegistry permissionRegistry;
-  private final Cache<String, List<String>> tenantCache;
+  private final Cache<String, List<UserRoleBindingViewEntity>> bindingCache;
 
   public AuthorizationServiceImpl(
       UserRoleBindingViewRepository tenantUserRepository,
       RoleRegistry roleRegistry,
       PermissionRegistry permissionRegistry,
-      Cache<String, List<String>> tenantCache) {
+      Cache<String, List<UserRoleBindingViewEntity>> bindingCache) {
     this.userRoleRepo = tenantUserRepository;
     this.roleRegistry = roleRegistry;
     this.permissionRegistry = permissionRegistry;
-    this.tenantCache = tenantCache;
+    this.bindingCache = bindingCache;
+  }
+
+  /**
+   * The role bindings that apply now. Every permission and membership check reads them, so they are
+   * cached per user. A binding can expire while it is cached, so that is checked on each read.
+   */
+  private List<UserRoleBindingViewEntity> bindingsOf(String externalId) {
+    Instant now = Instant.now();
+    return bindingCache.get(externalId, userRoleRepo::findByExternalId).stream()
+        .filter(b -> b.getExpiresAt() == null || b.getExpiresAt().isAfter(now))
+        .toList();
   }
 
   @Override
   public List<String> getTenantsForExternalId(String externalId) {
-    return tenantCache.get(externalId, this::loadTenantsForExternalId);
-  }
-
-  private List<String> loadTenantsForExternalId(String externalId) {
-    List<UserRoleBindingViewEntity> rows = userRoleRepo.findByExternalId(externalId);
-    return rows.stream()
+    return bindingsOf(externalId).stream()
         .map(UserRoleBindingViewEntity::getScopeId)
         .filter(Objects::nonNull)
         .map(UUID::toString)
@@ -77,8 +82,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     } catch (IllegalArgumentException e) {
       return false;
     }
-    return userRoleRepo.findByExternalId(externalId).stream()
-        .anyMatch(b -> bindingAppliesToTenant(b, tid));
+    return bindingsOf(externalId).stream().anyMatch(b -> bindingAppliesToTenant(b, tid));
   }
 
   /**
@@ -99,13 +103,12 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
   @Override
   public void evictCacheForExternalId(String externalId) {
-    tenantCache.invalidate(externalId);
+    bindingCache.invalidate(externalId);
   }
 
-  // cache user permissions via Spring Cache with TTL
-  @Cacheable(cacheNames = "userPermissions", key = "#user.id")
+  /** Actions of all the user's roles, in whichever tenant they apply. */
   public List<String> getCachedPermissions(UserPrincipal user) {
-    List<UserRoleBindingViewEntity> userBindings = userRoleRepo.findByExternalId(user.id());
+    List<UserRoleBindingViewEntity> userBindings = bindingsOf(user.id());
     if (userBindings.isEmpty()) {
       return List.of();
     }
@@ -128,14 +131,14 @@ public class AuthorizationServiceImpl implements AuthorizationService {
         && "TENANT".equalsIgnoreCase(b.getScopeType());
   }
 
-  @CacheEvict(cacheNames = "userPermissions", key = "#userId")
+  @Override
   public void evictCacheForUser(String userId) {
-    // Spring Cache handles eviction
+    bindingCache.invalidate(userId);
   }
 
-  @CacheEvict(cacheNames = "userPermissions", allEntries = true)
+  @Override
   public void evictAllUserPermissions() {
-    // Spring Cache handles eviction
+    bindingCache.invalidateAll();
   }
 
   @Override
@@ -162,7 +165,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
   }
 
   private List<String> getPlatformBindingActions(UserPrincipal user, boolean allTenantRolesCount) {
-    return userRoleRepo.findByExternalId(user.id()).stream()
+    return bindingsOf(user.id()).stream()
         .filter(
             b ->
                 "SYSTEM".equalsIgnoreCase(b.getScopeType())
@@ -201,7 +204,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     } catch (IllegalArgumentException e) {
       return List.of();
     }
-    List<UserRoleBindingViewEntity> bindings = userRoleRepo.findByExternalId(user.id());
+    List<UserRoleBindingViewEntity> bindings = bindingsOf(user.id());
     List<String> roleNames =
         bindings.stream()
             .filter(b -> bindingAppliesToTenant(b, tenantUuid))

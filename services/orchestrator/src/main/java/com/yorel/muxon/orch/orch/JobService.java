@@ -148,6 +148,15 @@ public class JobService {
     return toResponse(job);
   }
 
+  /** Read a job by id if it targets a VM, content library or content item of the tenant. */
+  @Transactional(readOnly = true)
+  public JobResponse getTenantJob(UUID tenantId, UUID jobId) {
+    return jobRepository
+        .findByIdAndTenantId(jobId, tenantId)
+        .map(JobService::toResponse)
+        .orElseThrow(() -> new IllegalArgumentException("Job not found: " + jobId));
+  }
+
   /** List jobs for an entity, paged. */
   @Transactional(readOnly = true)
   public org.springframework.data.domain.Page<JobEntity> listJobs(

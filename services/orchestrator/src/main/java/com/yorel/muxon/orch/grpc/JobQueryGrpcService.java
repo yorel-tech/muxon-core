@@ -49,7 +49,11 @@ public class JobQueryGrpcService extends JobQueryServiceGrpc.JobQueryServiceImpl
   @Override
   public void getJob(GetJobRequest request, StreamObserver<JobResponse> responseObserver) {
     try {
-      JobResponse response = jobService.getJob(UUID.fromString(request.getJobId()));
+      UUID jobId = UUID.fromString(request.getJobId());
+      JobResponse response =
+          request.getTenantId().isBlank()
+              ? jobService.getJob(jobId)
+              : jobService.getTenantJob(UUID.fromString(request.getTenantId()), jobId);
       responseObserver.onNext(response);
       responseObserver.onCompleted();
     } catch (IllegalArgumentException e) {

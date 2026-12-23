@@ -674,6 +674,39 @@ components:
           type: string
           format: date-time
           description: Creation timestamp
+        job:
+          $ref: '#/components/schemas/VmJob'
+
+    VmJob:
+      type: object
+      description: >
+        The background job that carries out the request, as the tenant job endpoints report it.
+        Follow the `self` link for its current state.
+      properties:
+        id:
+          type: string
+          format: uuid
+        jobType:
+          type: string
+          example: VM_CREATE
+        status:
+          type: string
+          enum: [PENDING, RUNNING, COMPLETED, FAILED, CANCELLED]
+        entityId:
+          type: string
+          format: uuid
+          description: ID of the VM
+        entityType:
+          type: string
+          example: VM
+        entityName:
+          type: string
+          description: Name of the VM
+        createdAt:
+          type: string
+          format: date-time
+        _links:
+          $ref: './commons.yaml#/components/schemas/Links'
 
     VmOperationResponse:
       type: object
