@@ -208,6 +208,14 @@ paths:
       operationId: getMyCapabilities
       tags: [Capabilities]
       summary: Get capabilities for current user
+      description: >
+        Without a tenant, the capabilities of all the caller's roles together. With a tenant, what
+        the caller can do in that tenant.
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
       responses:
         '200':
           description: OK

@@ -16,16 +16,19 @@
 package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.auth.AuthenticatedOnly;
+import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -34,19 +37,35 @@ public class CapabilitiesController {
 
   private final UserRoleBindingViewRepository userRoleBindingViewRepository;
   private final RoleRegistry roleRegistry;
+  private final AuthorizationService authorizationService;
 
   public CapabilitiesController(
-      UserRoleBindingViewRepository userRoleBindingViewRepository, RoleRegistry roleRegistry) {
+      UserRoleBindingViewRepository userRoleBindingViewRepository,
+      RoleRegistry roleRegistry,
+      AuthorizationService authorizationService) {
     this.userRoleBindingViewRepository = userRoleBindingViewRepository;
     this.roleRegistry = roleRegistry;
+    this.authorizationService = authorizationService;
   }
 
+  /**
+   * Capabilities of the caller.
+   *
+   * @param tenantId when given, what the caller can do in that tenant; otherwise the capabilities
+   *     of all their roles together
+   */
   @GetMapping("/capabilities")
   @AuthenticatedOnly
-  public ResponseEntity<Object> getMyCapabilities() {
+  public ResponseEntity<Object> getMyCapabilities(@RequestParam(required = false) UUID tenantId) {
     Authentication auth = SecurityContextHolder.getContext().getAuthentication();
     if (auth == null || !(auth.getPrincipal() instanceof UserPrincipal principal)) {
       return ResponseEntity.status(401).build();
+    }
+
+    if (tenantId != null) {
+      return ResponseEntity.ok(
+          RoleRegistry.capabilitiesFromActions(
+              authorizationService.getActionsForTenant(principal, tenantId.toString())));
     }
 
     List<String> roleNames =
