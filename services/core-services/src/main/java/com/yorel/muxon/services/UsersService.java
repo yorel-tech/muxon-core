@@ -47,6 +47,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -207,13 +209,6 @@ public class UsersService {
       }
     }
 
-    // Create idp_user entries for users that don't exist
-    for (var binding : request.getBindings()) {
-      if (RoleBindingCreateItem.SubjectTypeEnum.USER.equals(binding.getSubjectType())) {
-        createIdpUserIfNotExists(binding.getSubjectId());
-      }
-    }
-
     return persistBulkRoleBindings(request);
   }
 
@@ -227,13 +222,6 @@ public class UsersService {
       }
       if (!tenantId.equals(binding.getScopeId())) {
         throw new RuntimeException("Tenant scope must match tenantId parameter");
-      }
-    }
-
-    // Create idp_user entries for users that don't exist
-    for (var binding : request.getBindings()) {
-      if (RoleBindingCreateItem.SubjectTypeEnum.USER.equals(binding.getSubjectType())) {
-        createIdpUserIfNotExists(binding.getSubjectId());
       }
     }
 
@@ -258,7 +246,7 @@ public class UsersService {
     }
 
     roleBindingRepository.deleteAll(systemBindings);
-    authorizationService.evictCacheForUser(userId.toString());
+    evictCachesForUser(userId);
   }
 
   /** Delete tenant user. Removes user from tenant by deleting their tenant-level role bindings. */
@@ -283,7 +271,7 @@ public class UsersService {
     }
 
     roleBindingRepository.deleteAll(tenantBindings);
-    authorizationService.evictCacheForUser(userId.toString());
+    evictCachesForUser(userId);
   }
 
   /** Update system user role. Updates user's role within the system. */
@@ -309,7 +297,7 @@ public class UsersService {
     }
 
     RoleBindingEntity saved = roleBindingRepository.save(systemBinding);
-    authorizationService.evictCacheForUser(userId.toString());
+    evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
 
@@ -344,38 +332,83 @@ public class UsersService {
     }
 
     RoleBindingEntity saved = roleBindingRepository.save(tenantBinding);
-    authorizationService.evictCacheForUser(userId.toString());
+    evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
 
   private RoleBindingList persistBulkRoleBindings(RoleBindingBulkCreate request) {
     List<RoleBindingEntity> entities = new ArrayList<>();
     UUID createdBy = resolveCurrentUserIdOrNull();
+    List<String> externalIds = new ArrayList<>();
     for (RoleBindingCreateItem item : request.getBindings()) {
       validateBindingCreateItem(item);
-      RoleBindingEntity entity = new RoleBindingEntity();
-      entity.setId(UUID.randomUUID());
-      entity.setRoleName(item.getRoleName());
-      entity.setSubjectType(RoleBindingSubjectType.valueOf(item.getSubjectType().name()));
-      entity.setSubjectId(item.getSubjectId());
-      entity.setScopeType(RoleScopeType.valueOf(item.getScopeType().name()));
-      entity.setScopeId(item.getScopeId());
+      RoleBindingSubjectType subjectType =
+          RoleBindingSubjectType.valueOf(item.getSubjectType().name());
+      RoleScopeType scopeType = RoleScopeType.valueOf(item.getScopeType().name());
+      // Callers name a user by the identity provider's ID. Bindings are stored against the
+      // idp_users row, which is what the user_role_bindings view joins on.
+      String subjectId = item.getSubjectId();
+      if (subjectType == RoleBindingSubjectType.USER) {
+        externalIds.add(subjectId);
+        subjectId = findOrCreateIdpUser(subjectId).getId().toString();
+      }
+      // Requests carry no scope ID for the system scope. It is stored as the system tenant.
+      UUID scopeId =
+          scopeType == RoleScopeType.SYSTEM
+              ? UUID.fromString(Constants.SYSTEM_ID)
+              : item.getScopeId();
+
+      RoleBindingEntity entity =
+          findBinding(subjectType, subjectId, item.getRoleName(), scopeType, scopeId)
+              .orElseGet(RoleBindingEntity::new);
+      if (entity.getId() == null) {
+        entity.setId(UUID.randomUUID());
+        entity.setRoleName(item.getRoleName());
+        entity.setSubjectType(subjectType);
+        entity.setSubjectId(subjectId);
+        entity.setScopeType(scopeType);
+        entity.setScopeId(scopeId);
+        entity.setCreatedBy(createdBy);
+        entity.setCreatedAt(Instant.now());
+      }
       entity.setExpiresAt(item.getExpiresAt() != null ? item.getExpiresAt().toInstant() : null);
-      entity.setCreatedBy(createdBy);
-      entity.setCreatedAt(Instant.now());
       entities.add(entity);
     }
     List<RoleBindingEntity> saved = roleBindingRepository.saveAll(entities);
-    for (RoleBindingEntity e : saved) {
-      if (e.getSubjectType() == RoleBindingSubjectType.USER) {
-        authorizationService.evictCacheForUser(e.getSubjectId());
-      }
-    }
+    externalIds.forEach(this::evictCachesForExternalId);
     RoleBindingList result = new RoleBindingList();
     result.setItems(
         saved.stream().map(this::mapRoleBindingEntityToApi).collect(Collectors.toList()));
     result.setTotal(saved.size());
     return result;
+  }
+
+  private Optional<RoleBindingEntity> findBinding(
+      RoleBindingSubjectType subjectType,
+      String subjectId,
+      String roleName,
+      RoleScopeType scopeType,
+      UUID scopeId) {
+    return roleBindingRepository.findBySubjectTypeAndSubjectId(subjectType, subjectId).stream()
+        .filter(
+            b ->
+                roleName.equals(b.getRoleName())
+                    && scopeType == b.getScopeType()
+                    && Objects.equals(scopeId, b.getScopeId()))
+        .findFirst();
+  }
+
+  /** Permission and tenant caches are keyed by the identity provider's user ID. */
+  private void evictCachesForExternalId(String externalId) {
+    authorizationService.evictCacheForUser(externalId);
+    authorizationService.evictCacheForExternalId(externalId);
+  }
+
+  private void evictCachesForUser(UUID userId) {
+    idpUserRepository
+        .findById(userId)
+        .map(IdpUserEntity::getExternalId)
+        .ifPresent(this::evictCachesForExternalId);
   }
 
   private static void validateBindingCreateItem(RoleBindingCreateItem item) {
@@ -441,7 +474,7 @@ public class UsersService {
    * Create idp_user entry if it doesn't exist. This is needed when adding users from Keycloak to
    * system/tenant.
    */
-  private void createIdpUserIfNotExists(String externalId) {
+  private IdpUserEntity findOrCreateIdpUser(String externalId) {
     // Check if idp_user already exists
     List<IdpUserEntity> existingUsers =
         idpUserRepository.findAll().stream()
@@ -449,8 +482,7 @@ public class UsersService {
             .toList();
 
     if (!existingUsers.isEmpty()) {
-      // User already exists, no need to create
-      return;
+      return existingUsers.get(0);
     }
 
     // Get the identity provider from the role
@@ -499,7 +531,7 @@ public class UsersService {
     idpUser.setCreatedAt(Instant.now());
     idpUser.setUpdatedAt(Instant.now());
 
-    idpUserRepository.save(idpUser);
+    return idpUserRepository.save(idpUser);
   }
 
   /** Map UserRoleBindingViewEntity to API User model. */

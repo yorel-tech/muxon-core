@@ -406,10 +406,10 @@ public class SystemSettingsService {
     if (settings.getClientId() != null) {
       metadata.setClientId(settings.getClientId());
     }
-    // Only update client secret if not masked
+    // Only update client secret if not masked. Readers decrypt it, so it is stored encrypted.
     if (settings.getClientSecret() != null
         && !Constants.MASKED_SECRET.equals(settings.getClientSecret())) {
-      metadata.setClientSecret(settings.getClientSecret());
+      metadata.setClientSecret(EncryptionUtil.encrypt(settings.getClientSecret()));
     }
     if (settings.getScopes() != null) {
       metadata.setScope(settings.getScopes());
