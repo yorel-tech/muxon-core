@@ -28,6 +28,12 @@ components:
               example: "https://proxmox.example.com:8006/api2/json"
             status:
               $ref: '#/components/schemas/ProviderStatus'
+            tlsMode:
+              type: string
+              enum: [SYSTEM, CA, FINGERPRINT, INSECURE]
+              description: >
+                PROXMOX only. How the server's certificate is checked: against the system CAs, a
+                saved CA, a saved fingerprint, or not at all.
             capabilities:
               $ref: '#/components/schemas/ProviderCapabilities'
 
@@ -57,7 +63,11 @@ components:
             type: string
           description: >
             Provider-specific credentials (encrypted at rest). Structure depends on provider type:
-            - **PROXMOX**: username, password, realm (optional)
+            - **PROXMOX**: username, password, realm (optional), and optional TLS settings:
+              tlsFingerprint (SHA-256 fingerprint of the server certificate, for self-signed
+              servers), tlsCaCertificate (PEM CA certificate), or tlsVerify set to "false" to accept
+              any certificate (lab use only). Without a TLS setting, the certificate must be issued
+              by a CA the system trusts.
             - **LIBVIRT**: sshPrivateKey, sshPassphrase (optional), sshPort (optional, default: 22)
         metadata:
           $ref: './commons.yaml#/components/schemas/Metadata'
@@ -74,6 +84,9 @@ components:
           type: object
           additionalProperties:
             type: string
+          description: >
+            PUT replaces all credentials. PATCH changes only the keys that are sent: a blank value
+            removes a TLS setting and leaves any other key unchanged.
         metadata:
           $ref: './commons.yaml#/components/schemas/Metadata'
 

@@ -6,4 +6,4 @@ services:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: Infr0n@1234
     volumes:
-      - ${PWD}/compose/keycloak/realm-muxon-dev.json:/opt/keycloak/data/import/realm-muxon-dev.json:ro
+      - ${PWD}/compose/keycloak/realm-muxon-dev-seeded.json:/opt/keycloak/data/import/realm-muxon-dev.json:ro

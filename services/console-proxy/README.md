@@ -13,7 +13,7 @@ Spring Boot service that authenticates VM console sessions (opaque token in the 
 See `src/main/resources/application.yaml`:
 
 - `muxon.console.allowed-origins` — browser `Origin` allow list for WebSocket handshake.
-- `muxon.console.trust-all-hypervisor-tls` — dev-only; trust any certificate when connecting to Proxmox VNC proxy (TLS).
+- `muxon.console.trust-all-hypervisor-tls` — lab only, default `false`. Accepts any hypervisor certificate. Otherwise the TLS settings saved with the provider apply.
 - `muxon.console.cleanup-interval-ms` — how often to expire stale DB rows.
 
 ## Manual end-to-end check

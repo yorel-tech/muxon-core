@@ -733,6 +733,7 @@ public class VmsService {
             throw new AccessDeniedException("VM tenant mismatch");
           }
           session.setToken(token);
+          session.setProviderId(UUID.fromString(vmProviderId));
           session.setConsoleType(mapPersistenceConsoleType(consoleType));
           session.setHypervisorHost(host);
           session.setHypervisorPort(port);

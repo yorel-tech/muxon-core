@@ -26,6 +26,7 @@ import com.yorel.muxon.api.model.ProviderStatus;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.ProviderUpdate;
 import com.yorel.muxon.api.model.ResourceLimits;
+import com.yorel.muxon.common.tls.HypervisorTls;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
@@ -284,9 +285,11 @@ public class ProvidersService {
       validateEndpointFormat(entity.getType(), request.getEndpoint());
     }
 
-    // Validate credentials if being changed
+    // Credentials left out of the request keep their stored values
+    Map<String, String> credentials = null;
     if (request.getCredentials() != null) {
-      validateCredentials(entity.getType(), request.getCredentials());
+      credentials = mergeCredentials(entity.getCredentials(), request.getCredentials());
+      validateCredentials(entity.getType(), credentials);
     }
 
     // Update only provided fields
@@ -296,8 +299,8 @@ public class ProvidersService {
     if (request.getEndpoint() != null) {
       entity.setEndpoint(request.getEndpoint());
     }
-    if (request.getCredentials() != null) {
-      entity.setCredentials(request.getCredentials());
+    if (credentials != null) {
+      entity.setCredentials(credentials);
     }
     if (request.getMetadata() != null) {
       entity.setMetadata(request.getMetadata());
@@ -560,8 +563,8 @@ public class ProvidersService {
   private void validateEndpointFormat(ProviderType type, String endpoint) {
     switch (type) {
       case PROXMOX:
-        if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://")) {
-          throw new IllegalArgumentException("Proxmox endpoint must be HTTP/HTTPS URL");
+        if (!endpoint.startsWith("https://")) {
+          throw new IllegalArgumentException("Proxmox endpoint must be an https:// URL");
         }
         break;
       case LIBVIRT:
@@ -576,6 +579,24 @@ public class ProvidersService {
     }
   }
 
+  /**
+   * Applies a partial credential change. A blank value removes a TLS setting; for any other key it
+   * means "unchanged", because forms send an empty password when the operator did not retype it.
+   */
+  private static Map<String, String> mergeCredentials(
+      Map<String, String> stored, Map<String, String> changes) {
+    Map<String, String> merged = stored == null ? new HashMap<>() : new HashMap<>(stored);
+    changes.forEach(
+        (key, value) -> {
+          if (value != null && !value.isBlank()) {
+            merged.put(key, value);
+          } else if (HypervisorTls.isSetting(key)) {
+            merged.remove(key);
+          }
+        });
+    return merged;
+  }
+
   /** Validate credentials based on provider type */
   private void validateCredentials(ProviderType type, Map<String, String> credentials) {
     if (credentials == null || credentials.isEmpty()) {
@@ -587,6 +608,7 @@ public class ProvidersService {
         if (!credentials.containsKey("username") || !credentials.containsKey("password")) {
           throw new IllegalArgumentException("Proxmox requires username and password");
         }
+        HypervisorTls.validate(credentials);
         break;
       case LIBVIRT:
         if (!credentials.containsKey("sshPrivateKey")) {
@@ -605,6 +627,10 @@ public class ProvidersService {
     api.setName(entity.getName());
     api.setType(entity.getType());
     api.setEndpoint(entity.getEndpoint());
+    if (entity.getType() == ProviderType.PROXMOX) {
+      api.setTlsMode(
+          Provider.TlsModeEnum.valueOf(HypervisorTls.modeOf(entity.getCredentials()).name()));
+    }
     api.setStatus(ProviderStatus.valueOf(entity.getStatus()));
     api.setCapabilities(mapEntityCapabilitiesToApi(entity.getCapabilities()));
     api.setMetadata(entity.getMetadata());

@@ -27,7 +27,7 @@ muxon:
       - "http://localhost:4000"
       - "http://127.0.0.1:4000"
     cleanup-interval-ms: 60000
-    trust-all-hypervisor-tls: true
+    trust-all-hypervisor-tls: false
 
 logging:
   level:

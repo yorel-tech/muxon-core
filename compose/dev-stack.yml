@@ -15,6 +15,6 @@ services:
       KEYCLOAK_ADMIN: admin
       KEYCLOAK_ADMIN_PASSWORD: admin
     volumes:
-      - ./keycloak/realm-muxon-dev.json:/opt/keycloak/data/import/muxon-dev.json:ro
+      - ./keycloak/realm-muxon-dev-seeded.json:/opt/keycloak/data/import/muxon-dev.json:ro
     ports: ["8085:8085"]
 

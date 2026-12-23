@@ -20,8 +20,7 @@ import com.yorel.muxon.providers.ProviderConnectionInfo;
 import com.yorel.muxon.providers.ProviderSdk;
 import com.yorel.muxon.providers.ProviderSdkConnectionTestResult;
 import fr.freshperf.pve4j.Proxmox;
-import fr.freshperf.pve4j.SecurityConfig;
-import java.net.URI;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -55,34 +54,7 @@ public class ProxmoxProviderSdk implements ProviderSdk {
       validateCredentials(connectionInfo);
       validateEndpoint(connectionInfo);
 
-      URI uri = URI.create(connectionInfo.endpoint());
-      String host = uri.getHost();
-      if (host == null || host.isBlank()) {
-        throw new IllegalArgumentException("Unable to parse Proxmox host from endpoint");
-      }
-      int port = uri.getPort() != -1 ? uri.getPort() : 8006;
-
-      Map<String, String> credentials = connectionInfo.credentials();
-      String username = credentials.get("username");
-      String password = credentials.get("password");
-      if (username == null || username.isBlank() || password == null || password.isBlank()) {
-        throw new IllegalArgumentException("Proxmox username and password must be non-empty");
-      }
-      String realm = credentials.get("realm");
-      if (realm == null || realm.isBlank()) {
-        realm = "pam";
-      }
-
-      // Accept username provided as "user@realm" and split it for pve4j auth params.
-      int atIndex = username.indexOf('@');
-      if (atIndex > 0 && atIndex < username.length() - 1) {
-        realm = username.substring(atIndex + 1);
-        username = username.substring(0, atIndex);
-      }
-
-      Proxmox proxmox =
-          Proxmox.createWithPassword(
-              host, port, username, password, realm, SecurityConfig.insecure());
+      Proxmox proxmox = createClient(connectionInfo);
 
       // Read-only call to verify auth + connectivity.
       proxmox.getNodes().getIndex().execute();
@@ -149,38 +121,8 @@ public class ProxmoxProviderSdk implements ProviderSdk {
     return defaults;
   }
 
-  private Proxmox createClient(ProviderConnectionInfo connectionInfo) {
-    URI uri = URI.create(connectionInfo.endpoint());
-    String host = uri.getHost();
-    if (host == null || host.isBlank()) {
-      throw new IllegalArgumentException("Unable to parse Proxmox host from endpoint");
-    }
-    int port = uri.getPort() != -1 ? uri.getPort() : 8006;
-
-    Map<String, String> credentials = connectionInfo.credentials();
-    String username = credentials.get("username");
-    String password = credentials.get("password");
-    if (username == null || username.isBlank() || password == null || password.isBlank()) {
-      throw new IllegalArgumentException("Proxmox username and password must be non-empty");
-    }
-    String realm = credentials.get("realm");
-    if (realm == null || realm.isBlank()) {
-      realm = "pam";
-    }
-
-    // Accept username provided as "user@realm" and split it for pve4j auth params.
-    int atIndex = username.indexOf('@');
-    if (atIndex > 0 && atIndex < username.length() - 1) {
-      realm = username.substring(atIndex + 1);
-      username = username.substring(0, atIndex);
-    }
-
-    try {
-      return Proxmox.createWithPassword(
-          host, port, username, password, realm, SecurityConfig.insecure());
-    } catch (Exception e) {
-      throw new IllegalStateException("Failed to create Proxmox client", e);
-    }
+  private Proxmox createClient(ProviderConnectionInfo connectionInfo) throws IOException {
+    return ProxmoxClients.connect(connectionInfo.endpoint(), connectionInfo.credentials());
   }
 
   private Map<String, String> discoverCapabilities(Proxmox proxmox) {
