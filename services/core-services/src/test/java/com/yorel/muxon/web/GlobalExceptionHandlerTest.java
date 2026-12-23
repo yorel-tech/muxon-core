@@ -23,6 +23,8 @@ import static org.mockito.Mockito.mock;
 import com.yorel.muxon.services.AuditService;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
+import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
@@ -70,5 +72,21 @@ class GlobalExceptionHandlerTest {
                 mock(WebRequest.class));
     assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
     assertEquals("Unknown permission action 'vm:teleport'", response.getBody().getMessage());
+  }
+
+  @Test
+  void quotaExceededMapsTo422WithOneDetailPerLimit() {
+    QuotaExceededException failure =
+        new QuotaExceededException(Map.of("maxCpus", "vCPUs: 4 requested, 14 of 16 in use"));
+    ResponseEntity<ErrorResponse> response =
+        handler().handleQuotaExceeded(failure, mock(WebRequest.class));
+
+    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
+    assertEquals("QUOTA_EXCEEDED", response.getBody().getCode());
+    assertEquals(
+        "Tenant limit exceeded: vCPUs: 4 requested, 14 of 16 in use",
+        response.getBody().getMessage());
+    assertEquals(
+        "vCPUs: 4 requested, 14 of 16 in use", response.getBody().getDetails().get("maxCpus"));
   }
 }

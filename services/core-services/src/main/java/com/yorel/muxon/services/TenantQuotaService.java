@@ -1,0 +1,203 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services;
+
+import com.yorel.muxon.api.model.DiskSpec;
+import com.yorel.muxon.api.model.ResourceLimits;
+import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.PersistenceContext;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Enforces the resource limits on a tenant's datacenter grant.
+ *
+ * <p>Usage is the sum of the sizes requested for the grant's VMs, as stored in each VM's spec. A
+ * limit that is not set is unlimited; a limit of 0 allows nothing.
+ */
+@Service
+public class TenantQuotaService {
+
+  private static final long MB_PER_GB = 1024L;
+
+  private final VmRepository vmRepository;
+  private final ObjectMapper objectMapper;
+
+  @PersistenceContext private EntityManager entityManager;
+
+  public TenantQuotaService(VmRepository vmRepository, ObjectMapper objectMapper) {
+    this.vmRepository = vmRepository;
+    this.objectMapper = objectMapper;
+  }
+
+  /** Resources used by a set of VMs. Storage is also split by class where a class was requested. */
+  public record Usage(
+      long vms, long cpus, long memoryMb, long storageMb, Map<String, Long> storageMbByClass) {}
+
+  /**
+   * Checks that one more VM of the given size fits within the grant's limits.
+   *
+   * <p>Locks the grant row until the caller's transaction ends, so the caller must insert the VM in
+   * that same transaction. Concurrent creates then see each other's usage.
+   *
+   * @throws QuotaExceededException if any limit would be exceeded
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkVmFits(UUID grantId, VmSpec requestedSpec) {
+    TenantDatacenterGrantEntity grant =
+        entityManager.find(TenantDatacenterGrantEntity.class, grantId);
+    if (grant == null) {
+      throw new EntityNotFoundException("Tenant datacenter grant not found");
+    }
+    // Refresh rather than a locking query: the grant may already be loaded in this persistence
+    // context, and a query would hand back that copy with limits read before the lock was held.
+    entityManager.refresh(grant, LockModeType.PESSIMISTIC_WRITE);
+    if (grant.getLimits() == null || grant.getLimits().isEmpty()) {
+      return;
+    }
+
+    ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
+    Usage used = getUsage(grantId);
+    Usage requested = sum(List.of(requestedSpec != null ? requestedSpec : new VmSpec()));
+
+    Map<String, String> violations = new LinkedHashMap<>();
+    checkCount(violations, "maxVms", "VMs", limits.getMaxVms(), used.vms(), requested.vms());
+    checkCount(violations, "maxCpus", "vCPUs", limits.getMaxCpus(), used.cpus(), requested.cpus());
+    checkSize(
+        violations,
+        "maxMemoryGb",
+        "memory",
+        limits.getMaxMemoryGb(),
+        used.memoryMb(),
+        requested.memoryMb());
+    checkSize(
+        violations,
+        "maxStorageGb",
+        "storage",
+        limits.getMaxStorageGb(),
+        used.storageMb(),
+        requested.storageMb());
+    if (limits.getStorageClassLimitsGb() != null) {
+      requested
+          .storageMbByClass()
+          .forEach(
+              (storageClass, requestedMb) ->
+                  checkSize(
+                      violations,
+                      "storageClassLimitsGb." + storageClass,
+                      "storage in class " + storageClass,
+                      limits.getStorageClassLimitsGb().get(storageClass),
+                      used.storageMbByClass().getOrDefault(storageClass, 0L),
+                      requestedMb));
+    }
+    if (!violations.isEmpty()) {
+      throw new QuotaExceededException(violations);
+    }
+  }
+
+  /** Resources currently counted against a grant. */
+  @Transactional(readOnly = true)
+  public Usage getUsage(UUID grantId) {
+    return sum(
+        vmRepository.findSpecsCountedAgainstGrant(grantId).stream()
+            .map(json -> objectMapper.readValue(json, VmSpec.class))
+            .toList());
+  }
+
+  private static Usage sum(Iterable<VmSpec> specs) {
+    long vms = 0;
+    long cpus = 0;
+    long memoryMb = 0;
+    long storageMb = 0;
+    Map<String, Long> byClass = new HashMap<>();
+    for (VmSpec spec : specs) {
+      vms++;
+      if (spec.getCompute() != null) {
+        cpus += orZero(spec.getCompute().getCpus());
+        memoryMb += orZero(spec.getCompute().getMemorySizeMb());
+      }
+      if (spec.getStorage() == null || spec.getStorage().getDisks() == null) {
+        continue;
+      }
+      for (DiskSpec disk : spec.getStorage().getDisks()) {
+        long sizeMb = orZero(disk.getSizeMb());
+        storageMb += sizeMb;
+        String storageClass =
+            disk.getStorageClass() != null && !disk.getStorageClass().isBlank()
+                ? disk.getStorageClass()
+                : spec.getStorage().getVmStorageClass();
+        if (storageClass != null && !storageClass.isBlank()) {
+          byClass.merge(storageClass, sizeMb, Long::sum);
+        }
+      }
+    }
+    return new Usage(vms, cpus, memoryMb, storageMb, byClass);
+  }
+
+  private static long orZero(Integer value) {
+    return value != null ? value : 0L;
+  }
+
+  private static void checkCount(
+      Map<String, String> violations,
+      String limitName,
+      String label,
+      Integer limit,
+      long used,
+      long requested) {
+    if (limit != null && used + requested > limit) {
+      violations.put(
+          limitName,
+          String.format("%s: %d requested, %d of %d in use", label, requested, used, limit));
+    }
+  }
+
+  private static void checkSize(
+      Map<String, String> violations,
+      String limitName,
+      String label,
+      Integer limitGb,
+      long usedMb,
+      long requestedMb) {
+    if (limitGb != null && usedMb + requestedMb > limitGb * MB_PER_GB) {
+      violations.put(
+          limitName,
+          String.format(
+              "%s: %s GB requested, %s of %d GB in use",
+              label, formatGb(requestedMb), formatGb(usedMb), limitGb));
+    }
+  }
+
+  private static String formatGb(long mb) {
+    return mb % MB_PER_GB == 0
+        ? String.valueOf(mb / MB_PER_GB)
+        : String.format(Locale.ROOT, "%.2f", (double) mb / MB_PER_GB);
+  }
+}
