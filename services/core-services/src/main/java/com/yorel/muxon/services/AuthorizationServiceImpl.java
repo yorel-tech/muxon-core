@@ -16,6 +16,7 @@
 package com.yorel.muxon.services;
 
 import com.github.benmanes.caffeine.cache.Cache;
+import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.PermissionRegistry;
@@ -110,11 +111,22 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     }
 
     return userBindings.stream()
+        .filter(b -> !isServiceAccountTenantBinding(b))
         .map(UserRoleBindingViewEntity::getRoleName)
         .filter(Objects::nonNull)
         .flatMap(roleName -> roleRegistry.getActionsForRole(roleName).stream())
         .distinct()
         .collect(Collectors.toList());
+  }
+
+  /**
+   * A role bound to a service account in a tenant counts only on that tenant's paths. Endpoints
+   * outside a tenant path (jobs, platform content libraries, compute profiles) are not limited to
+   * one tenant's data.
+   */
+  private static boolean isServiceAccountTenantBinding(UserRoleBindingViewEntity b) {
+    return RoleBindingSubjectType.SERVICE_ACCOUNT.name().equalsIgnoreCase(b.getSubjectType())
+        && "TENANT".equalsIgnoreCase(b.getScopeType());
   }
 
   @CacheEvict(cacheNames = "userPermissions", key = "#userId")
@@ -136,7 +148,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     }
     // A system-scoped action is granted only by system-scoped role bindings, never by a role
     // bound to a tenant. Tenant-scoped actions checked outside a tenant path (for example
-    // /api/v1/jobs) consider every binding, as before.
+    // /api/v1/jobs) consider every binding of a user, but not a service account's tenant bindings.
     List<String> perms =
         actionScope == Permission.Scope.SYSTEM
             ? getSystemBindingActions(user)

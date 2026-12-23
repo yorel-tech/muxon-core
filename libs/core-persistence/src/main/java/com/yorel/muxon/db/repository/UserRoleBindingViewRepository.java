@@ -29,8 +29,9 @@ import org.springframework.stereotype.Repository;
 public interface UserRoleBindingViewRepository
     extends JpaRepository<UserRoleBindingViewEntity, UUID> {
 
-  /** Find user role bindings by external id */
-  @Query("SELECT u FROM UserRoleBindingViewEntity u WHERE u.externalId = :externalId")
+  /** Find the unexpired role bindings of a user or service account by external id */
+  @Query(
+      "SELECT u FROM UserRoleBindingViewEntity u WHERE u.externalId = :externalId AND (u.expiresAt IS NULL OR u.expiresAt > CURRENT_TIMESTAMP)")
   List<UserRoleBindingViewEntity> findByExternalId(@Param("externalId") String externalId);
 
   /** Find user role bindings by user email */

@@ -54,6 +54,9 @@ components:
           enum: [user, group, service_account]
         subjectId:
           type: string
+          description: >
+            For a user, the identity provider's user ID. For a service account, the client ID of a
+            client with service accounts enabled, or the ID of its service account user.
         scopeType:
           type: string
           enum: [system, tenant, tenant_global]
