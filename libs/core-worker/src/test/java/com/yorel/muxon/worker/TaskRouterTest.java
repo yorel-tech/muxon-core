@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.executors.ContentTaskExecutor;
 import com.yorel.muxon.worker.executors.NetworkTaskExecutor;
 import com.yorel.muxon.worker.executors.ProviderTaskExecutor;
@@ -81,6 +82,24 @@ class TaskRouterTest {
     assertEquals(1, vms.seen.size());
     assertEquals(1, providers.seen.size());
     assertEquals(1, contents.seen.size());
+  }
+
+  @Test
+  void contentReplicationQueuedOnTheProviderRoutesToContentExecutor() throws Exception {
+    RecordingProviderExecutor providers = new RecordingProviderExecutor();
+    RecordingContentExecutor contents = new RecordingContentExecutor();
+    TaskRouter router =
+        router(new RecordingVmExecutor(), providers, contents, new RecordingNetworkExecutor());
+    router.route(
+        CommandMessage.builder()
+            .queueType(ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE)
+            .entityType(EntityType.PROVIDER)
+            .entityId(UUID.randomUUID())
+            .payload(Map.of())
+            .metadata(Map.of())
+            .build());
+    assertEquals(1, contents.seen.size());
+    assertEquals(0, providers.seen.size());
   }
 
   private static TaskRouter router(
