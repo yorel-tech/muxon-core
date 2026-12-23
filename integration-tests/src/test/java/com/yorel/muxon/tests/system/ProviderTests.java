@@ -201,7 +201,7 @@ public class ProviderTests extends BaseIntegrationTest {
     Response response =
         ProviderTestUtil.createProvider(name, ProviderType.LIBVIRT, "libvirt://localhost", null);
     assertStatusCode(response, 400);
-    response.then().body("code", equalTo("BAD_REQUEST"));
+    response.then().body("code", equalTo("VALIDATION_ERROR"));
   }
 
   @Test

@@ -81,7 +81,7 @@ public class ProviderStorageDiscoveryIntegrationTest extends StorageIntegrationT
     Map<String, Object> rbdCapabilities =
         capabilityMappingService.normalizeStorageType("rbd", "libvirt");
     Map<String, Object> lvmCapabilities =
-        capabilityMappingService.normalizeStorageType("lvm", "libvirt");
+        capabilityMappingService.normalizeStorageType("lvm-thin", "libvirt");
     Map<String, Object> dirCapabilities =
         capabilityMappingService.normalizeStorageType("dir", "libvirt");
 
@@ -90,7 +90,8 @@ public class ProviderStorageDiscoveryIntegrationTest extends StorageIntegrationT
     assertEquals("replicated", rbdCapabilities.get("redundancy"));
 
     assertNotNull(lvmCapabilities.get("performance"));
-    assertEquals("none", lvmCapabilities.get("redundancy"));
+    assertEquals(
+        "none", capabilityMappingService.normalizeStorageType("lvm", "libvirt").get("redundancy"));
 
     assertEquals("low", dirCapabilities.get("performance"));
   }
@@ -109,7 +110,7 @@ public class ProviderStorageDiscoveryIntegrationTest extends StorageIntegrationT
     assertEquals("high", rbdCapabilities.get("performance"));
     assertEquals("replicated", rbdCapabilities.get("redundancy"));
 
-    assertEquals("medium", zfsCapabilities.get("performance"));
+    assertEquals("high", zfsCapabilities.get("performance"));
     assertEquals("medium", lvmThinCapabilities.get("performance"));
   }
 

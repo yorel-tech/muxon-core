@@ -188,8 +188,8 @@ public class DatacenterTests extends BaseIntegrationTest {
     assertStatusCode(grantResponse, 201);
     grantResponse
         .then()
-        .body("tenantId", equalTo(tenantId))
-        .body("datacenterId", equalTo(datacenterId))
+        .body("tenant.id", equalTo(tenantId))
+        .body("datacenter.id", equalTo(datacenterId))
         .body("access", equalTo(true))
         .body("limits.maxCpus", equalTo(100))
         .body("limits.maxMemoryGb", equalTo(100))
@@ -201,8 +201,8 @@ public class DatacenterTests extends BaseIntegrationTest {
     assertStatusCode(verifyResponse, 200);
     verifyResponse
         .then()
-        .body("tenantId", equalTo(tenantId))
-        .body("datacenterId", equalTo(datacenterId));
+        .body("tenant.id", equalTo(tenantId))
+        .body("datacenter.id", equalTo(datacenterId));
 
     // Cleanup
     assertStatusCode(ProviderTestUtil.deleteTenantDatacenterGrant(tenantId, datacenterId), 204);

@@ -20,6 +20,7 @@ import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.notNullValue;
 
 import com.yorel.muxon.api.model.ComputeSpec;
@@ -169,7 +170,7 @@ public class VmTests extends BaseIntegrationTest {
         .body("id", equalTo(vmId))
         .body("name", equalTo(vmName))
         .body("status", equalTo("PENDING"))
-        .body("tenantDatacenterGrantId", equalTo(tenantDatacenterGrantId));
+        .body("tenant_datacenter_grant_id", equalTo(tenantDatacenterGrantId));
 
     assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
   }
@@ -288,7 +289,7 @@ public class VmTests extends BaseIntegrationTest {
     // Try to create a VM with invalid name (empty)
     Response response = VmTestUtil.createBasicVm("", tenantDatacenterGrantId);
     assertStatusCode(response, 400);
-    response.then().body("message", containsString("name"));
+    response.then().body("details", hasKey("name"));
   }
 
   @Test
@@ -299,7 +300,7 @@ public class VmTests extends BaseIntegrationTest {
     // Try to create a VM with invalid tenant datacenter grant
     Response response = VmTestUtil.createBasicVm(vmName, invalidGrantId);
     assertStatusCode(response, 404);
-    response.then().body("message", containsString("tenant datacenter grant"));
+    response.then().body("message", containsString("Tenant datacenter grant"));
   }
 
   @Test
@@ -314,7 +315,7 @@ public class VmTests extends BaseIntegrationTest {
 
     Response response = VmTestUtil.createVm(vmName, tenantDatacenterGrantId, invalidSpec);
     assertStatusCode(response, 400);
-    response.then().body("message", containsString("cpu"));
+    response.then().body("details", hasKey(containsString("cpu")));
   }
 
   @Test
@@ -375,7 +376,9 @@ public class VmTests extends BaseIntegrationTest {
             .when()
             .post("/tenants/" + tenantId + "/vms");
 
-    assertStatusCode(response, 401);
+    // Without a token a write is stopped by the CSRF check (403) before authentication (401).
+    assertStatusCode(response, 403);
+    assertStatusCode(given().when().get("/tenants/" + tenantId + "/vms"), 401);
   }
 
   @Test
@@ -407,6 +410,8 @@ public class VmTests extends BaseIntegrationTest {
 
     Response response = VmTestUtil.createVm(vmName, tenantDatacenterGrantId, excessiveSpec);
     assertStatusCode(response, 400);
-    response.then().body("message", anyOf(containsString("cpu"), containsString("memory")));
+    response
+        .then()
+        .body("details", anyOf(hasKey(containsString("cpu")), hasKey(containsString("memory"))));
   }
 }

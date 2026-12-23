@@ -65,6 +65,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     testStorageClass.setName("fast-ssd");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
+    testStorageClass.setFeatures(Map.of());
     testStorageClass.setCapabilities(
         Map.of(
             "performance", "high",
@@ -197,6 +198,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     impossible.setName("impossible");
     impossible.setType("block");
     impossible.setTier("performance");
+    impossible.setFeatures(Map.of());
     impossible.setCapabilities(Map.of("performance", "ultra"));
     storageClassRepository.save(impossible);
 

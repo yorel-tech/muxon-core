@@ -67,6 +67,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     testStorageClass.setName("fast-ssd");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
+    testStorageClass.setFeatures(Map.of());
     testStorageClass.setCapabilities(
         Map.of(
             "performance", "high",
@@ -142,6 +143,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     highPerf.setName("ultra-fast");
     highPerf.setType("block");
     highPerf.setTier("performance");
+    highPerf.setFeatures(Map.of());
     highPerf.setCapabilities(Map.of("performance", "high"));
     highPerf.setConstraints(Map.of("min_iops", 40000));
     storageClassRepository.save(highPerf);
@@ -233,6 +235,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     impossible.setName("impossible");
     impossible.setType("block");
     impossible.setTier("performance");
+    impossible.setFeatures(Map.of());
     impossible.setCapabilities(Map.of("performance", "ultra"));
     storageClassRepository.save(impossible);
 

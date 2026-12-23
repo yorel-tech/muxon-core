@@ -65,6 +65,7 @@ public class StorageOverrideIntegrationTest extends StorageIntegrationTestBase {
     testStorageClass.setName("test-class");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
+    testStorageClass.setFeatures(Map.of());
     storageClassRepository.save(testStorageClass);
 
     // Create test provider storage
