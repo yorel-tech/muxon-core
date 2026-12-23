@@ -30,8 +30,9 @@ paths:
           $ref: './commons.yaml#/components/responses/Forbidden'
         '422':
           description: >
-            The VM would exceed a limit on the tenant's datacenter grant (code QUOTA_EXCEEDED).
-            `details` has one entry per exceeded limit.
+            The VM would exceed a limit on the tenant's datacenter grant (code QUOTA_EXCEEDED;
+            `details` has one entry per exceeded limit), or the stack or a subnet does not belong
+            to the grant, or a security group is not in the VPC of its subnet.
           content:
             application/json:
               schema:

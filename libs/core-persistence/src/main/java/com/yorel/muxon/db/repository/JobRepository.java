@@ -54,6 +54,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   @Query("SELECT j FROM JobEntity j WHERE " + TARGET_BELONGS_TO_TENANT)
   Page<JobEntity> findByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);
 
+  /** Find a job by ID if it is on one of the tenant's resources */
+  @Query("SELECT j FROM JobEntity j WHERE j.id = :jobId AND " + TARGET_BELONGS_TO_TENANT)
+  Optional<JobEntity> findByIdAndTenantId(
+      @Param("jobId") UUID jobId, @Param("tenantId") UUID tenantId);
+
   /** Find jobs on a tenant's resources by status */
   @Query("SELECT j FROM JobEntity j WHERE j.status = :status AND " + TARGET_BELONGS_TO_TENANT)
   Page<JobEntity> findByTenantIdAndStatus(

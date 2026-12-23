@@ -18,6 +18,7 @@ package com.yorel.muxon.config;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
+import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -46,29 +47,36 @@ public class CacheConfig {
     return manager;
   }
 
-  /** Tenant-id list per external user id; empty results use a shorter TTL (negative cache). */
+  /** Role bindings per external user ID; empty results use a shorter TTL (negative cache). */
   @Bean
-  public Cache<String, List<String>> authzTenantCache(
+  public Cache<String, List<UserRoleBindingViewEntity>> authzBindingCache(
       @Value("${authz.cache.ttl-seconds:300}") long ttlSeconds) {
     return Caffeine.newBuilder()
         .maximumSize(50_000)
         .expireAfter(
-            new Expiry<String, List<String>>() {
+            new Expiry<String, List<UserRoleBindingViewEntity>>() {
               @Override
-              public long expireAfterCreate(String key, List<String> value, long currentTime) {
+              public long expireAfterCreate(
+                  String key, List<UserRoleBindingViewEntity> value, long currentTime) {
                 long sec = value.isEmpty() ? Math.min(ttlSeconds, 60) : ttlSeconds;
                 return TimeUnit.SECONDS.toNanos(sec);
               }
 
               @Override
               public long expireAfterUpdate(
-                  String key, List<String> value, long currentTime, long currentDuration) {
+                  String key,
+                  List<UserRoleBindingViewEntity> value,
+                  long currentTime,
+                  long currentDuration) {
                 return expireAfterCreate(key, value, currentTime);
               }
 
               @Override
               public long expireAfterRead(
-                  String key, List<String> value, long currentTime, long currentDuration) {
+                  String key,
+                  List<UserRoleBindingViewEntity> value,
+                  long currentTime,
+                  long currentDuration) {
                 return currentDuration;
               }
             })

@@ -25,7 +25,8 @@ message JobResponse {
 // ── Job query messages ────────────────────────────────────────────────────────
 
 message GetJobRequest {
-  string job_id = 1;
+  string job_id    = 1;
+  string tenant_id = 2;  // only find jobs on this tenant's resources (optional)
 }
 
 message ListJobsRequest {
