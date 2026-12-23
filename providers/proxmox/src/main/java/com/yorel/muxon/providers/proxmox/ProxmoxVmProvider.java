@@ -58,6 +58,7 @@ import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuStatus;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuVmVncProxy;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -141,6 +142,16 @@ public class ProxmoxVmProvider implements VmProvider {
 
             // Create VM on the target node
             String nodeName = resolveTargetNodeName(client, context);
+
+            if (request.customizationSeed() != null) {
+              // The create call below attaches it, so it has to be on the node first.
+              ProxmoxFirstBoot.uploadSeed(
+                  context.getClusterEndpoint(),
+                  context.getCredentials(),
+                  nodeName,
+                  Path.of(request.customizationSeed().isoPath()),
+                  ProxmoxFirstBoot.seedFileName(request.vmId()));
+            }
 
             logger.info(
                 "Creating VM {} with VMID {} on node {}", request.vmId(), nextVmId, nodeName);
@@ -276,6 +287,9 @@ public class ProxmoxVmProvider implements VmProvider {
               // VM might already be stopped
               logger.debug("VM {} might already be stopped: {}", vmId, e.getMessage());
             }
+
+            ProxmoxFirstBoot.connect(context.getClusterEndpoint(), context.getCredentials())
+                .deleteSeed(nodeName, ProxmoxFirstBoot.seedFileName(request.vmId()));
 
             // Delete VM
             client
@@ -621,7 +635,7 @@ public class ProxmoxVmProvider implements VmProvider {
     VmComputeSize size = VmComputeSize.fromSpec(request.spec());
     var builder =
         PveQemuCreateOptions.builder()
-            .name("vm-" + request.vmId().toString().substring(0, 8))
+            .name(proxmoxName(request))
             .memory(size.memoryMb())
             .cores(size.cpus())
             .ostype("l26")
@@ -660,8 +674,8 @@ public class ProxmoxVmProvider implements VmProvider {
 
     // Customization seed ISO on ide2 (ide2 reserved for seed; user ISOs start at ide3)
     if (request.customizationSeed() != null) {
-      String seedPath = request.customizationSeed().isoPath();
-      builder = builder.ide(2, "file=" + seedPath + ",media=cdrom");
+      String seed = ProxmoxFirstBoot.seedVolumeId(ProxmoxFirstBoot.seedFileName(request.vmId()));
+      builder = builder.ide(2, seed + ",media=cdrom");
     }
 
     // User ISOs — attach starting at ide3
@@ -675,6 +689,20 @@ public class ProxmoxVmProvider implements VmProvider {
       }
     }
     return builder.build();
+  }
+
+  /**
+   * The VM's own name, reduced to what Proxmox accepts (a DNS name). Falls back to part of the VM's
+   * id when nothing usable is left.
+   */
+  static String proxmoxName(VmCreationRequest request) {
+    String requested = request.metadata() == null ? null : request.metadata().get("name");
+    String name =
+        requested == null
+            ? ""
+            : requested.trim().replaceAll("[^A-Za-z0-9-]+", "-").replaceAll("-{2,}", "-");
+    name = name.substring(0, Math.min(name.length(), 63)).replaceAll("^-+|-+$", "");
+    return name.isEmpty() ? "vm-" + request.vmId().toString().substring(0, 8) : name;
   }
 
   /** Size of a new empty disk when the VM's spec does not give one. */
@@ -1055,41 +1083,10 @@ public class ProxmoxVmProvider implements VmProvider {
             if (providerOpt.isEmpty()) return GuestAgentInfo.unreachable();
             ProxmoxProviderContext ctx =
                 new ProxmoxProviderContext(providerOpt.get(), "pve-node-01", "1", "local-lvm");
-            Proxmox client = getOrCreateClient(ctx);
-            String nodeName = resolveTargetNodeName(client, ctx);
-            int vmid = Integer.parseInt(externalVmId);
-
-            List<String> ips = new ArrayList<>();
-            String hostname = null;
-            String cloudInitStatus = null;
-
-            // network-get-interfaces (PVE4J 0.1.x: no PveQemuVm#agent; use HTTP API path)
-            try {
-              Object ifaceResult =
-                  client
-                      .getHttpClient()
-                      .get("nodes/" + nodeName + "/qemu/" + vmid + "/agent/network-get-interfaces")
-                      .execute(Object.class);
-              ips = parseProxmoxNetworkInterfaces(ifaceResult);
-            } catch (Exception e) {
-              logger.debug(
-                  "Proxmox network-get-interfaces failed for {}: {}", externalVmId, e.getMessage());
-              // QGA not yet reachable
-              return GuestAgentInfo.unreachable();
-            }
-
-            // get-host-name
-            try {
-              Object hnResult =
-                  client
-                      .getHttpClient()
-                      .get("nodes/" + nodeName + "/qemu/" + vmid + "/agent/get-host-name")
-                      .execute(Object.class);
-              if (hnResult != null) hostname = String.valueOf(hnResult);
-            } catch (Exception ignored) {
-            }
-
-            return new GuestAgentInfo(ips, hostname, cloudInitStatus, true);
+            String nodeName = findVmNode(getOrCreateClient(ctx), externalVmId);
+            if (nodeName == null) return GuestAgentInfo.unreachable();
+            return ProxmoxFirstBoot.connect(ctx.getClusterEndpoint(), ctx.getCredentials())
+                .query(nodeName, Integer.parseInt(externalVmId));
           } catch (Exception e) {
             logger.debug("Proxmox QGA query failed for {}: {}", externalVmId, e.getMessage());
             return GuestAgentInfo.unreachable();
@@ -1108,7 +1105,8 @@ public class ProxmoxVmProvider implements VmProvider {
             ProxmoxProviderContext ctx =
                 new ProxmoxProviderContext(providerOpt.get(), "pve-node-01", "1", "local-lvm");
             Proxmox client = getOrCreateClient(ctx);
-            String nodeName = resolveTargetNodeName(client, ctx);
+            String nodeName = findVmNode(client, externalVmId);
+            if (nodeName == null) return VmOperationResult.failure("VM not found");
             int vmid = Integer.parseInt(externalVmId);
 
             // Eject ide2 by issuing a VM config update (Proxmox REST: PUT
@@ -1127,6 +1125,12 @@ public class ProxmoxVmProvider implements VmProvider {
             }
             logger.info("Detached customization seed CD-ROM from Proxmox VM {}", externalVmId);
 
+            // Remove the uploaded copy. The local file is named after the VM.
+            String vmUuid =
+                Path.of(seedIsoPath).getFileName().toString().replaceFirst("\\.iso$", "");
+            ProxmoxFirstBoot.connect(ctx.getClusterEndpoint(), ctx.getCredentials())
+                .deleteSeed(nodeName, ProxmoxFirstBoot.seedFileName(UUID.fromString(vmUuid)));
+
             // Delete local seed file
             try {
               java.nio.file.Files.deleteIfExists(java.nio.file.Path.of(seedIsoPath));
@@ -1140,26 +1144,5 @@ public class ProxmoxVmProvider implements VmProvider {
             return VmOperationResult.failure(e.getMessage());
           }
         });
-  }
-
-  @SuppressWarnings("unchecked")
-  private static List<String> parseProxmoxNetworkInterfaces(Object result) {
-    List<String> ips = new ArrayList<>();
-    if (result == null) return ips;
-    String s = result.toString();
-    int idx = 0;
-    while ((idx = s.indexOf("ip-address=", idx)) >= 0) {
-      idx += "ip-address=".length();
-      int end = s.indexOf(',', idx);
-      if (end < 0) end = s.indexOf('}', idx);
-      if (end > idx) {
-        String ip = s.substring(idx, end).trim().replaceAll("[\"']", "");
-        if (!ip.startsWith("127.") && !ip.equals("::1")) {
-          ips.add(ip);
-        }
-      }
-      idx = Math.max(idx + 1, end);
-    }
-    return ips;
   }
 }
