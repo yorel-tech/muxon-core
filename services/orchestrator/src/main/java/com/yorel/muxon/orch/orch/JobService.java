@@ -167,6 +167,15 @@ public class JobService {
     return jobRepository.findAll(pageable);
   }
 
+  /** List jobs that target a tenant's VMs, content libraries or content items, paged. */
+  @Transactional(readOnly = true)
+  public org.springframework.data.domain.Page<JobEntity> listTenantJobs(
+      UUID tenantId, JobStatus status, org.springframework.data.domain.Pageable pageable) {
+    return status != null
+        ? jobRepository.findByTenantIdAndStatus(tenantId, status, pageable)
+        : jobRepository.findByTenantId(tenantId, pageable);
+  }
+
   /**
    * Safe, compact description of task payload for DEBUG logs (no credentials; large JSON as length
    * only).
@@ -200,6 +209,9 @@ public class JobService {
         .setTasksDone(job.getProgressPercentage() != null ? job.getProgressPercentage() / 100 : 0)
         .setCreatedAt(job.getCreatedAt() != null ? job.getCreatedAt().toString() : "")
         .setErrorMessage(job.getErrorMessage() != null ? job.getErrorMessage() : "")
+        .setJobType(job.getJobType().name())
+        .setStartedAt(job.getStartedAt() != null ? job.getStartedAt().toString() : "")
+        .setCompletedAt(job.getCompletedAt() != null ? job.getCompletedAt().toString() : "")
         .build();
   }
 }
