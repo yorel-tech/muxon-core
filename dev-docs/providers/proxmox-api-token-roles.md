@@ -16,12 +16,17 @@ below. The readiness check validates the example role against those probes in
 | VM firewall options + VM rules | `VM.Config.Options` | `/` | `PUT .../firewall/options`, VM-scope rules |
 | Manage cluster firewall | `Sys.Modify` | `/` | groups, rules, IP sets, options — PVE cannot scope this to a URI prefix |
 | Use SDN VNets from VMs | `SDN.Use` | `/` | evaluated per-VNet at provisioning; not probed |
+| Start, stop, restart, resume VMs | `VM.PowerMgmt` | `/vms` | not probed; also needs `VM.Audit` to find the VM |
+| Suspend VMs to disk | `VM.PowerMgmt`, `VM.Config.Disk`, `Datastore.AllocateSpace` | `/vms`, `/storage` | not probed; the VM's memory is saved on its state storage |
 
 Muxon never writes node `/etc/network/interfaces`, so `Sys.Modify` is needed **only** for
 firewall management. There is deliberately no `Administrator`, `Permissions.Modify`, or
 `User.Modify` in the role.
 
 ## Example role (least privilege)
+
+This role covers networking only. A token that also manages VMs needs the VM privileges from the
+table above as well.
 
 ```bash
 # Dedicated user + token with privilege separation (token gets ONLY this role).
