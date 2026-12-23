@@ -116,6 +116,24 @@ public class JobsController {
     }
   }
 
+  /** Get a job on one of the tenant's VMs or content libraries. */
+  @GetMapping("/tenants/{tenantId}/jobs/{jobId}")
+  @RequiresPermission(Permission.Actions.VM_READ)
+  public ResponseEntity<?> getTenantJob(@PathVariable UUID tenantId, @PathVariable UUID jobId) {
+    try {
+      JobResponse response =
+          jobQueryStub.getJob(
+              GetJobRequest.newBuilder()
+                  .setJobId(jobId.toString())
+                  .setTenantId(tenantId.toString())
+                  .build());
+      return ResponseEntity.ok(
+          toJobDto(response, jobTargetNameService.findNames(List.of(response))));
+    } catch (StatusRuntimeException e) {
+      return handleGrpcError(e);
+    }
+  }
+
   /** Get a single job by ID. */
   @GetMapping("/jobs/{jobId}")
   @RequiresPermission(Permission.Actions.VM_READ)

@@ -19,6 +19,7 @@ import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmConsoleResponse;
@@ -27,6 +28,7 @@ import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmCustomizationSpec;
 import com.yorel.muxon.api.model.VmIsoAttachRequest;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
+import com.yorel.muxon.api.model.VmJob;
 import com.yorel.muxon.api.model.VmListResponse;
 import com.yorel.muxon.api.model.VmOperationResponse;
 import com.yorel.muxon.api.model.VmPowerState;
@@ -37,6 +39,7 @@ import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.api.model.VmTemplateDiskSpec;
 import com.yorel.muxon.api.model.VmTemplateSpec;
 import com.yorel.muxon.api.model.VmUpdateRequest;
+import com.yorel.muxon.api.util.LinkUtil;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.UserPrincipal;
@@ -59,6 +62,9 @@ import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
+import com.yorel.muxon.db.repository.SecurityGroupRepository;
+import com.yorel.muxon.db.repository.StackRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.SystemSettingsRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
@@ -83,6 +89,7 @@ import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
 import com.yorel.muxon.spi.queue.VmQueueCommands;
+import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import jakarta.annotation.PostConstruct;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -96,10 +103,12 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
@@ -109,6 +118,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -116,6 +126,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -159,8 +170,10 @@ public class VmsService {
 
   @Autowired private MuxonConsoleProperties muxonConsoleProperties;
 
-  @Autowired(required = false)
-  private SubnetRbacService subnetRbacService;
+  @Autowired private SubnetRbacService subnetRbacService;
+  @Autowired private StackRepository stackRepository;
+  @Autowired private SubnetRepository subnetRepository;
+  @Autowired private SecurityGroupRepository securityGroupRepository;
 
   @Autowired private TransactionalGrantProviderResolver grantProviderResolver;
 
@@ -244,35 +257,12 @@ public class VmsService {
       }
     }
 
-    // Validate subnet RBAC: if subnetId provided on the first NIC, check ATTACH permission (task
-    // 10.3)
-    // Note: NicSpec.subnetId and VmCreateRequest.stackId are new fields from the updated OpenAPI
-    // spec.
-    // They will be available after codegen runs. Guard with reflection-safe try/catch until then.
-    UUID subnetId = null;
-    try {
-      if (request.getSpec() != null
-          && request.getSpec().getNetwork() != null
-          && request.getSpec().getNetwork().getNics() != null
-          && !request.getSpec().getNetwork().getNics().isEmpty()) {
-        var firstNic = request.getSpec().getNetwork().getNics().get(0);
-        subnetId = firstNic.getSubnetId();
-      }
-    } catch (Exception ignored) {
-    }
-
-    if (subnetId != null && subnetRbacService != null) {
-      UUID requestStackId = null;
-      try {
-        requestStackId = request.getStackId();
-      } catch (Exception ignored) {
-      }
-      UUID principalId = requestStackId != null ? requestStackId : tenantId;
-      if (!subnetRbacService.hasPermission(subnetId, principalId, "ATTACH")) {
-        throw new org.springframework.security.access.AccessDeniedException(
-            "Stack/user does not have ATTACH permission on subnet " + subnetId);
-      }
-    }
+    List<NicSpec> nics =
+        request.getSpec() != null && request.getSpec().getNetwork() != null
+            ? request.getSpec().getNetwork().getNics()
+            : null;
+    validatePlacement(tenantId, grant.getId(), request.getStackId(), nics);
+    UUID subnetId = nics == null || nics.isEmpty() ? null : nics.get(0).getSubnetId();
 
     // Create VM entity
     VmEntity vm = new VmEntity();
@@ -299,16 +289,8 @@ public class VmsService {
     vm.setMetadata(request.getMetadata());
     vm.setTags(request.getTags());
     vm.setContentItemId(request.getContentItemId());
-    // Persist stack and subnet association (task 10.3)
-    try {
-      if (request.getStackId() != null) {
-        vm.setStackId(request.getStackId());
-      }
-    } catch (Exception ignored) {
-    }
-    if (subnetId != null) {
-      vm.setSubnetId(subnetId);
-    }
+    vm.setStackId(request.getStackId());
+    vm.setSubnetId(subnetId);
     if (isoIds != null && !isoIds.isEmpty()) {
       vm.setAttachedIsoItemIds(new ArrayList<>(new LinkedHashSet<>(isoIds)));
     }
@@ -395,7 +377,68 @@ public class VmsService {
     response.setStatus(VmStatus.valueOf(saved.getStatus().name()));
     response.setMessage("VM creation initiated — job: " + jobResponse.getJobId());
     response.setCreatedAt(saved.getCreatedAt().atOffset(ZoneOffset.UTC));
+    response.setJob(toVmJob(tenantId, saved, jobResponse));
     return response;
+  }
+
+  /**
+   * Checks that the stack, subnets and security groups of a new VM are usable in its grant. Without
+   * this, a caller could name another tenant's network by ID.
+   */
+  private void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
+    if (stackId != null
+        && !stackRepository.existsByIdAndTenantDatacenterGrantId(stackId, grantId)) {
+      throw unprocessable("Stack " + stackId + " does not belong to the VM's datacenter grant");
+    }
+    if (nics == null) {
+      return;
+    }
+    UUID principalId = stackId != null ? stackId : tenantId;
+    for (NicSpec nic : nics) {
+      UUID subnetId = nic.getSubnetId();
+      if (subnetId != null) {
+        if (!subnetRepository.belongsToGrant(subnetId, grantId)) {
+          throw unprocessable(
+              "Subnet " + subnetId + " does not belong to the VM's datacenter grant");
+        }
+        if (!subnetRbacService.hasPermission(subnetId, principalId, "ATTACH")) {
+          throw new PermissionDeniedException(
+              "Stack/user does not have ATTACH permission on subnet " + subnetId);
+        }
+      }
+      Set<UUID> groupIds =
+          nic.getSecurityGroupIds() == null ? Set.of() : new HashSet<>(nic.getSecurityGroupIds());
+      if (!groupIds.isEmpty()
+          && (subnetId == null
+              || securityGroupRepository.countInVpcOfSubnet(groupIds, subnetId)
+                  != groupIds.size())) {
+        throw unprocessable("Security groups must belong to the VPC of the network card's subnet");
+      }
+    }
+  }
+
+  private static ResponseStatusException unprocessable(String message) {
+    return new ResponseStatusException(HttpStatusCode.valueOf(422), message);
+  }
+
+  private static VmJob toVmJob(UUID tenantId, VmEntity vm, JobResponse job) {
+    String tenantPath = "/api/v1/tenants/" + tenantId;
+    return new VmJob()
+        .id(UUID.fromString(job.getJobId()))
+        .jobType(job.getJobType())
+        .status(VmJob.StatusEnum.fromValue(job.getStatus()))
+        .entityId(vm.getId())
+        .entityType(job.getEntityType())
+        .entityName(vm.getName())
+        .createdAt(
+            job.getCreatedAt().isBlank()
+                ? null
+                : Instant.parse(job.getCreatedAt()).atOffset(ZoneOffset.UTC))
+        .links(
+            List.of(
+                LinkUtil.self(tenantPath + "/jobs/" + job.getJobId()),
+                LinkUtil.custom(
+                    "vm", tenantPath + "/vms/" + vm.getId(), "GET", "View VM", true, null)));
   }
 
   public VmListResponse listVms(

@@ -32,6 +32,13 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
 
   long countByVpcId(UUID vpcId);
 
+  /** True if the subnet is in a VPC of the grant's tenant and in the grant's datacenter. */
+  @Query(
+      "SELECT COUNT(s) > 0 FROM SubnetEntity s, TenantDatacenterGrantEntity g "
+          + "WHERE s.id = :subnetId AND g.id = :grantId "
+          + "AND s.vpc.tenant.id = g.tenant.id AND s.datacenter.id = g.datacenter.id")
+  boolean belongsToGrant(@Param("subnetId") UUID subnetId, @Param("grantId") UUID grantId);
+
   /**
    * Check for CIDR overlap within the same VPC (excluding a specific subnet by ID if updating).
    * Uses PostgreSQL inet operators via a native query.

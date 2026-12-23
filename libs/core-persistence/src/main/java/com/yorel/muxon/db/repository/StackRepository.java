@@ -32,6 +32,8 @@ public interface StackRepository extends JpaRepository<StackEntity, UUID> {
   Optional<StackEntity> findByTenantDatacenterGrantIdAndName(
       UUID tenantDatacenterGrantId, String name);
 
+  boolean existsByIdAndTenantDatacenterGrantId(UUID id, UUID tenantDatacenterGrantId);
+
   boolean existsByTenantDatacenterGrantIdAndName(UUID tenantDatacenterGrantId, String name);
 
   @Query("SELECT COUNT(v) > 0 FROM VmEntity v WHERE v.stackId = :stackId AND v.status != 'DELETED'")

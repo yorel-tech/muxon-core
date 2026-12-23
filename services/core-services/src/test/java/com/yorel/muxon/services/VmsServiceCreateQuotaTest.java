@@ -29,24 +29,35 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.Link;
+import com.yorel.muxon.api.model.NetworkSpec;
+import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
+import com.yorel.muxon.api.model.VmJob;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.SecurityGroupRepository;
+import com.yorel.muxon.db.repository.StackRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 /** VM create: the limit check, the insert and the dispatch, in order. */
@@ -65,6 +76,20 @@ class VmsServiceCreateQuotaTest {
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
 
+  private final StackRepository stacks = mock(StackRepository.class);
+  private final SubnetRepository subnets = mock(SubnetRepository.class);
+  private final SecurityGroupRepository securityGroups = mock(SecurityGroupRepository.class);
+  private final SubnetRbacService subnetRbac = mock(SubnetRbacService.class);
+
+  private final JobResponse job =
+      JobResponse.newBuilder()
+          .setJobId(UUID.randomUUID().toString())
+          .setJobType("VM_CREATE")
+          .setStatus("PENDING")
+          .setEntityType("VM")
+          .setCreatedAt("2026-12-24T00:00:00Z")
+          .build();
+
   private final VmsService service = new VmsService();
   private final VmCreateRequest request = new VmCreateRequest();
 
@@ -77,6 +102,10 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
     ReflectionTestUtils.setField(service, "computeProfileService", profiles);
+    ReflectionTestUtils.setField(service, "stackRepository", stacks);
+    ReflectionTestUtils.setField(service, "subnetRepository", subnets);
+    ReflectionTestUtils.setField(service, "securityGroupRepository", securityGroups);
+    ReflectionTestUtils.setField(service, "subnetRbacService", subnetRbac);
 
     TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
     grant.setId(grantId);
@@ -95,7 +124,7 @@ class VmsServiceCreateQuotaTest {
 
   @Test
   void checksLimitsAndSavesInOneTransactionThenDispatches() {
-    when(workflow.createVM(any())).thenReturn(JobResponse.newBuilder().setJobId("job-1").build());
+    when(workflow.createVM(any())).thenReturn(job);
 
     VmCreateResponse response = service.createVm(tenantId, request);
 
@@ -106,6 +135,94 @@ class VmsServiceCreateQuotaTest {
     order.verify(vms).save(any());
     order.verify(transactions).commit(any());
     order.verify(workflow).createVM(any());
+  }
+
+  @Test
+  void returnsTheJobWithLinksTheTenantCanUse() {
+    when(workflow.createVM(any())).thenReturn(job);
+
+    VmJob created = service.createVm(tenantId, request).getJob();
+
+    assertEquals(job.getJobId(), created.getId().toString());
+    assertEquals("VM_CREATE", created.getJobType());
+    assertEquals(VmJob.StatusEnum.PENDING, created.getStatus());
+    assertEquals(vmId, created.getEntityId());
+    assertEquals("web-1", created.getEntityName());
+    assertEquals(
+        List.of(
+            "/api/v1/tenants/" + tenantId + "/jobs/" + job.getJobId(),
+            "/api/v1/tenants/" + tenantId + "/vms/" + vmId),
+        created.getLinks().stream().map(Link::getHref).toList());
+  }
+
+  @Test
+  void rejectsStackOfAnotherGrant() {
+    request.setStackId(UUID.randomUUID());
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void rejectsSubnetOfAnotherGrantOnAnyNetworkCard() {
+    UUID own = usableSubnet();
+    addNics(new NicSpec().subnetId(own), new NicSpec().subnetId(UUID.randomUUID()));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void rejectsSecurityGroupOfAnotherVpc() {
+    addNics(new NicSpec().subnetId(usableSubnet()).securityGroupIds(List.of(UUID.randomUUID())));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void needsAttachPermissionOnEverySubnet() {
+    UUID withoutAttach = UUID.randomUUID();
+    when(subnets.belongsToGrant(withoutAttach, grantId)).thenReturn(true);
+    addNics(new NicSpec().subnetId(usableSubnet()), new NicSpec().subnetId(withoutAttach));
+
+    assertThrows(PermissionDeniedException.class, () -> service.createVm(tenantId, request));
+    verify(vms, never()).save(any());
+  }
+
+  @Test
+  void savesStackAndFirstSubnet() {
+    UUID stackId = UUID.randomUUID();
+    UUID subnetId = UUID.randomUUID();
+    UUID groupId = UUID.randomUUID();
+    when(stacks.existsByIdAndTenantDatacenterGrantId(stackId, grantId)).thenReturn(true);
+    when(subnets.belongsToGrant(subnetId, grantId)).thenReturn(true);
+    when(subnetRbac.hasPermission(subnetId, stackId, "ATTACH")).thenReturn(true);
+    when(securityGroups.countInVpcOfSubnet(Set.of(groupId), subnetId)).thenReturn(1L);
+    when(workflow.createVM(any())).thenReturn(job);
+    request.setStackId(stackId);
+    addNics(new NicSpec().subnetId(subnetId).securityGroupIds(List.of(groupId)));
+
+    service.createVm(tenantId, request);
+
+    verify(vms)
+        .save(argThat(vm -> stackId.equals(vm.getStackId()) && subnetId.equals(vm.getSubnetId())));
+  }
+
+  private UUID usableSubnet() {
+    UUID id = UUID.randomUUID();
+    when(subnets.belongsToGrant(id, grantId)).thenReturn(true);
+    when(subnetRbac.hasPermission(id, tenantId, "ATTACH")).thenReturn(true);
+    return id;
+  }
+
+  private void addNics(NicSpec... nics) {
+    request.getSpec().setNetwork(new NetworkSpec().nics(List.of(nics)));
+  }
+
+  private void assertUnprocessable() {
+    ResponseStatusException e =
+        assertThrows(ResponseStatusException.class, () -> service.createVm(tenantId, request));
+    assertEquals(422, e.getStatusCode().value());
+    verify(vms, never()).save(any());
+    verifyNoInteractions(workflow);
   }
 
   @Test
@@ -134,7 +251,7 @@ class VmsServiceCreateQuotaTest {
     UUID profileId = UUID.randomUUID();
     ComputeSpec fromProfile = new ComputeSpec().cpus(4).memorySizeMb(8192);
     when(profiles.applyProfile(profileId, grantId, null)).thenReturn(fromProfile);
-    when(workflow.createVM(any())).thenReturn(JobResponse.newBuilder().setJobId("job-1").build());
+    when(workflow.createVM(any())).thenReturn(job);
     request.setSpec(new VmSpec());
     request.setComputeProfileId(profileId);
 
