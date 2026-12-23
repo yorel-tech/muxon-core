@@ -81,6 +81,13 @@ public class ContentLibraryReplicateService {
 
   private static final int DEFAULT_TASK_TIMEOUT_SECONDS = 3600;
 
+  /**
+   * Limit for a whole library upload, counted from when it is queued. {@link
+   * #DEFAULT_TASK_TIMEOUT_SECONDS} applies to each file. A worker that dies is noticed much sooner,
+   * because its heartbeats stop.
+   */
+  private static final int UPLOAD_JOB_TIMEOUT_SECONDS = 24 * 3600;
+
   private final ContentLibraryRepository contentLibraryRepository;
   private final ContentItemRepository contentItemRepository;
   private final ContentLibraryDistributionRepository contentLibraryDistributionRepository;
@@ -542,7 +549,7 @@ public class ContentLibraryReplicateService {
     request.setOperation(JobType.CONTENT_DATACENTER_REPLICATE);
     request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
-    request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
+    request.setTimeoutSeconds(UPLOAD_JOB_TIMEOUT_SECONDS);
     request.setParameters(
         Map.of(
             "libraryId", libraryId.toString(),

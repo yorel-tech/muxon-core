@@ -69,6 +69,14 @@ public interface CommandQueue {
   void markFailed(UUID commandId, String errorMessage);
 
   /**
+   * Tell the queue that a claimed command is still being worked on, so that it is not treated as
+   * stalled. Optional: does nothing where claims do not expire.
+   *
+   * @param commandId id of a command returned by pollCommands
+   */
+  default void renewClaim(UUID commandId) {}
+
+  /**
    * Get stalled (old pending/processing) entries for monitoring or reset. Optional: implementations
    * may throw UnsupportedOperationException if not applicable.
    *

@@ -16,6 +16,8 @@
 package com.yorel.muxon.orch.orch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -28,8 +30,10 @@ import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.spi.queue.TaskEventMessage;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.spi.queue.TaskEventQueue.PayloadKeys;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +41,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 class TaskEventProcessorTest {
 
@@ -52,11 +57,13 @@ class TaskEventProcessorTest {
   void setUp() {
     ReflectionTestUtils.setField(processor, "taskEventQueue", queue);
     ReflectionTestUtils.setField(processor, "jobRepository", jobs);
+    ReflectionTestUtils.setField(
+        processor, "transactions", TransactionOperations.withoutTransaction());
     job.setId(UUID.randomUUID());
     job.setJobType(JobType.VM_START);
     job.setTargetEntityType(EntityType.VM);
     job.setTargetEntityId(UUID.randomUUID());
-    when(jobs.findById(job.getId())).thenReturn(Optional.of(job));
+    when(jobs.findByIdForUpdate(job.getId())).thenReturn(Optional.of(job));
   }
 
   @Test
@@ -90,17 +97,84 @@ class TaskEventProcessorTest {
     assertEquals(ENDED.toString(), done.getCompletedAt());
   }
 
+  @Test
+  void heartbeatUpdatesProgressAndStepOfARunningJob() {
+    process(
+        event(TaskEventTypes.STARTED, STARTED),
+        event(
+            TaskEventTypes.HEARTBEAT,
+            STARTED,
+            Map.of(PayloadKeys.PROGRESS_PERCENTAGE, 40, PayloadKeys.CURRENT_STEP, "Uploading")));
+
+    assertEquals(40, job.getProgressPercentage());
+    assertEquals("Uploading", job.getCurrentStep());
+    assertNotNull(job.getLastHeartbeatAt());
+  }
+
+  @Test
+  void jobThatSendsNoHeartbeatsIsNotWatchedForThem() {
+    process(event(TaskEventTypes.STARTED, STARTED));
+
+    assertNull(job.getLastHeartbeatAt());
+  }
+
+  @Test
+  void cancelledJobStaysCancelledWhateverTheWorkerReportsLater() {
+    process(event(TaskEventTypes.STARTED, STARTED));
+    job.setStatus(JobStatus.CANCELLED);
+
+    process(event(TaskEventTypes.HEARTBEAT, ENDED), event(TaskEventTypes.COMPLETED, ENDED));
+
+    assertEquals(JobStatus.CANCELLED, job.getStatus());
+  }
+
+  @Test
+  void workerThatStopsForACancelRequestMarksTheJobCancelled() {
+    process(event(TaskEventTypes.STARTED, STARTED), event(TaskEventTypes.CANCELLED, ENDED));
+
+    assertEquals(JobStatus.CANCELLED, job.getStatus());
+    assertEquals(ENDED, job.getCompletedAt());
+  }
+
+  @Test
+  void retriedCommandRevivesItsFailedJobAndStoresTheResult() {
+    job.setStatus(JobStatus.FAILED);
+    job.setCompletedAt(STARTED.minusSeconds(60));
+    job.setErrorMessage("Task stalled");
+
+    process(event(TaskEventTypes.STARTED, STARTED));
+    assertEquals(JobStatus.RUNNING, job.getStatus());
+    assertNull(job.getErrorMessage());
+
+    process(event(TaskEventTypes.COMPLETED, ENDED, Map.of(PayloadKeys.RESULT, "{}")));
+    assertEquals(JobStatus.COMPLETED, job.getStatus());
+    assertEquals("{}", job.getResult());
+  }
+
+  @Test
+  void lateStartedEventDoesNotReviveAFailedJob() {
+    process(event(TaskEventTypes.FAILED, ENDED), event(TaskEventTypes.STARTED, STARTED));
+
+    assertEquals(JobStatus.FAILED, job.getStatus());
+  }
+
   private void process(TaskEventMessage... events) {
     when(queue.pollTaskEvents(anyInt())).thenReturn(List.of(events));
     processor.processTaskEvents();
   }
 
   private TaskEventMessage event(String type, Instant at) {
+    return event(type, at, Map.of());
+  }
+
+  private TaskEventMessage event(String type, Instant at, Map<String, Object> details) {
+    Map<String, Object> payload = new HashMap<>(details);
+    payload.put(PayloadKeys.JOB_ID, job.getId().toString());
     return TaskEventMessage.builder()
         .id(UUID.randomUUID())
         .taskId(UUID.randomUUID())
         .eventType(type)
-        .payload(Map.of("jobId", job.getId().toString()))
+        .payload(payload)
         .createdAt(at)
         .build();
   }

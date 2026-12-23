@@ -309,7 +309,7 @@ public class TaskOrchestrationService {
   public JobEntity cancelTask(UUID taskId, String reason) {
     JobEntity task =
         jobRepository
-            .findById(taskId)
+            .findByIdForUpdate(taskId)
             .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
 
     if (task.getStatus() == JobStatus.COMPLETED || task.getStatus() == JobStatus.FAILED) {

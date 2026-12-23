@@ -120,7 +120,7 @@ public class JobService {
   public JobResponse cancelJob(UUID jobId, String reason) {
     JobEntity job =
         jobRepository
-            .findById(jobId)
+            .findByIdForUpdate(jobId)
             .orElseThrow(() -> new IllegalArgumentException("Job not found: " + jobId));
 
     if (job.getStatus() == JobStatus.COMPLETED

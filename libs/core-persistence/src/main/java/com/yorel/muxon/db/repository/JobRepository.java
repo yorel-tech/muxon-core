@@ -19,12 +19,15 @@ import com.yorel.muxon.api.enums.EntityType;
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.db.model.JobEntity;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -41,6 +44,11 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
           + "(SELECT l.id FROM ContentLibraryEntity l WHERE l.tenantId = :tenantId) "
           + "OR j.targetEntityId IN (SELECT i.id FROM ContentItemEntity i WHERE i.libraryId IN "
           + "(SELECT cl.id FROM ContentLibraryEntity cl WHERE cl.tenantId = :tenantId)))";
+
+  /** Find a job and lock its row, so that a status change cannot overwrite a concurrent one */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT j FROM JobEntity j WHERE j.id = :id")
+  Optional<JobEntity> findByIdForUpdate(@Param("id") UUID id);
 
   /** Find jobs on a tenant's resources */
   @Query("SELECT j FROM JobEntity j WHERE " + TARGET_BELONGS_TO_TENANT)
