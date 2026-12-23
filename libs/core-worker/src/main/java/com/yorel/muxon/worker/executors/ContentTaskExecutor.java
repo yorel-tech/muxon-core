@@ -20,11 +20,13 @@ import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.ContentItemDistributionEntity;
 import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
 import com.yorel.muxon.db.repository.ContentItemDistributionRepository;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
+import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.ProviderStorageRepository;
 import com.yorel.muxon.providers.proxmox.ProxmoxStorageUploader;
@@ -33,6 +35,7 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.spi.queue.ProviderQueueMetadataKeys;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -43,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,6 +71,7 @@ public class ContentTaskExecutor {
   @Autowired private ContentItemDistributionRepository contentItemDistributionRepository;
   @Autowired private EntityEventQueue entityEventQueue;
   @Autowired private JobRepository jobRepository;
+  @Autowired private NodeRepository nodeRepository;
 
   @Transactional
   public void execute(CommandMessage entry) {
@@ -241,49 +246,34 @@ public class ContentTaskExecutor {
           continue;
         }
 
-        if (skipProxmoxVmTemplateMetadataUpload(item.getContentType(), leaf)) {
-          if (logger.isInfoEnabled()) {
-            logger.info(
-                "Skipping Proxmox upload for VM template metadata file (not accepted as import): contentItemId={}, leaf={}, path={}",
-                item.getId(),
-                leaf,
-                src);
-          }
-          done++;
-          int progressPercent = n == 0 ? 100 : (done * 100 / n);
-          publishDistributionItemUpdated(
-              distributionId,
-              entry.id(),
-              item.getId(),
-              "READY",
-              sizeBytes,
-              true,
-              null,
-              progressPercent);
-          continue;
-        }
-
+        List<Path> uploads = filesToUpload(item.getContentType(), src);
         for (ProviderStorageEntity ps : poolEntities) {
           String storagePoolId = ps.getExternalId().trim();
-          String nodeName = ps.getNodeId();
-          String proxmoxContent =
-              ProxmoxStorageUploader.resolveProxmoxContentTypeForItem(item.getContentType(), leaf);
-          ensureStorageAcceptsProxmoxContent(ps, proxmoxContent);
-          String uploadName =
-              ProxmoxStorageUploader.encodeMuxonUploadFilename(libraryId, item.getId(), leaf);
-          String upid =
-              proxmoxStorageUploader.upload(
-                  entity.getEndpoint(),
-                  session,
-                  nodeName,
-                  storagePoolId,
-                  proxmoxContent,
-                  uploadName,
-                  src,
-                  item.getContentType());
-          proxmoxStorageUploader.waitForTask(
-              entity.getEndpoint(), session, nodeName, upid, execTimeoutSec);
-          uploadCount++;
+          for (String nodeName : nodesHolding(providerId, ps)) {
+            for (Path file : uploads) {
+              String fileName = file.getFileName().toString();
+              String proxmoxContent =
+                  ProxmoxStorageUploader.resolveProxmoxContentTypeForItem(
+                      item.getContentType(), fileName);
+              ensureStorageAcceptsProxmoxContent(ps, proxmoxContent);
+              String uploadName =
+                  ProxmoxStorageUploader.encodeMuxonUploadFilename(
+                      libraryId, item.getId(), fileName);
+              String upid =
+                  proxmoxStorageUploader.upload(
+                      entity.getEndpoint(),
+                      session,
+                      nodeName,
+                      storagePoolId,
+                      proxmoxContent,
+                      uploadName,
+                      file,
+                      item.getContentType());
+              proxmoxStorageUploader.waitForTask(
+                  entity.getEndpoint(), session, nodeName, upid, execTimeoutSec);
+              uploadCount++;
+            }
+          }
         }
 
         done++;
@@ -420,15 +410,48 @@ public class ContentTaskExecutor {
     }
   }
 
-  private static boolean skipProxmoxVmTemplateMetadataUpload(
-      String catalogContentType, String leafFilename) {
-    if (catalogContentType == null || leafFilename == null) {
-      return false;
+  /**
+   * A VM template is a directory: its catalog file is {@code template.json}, which Proxmox cannot
+   * import, and the disks to upload are in {@code disks/} beside it.
+   */
+  static List<Path> filesToUpload(String catalogContentType, Path artifact) throws IOException {
+    if (!"vm_template".equalsIgnoreCase(catalogContentType)
+        || !"template.json".equalsIgnoreCase(artifact.getFileName().toString())) {
+      return List.of(artifact);
     }
-    if (!"vm_template".equalsIgnoreCase(catalogContentType.trim())) {
-      return false;
+    Path disks = artifact.resolveSibling("disks");
+    if (!Files.isDirectory(disks)) {
+      throw new IOException("VM template has no disks directory: " + disks);
     }
-    return "template.json".equalsIgnoreCase(leafFilename.trim());
+    try (Stream<Path> files = Files.list(disks)) {
+      List<Path> found =
+          files.filter(f -> f.getFileName().toString().endsWith(".qcow2")).sorted().toList();
+      if (found.isEmpty()) {
+        throw new IOException("VM template has no disk images in " + disks);
+      }
+      return found;
+    }
+  }
+
+  /**
+   * Nodes that need their own copy. Storage that is not shared (such as {@code local}) is a
+   * separate directory on every node, and a VM can only import from the node it is created on.
+   */
+  private List<String> nodesHolding(UUID providerId, ProviderStorageEntity pool) {
+    boolean shared =
+        pool.getCapabilities() != null && Boolean.TRUE.equals(pool.getCapabilities().get("shared"));
+    if (!shared) {
+      List<String> nodes =
+          nodeRepository.findByProviderId(providerId).stream()
+              .map(NodeEntity::getExternalId)
+              .filter(name -> name != null && !name.isBlank())
+              .sorted()
+              .toList();
+      if (!nodes.isEmpty()) {
+        return nodes;
+      }
+    }
+    return List.of(pool.getNodeId());
   }
 
   private void markContentDatacenterReplicateJobRunning(UUID jobId) {

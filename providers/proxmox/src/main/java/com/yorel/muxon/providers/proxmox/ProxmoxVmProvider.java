@@ -660,16 +660,17 @@ public class ProxmoxVmProvider implements VmProvider {
     return builder.build();
   }
 
+  /** Size of a new empty disk until the requested size reaches this provider. */
+  private static final int EMPTY_DISK_GIB = 32;
+
   private String buildDiskConfig(
       String diskStoragePool, String importSourceStorage, String importFromPath) {
     String normalizedDisk = diskStoragePool != null ? diskStoragePool.toLowerCase(Locale.ROOT) : "";
-    String base;
-    if (normalizedDisk.contains("lvm")) {
-      // 0 = size follows source image (matches Proxmox UI); import-from pulls from dir storage.
-      base = diskStoragePool + ":0,format=raw";
-    } else {
-      base = diskStoragePool + ":0,format=qcow2";
-    }
+    boolean imported = importFromPath != null && !importFromPath.isBlank();
+    // With import-from, 0 means "as large as the source image". A new, empty disk needs a size.
+    int sizeGib = imported ? 0 : EMPTY_DISK_GIB;
+    String format = normalizedDisk.contains("lvm") ? "raw" : "qcow2";
+    String base = diskStoragePool + ":" + sizeGib + ",format=" + format;
     if (importFromPath != null && !importFromPath.isBlank()) {
       String importVolId =
           resolveProxmoxImportFromVolumeId(importSourceStorage, importFromPath.trim());
@@ -685,8 +686,7 @@ public class ProxmoxVmProvider implements VmProvider {
    * #HARDCODED_PROXMOX_DIR_IMPORT_STORAGE}. Non-library paths use {@code importSourceStorage} from
    * context metadata (default: disk pool).
    */
-  private static String resolveProxmoxImportFromVolumeId(
-      String importSourceStorage, String pathOrVolid) {
+  static String resolveProxmoxImportFromVolumeId(String importSourceStorage, String pathOrVolid) {
     if (looksLikeProxmoxVolumeId(pathOrVolid)) {
       return pathOrVolid;
     }
@@ -725,7 +725,8 @@ public class ProxmoxVmProvider implements VmProvider {
     try {
       UUID libraryId = UUID.fromString(parts[0]);
       UUID itemId = UUID.fromString(parts[1]);
-      String leaf = parts[2];
+      // A template's disk is in disks/ under the item, but is uploaded under its file name.
+      String leaf = parts[2].substring(parts[2].lastIndexOf('/') + 1);
       String uploadName = ProxmoxStorageUploader.encodeMuxonUploadFilename(libraryId, itemId, leaf);
       return HARDCODED_PROXMOX_DIR_IMPORT_STORAGE + ":import/" + uploadName;
     } catch (IllegalArgumentException ignored) {
