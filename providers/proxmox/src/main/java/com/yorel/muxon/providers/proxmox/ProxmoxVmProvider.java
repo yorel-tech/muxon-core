@@ -616,6 +616,8 @@ public class ProxmoxVmProvider implements VmProvider {
             .ostype("l26")
             .onboot(true)
             .boot("order=scsi0;net0")
+            // The default LSI controller has no driver in current cloud images.
+            .scsihw("virtio-scsi-pci")
             .scsi(0, diskConfig);
     List<ResolvedNicAttachment> nics = request.nicAttachments();
     if (nics == null || nics.isEmpty()) {
