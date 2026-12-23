@@ -163,7 +163,9 @@ public class UsersService {
 
     List<OidcUserInfo> oidcUsers =
         oidcUserService.getUsers(
-            oidcMetadata.getIssuerUri(), oidcMetadata.getClientId(), decryptedClientSecret);
+            oidcMetadata.resolveServerIssuerUri(),
+            oidcMetadata.getClientId(),
+            decryptedClientSecret);
 
     // Filter by query if provided
     List<OidcUserInfo> filteredUsers;
@@ -512,7 +514,7 @@ public class UsersService {
     OidcUserInfo userInfo =
         oidcUserService.getUserByExternalId(
             externalId,
-            oidcMetadata.getIssuerUri(),
+            oidcMetadata.resolveServerIssuerUri(),
             oidcMetadata.getClientId(),
             decryptedClientSecret);
 

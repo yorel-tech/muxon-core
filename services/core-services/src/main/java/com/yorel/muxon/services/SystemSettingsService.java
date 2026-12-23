@@ -401,7 +401,13 @@ public class SystemSettingsService {
     }
 
     if (settings.getIssuerUrl() != null) {
-      metadata.setIssuerUri(settings.getIssuerUrl().toString());
+      String issuerUri = settings.getIssuerUrl().toString();
+      if (!issuerUri.equals(metadata.getIssuerUri())) {
+        // Both were derived from the previous provider; discovery finds the new one's keys.
+        metadata.setBackchannelIssuerUri(null);
+        metadata.setJwkSetUri(null);
+      }
+      metadata.setIssuerUri(issuerUri);
     }
     if (settings.getClientId() != null) {
       metadata.setClientId(settings.getClientId());
