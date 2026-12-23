@@ -62,6 +62,8 @@ public class TenantDatacenterGrantService {
   private com.yorel.muxon.services.storage.StorageClassValidationService
       storageClassValidationService;
 
+  @Autowired private TenantQuotaService tenantQuotaService;
+
   @Autowired private ObjectMapper objectMapper;
 
   public TenantDatacenterGrant createTenantDatacenterGrant(
@@ -335,13 +337,24 @@ public class TenantDatacenterGrantService {
     java.util.Map<String, Long> limits =
         storageClassValidationService.getStorageClassLimits(tenantId, datacenterId);
     java.util.Map<String, StorageUsage> result = new java.util.HashMap<>();
+    if (limits.isEmpty()) {
+      return result;
+    }
+    UUID grantId =
+        grantRepository
+            .findByTenant_IdAndDatacenter_Id(tenantId, datacenterId)
+            .orElseThrow(() -> new EntityNotFoundException("Tenant datacenter grant not found"))
+            .getId();
+    Map<String, Long> usedMbByClass = tenantQuotaService.getUsage(grantId).storageMbByClass();
 
     for (java.util.Map.Entry<String, Long> entry : limits.entrySet()) {
+      long limitGb = entry.getValue();
+      double usedGb = usedMbByClass.getOrDefault(entry.getKey(), 0L) / 1024.0;
       StorageUsage usage = new StorageUsage();
       usage.setStorageClass(entry.getKey());
-      usage.setUsedGb(0L);
-      usage.setLimitGb(entry.getValue());
-      usage.setUtilizationPercent(0.0);
+      usage.setUsedGb((long) Math.ceil(usedGb));
+      usage.setLimitGb(limitGb);
+      usage.setUtilizationPercent(limitGb > 0 ? usedGb * 100.0 / limitGb : 0.0);
       result.put(entry.getKey(), usage);
     }
 
