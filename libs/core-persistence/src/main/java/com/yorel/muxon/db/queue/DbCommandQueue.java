@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.db.queue;
 
+import com.yorel.muxon.api.enums.QueueCategory;
 import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.QueueEntryEntity;
@@ -61,6 +62,7 @@ public class DbCommandQueue implements CommandQueue {
     List<QueueEntryEntity> entries =
         repository.findPendingByEntityTypeForUpdate(
             com.yorel.muxon.api.enums.EntityType.valueOf(entityType.name()),
+            QueueCategory.COMMAND,
             QueueStatus.PENDING,
             PageRequest.of(0, limit));
     Instant now = Instant.now();
