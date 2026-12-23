@@ -61,6 +61,8 @@ public class VmEntityEventHandler {
           vm.setStartedAt(Instant.now());
           String extId = (String) event.payload().get("external_id");
           if (extId != null) vm.setExternalId(extId);
+          Object nodeId = event.payload().get("node_id");
+          if (nodeId != null) vm.setNodeId(UUID.fromString(nodeId.toString()));
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());

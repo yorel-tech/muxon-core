@@ -86,14 +86,16 @@ public interface QueueEntryRepository extends JpaRepository<QueueEntryEntity, UU
       @Param("limit") int limit);
 
   /**
-   * Find pending entries by entity type and lock for update (claim). Caller must set status to
-   * PROCESSING and save.
+   * Find pending commands by entity type and lock for update (claim). Caller must set status to
+   * PROCESSING and save. Events about the same entity types share the table and are left for their
+   * own consumers.
    */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
-      "SELECT q FROM QueueEntryEntity q WHERE q.entityType = :entityType AND q.status = :status ORDER BY q.createdAt ASC")
+      "SELECT q FROM QueueEntryEntity q WHERE q.entityType = :entityType AND q.queueCategory = :category AND q.status = :status ORDER BY q.createdAt ASC")
   List<QueueEntryEntity> findPendingByEntityTypeForUpdate(
-      @Param("entityType") EntityType entityType,
+      @Param("entityType") com.yorel.muxon.api.enums.EntityType entityType,
+      @Param("category") QueueCategory category,
       @Param("status") QueueStatus status,
       Pageable pageable);
 

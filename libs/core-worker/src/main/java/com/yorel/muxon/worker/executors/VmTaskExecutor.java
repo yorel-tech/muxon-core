@@ -138,6 +138,9 @@ public class VmTaskExecutor {
 
   @Autowired private ObjectMapper objectMapper;
 
+  @Autowired(required = false)
+  private com.yorel.muxon.db.repository.NodeRepository nodeRepository;
+
   /** Base directory for seed ISO artifacts; e.g. /var/lib/muxon/seeds */
   @Value("${muxon.customization.seed-storage-path:/var/lib/muxon/seeds}")
   private String seedStoragePath;
@@ -342,6 +345,7 @@ public class VmTaskExecutor {
         VmCreationRequest.builder()
             .vmId(vmId)
             .spec(specJson)
+            .metadata(vm.getName() == null ? Map.of() : Map.of("name", vm.getName()))
             .providerContext(createContext)
             .correlationId(requestId)
             .sourceImagePath(sourceImagePath)
@@ -380,6 +384,8 @@ public class VmTaskExecutor {
         if (result.vmInfo().hostname() != null) payload.put("hostname", result.vmInfo().hostname());
       }
       if (provider.id() != null) payload.put("provider_id", provider.id());
+      UUID nodeId = placedNodeId(createContext, result);
+      if (nodeId != null) payload.put("node_id", nodeId.toString());
       if (customizationSeed != null) {
         payload.put("customizationSeedPath", customizationSeed.isoPath());
       }
@@ -1235,6 +1241,23 @@ public class VmTaskExecutor {
     } catch (RuntimeException e) {
       throw new IllegalArgumentException("VM spec JSON is not usable: " + e.getMessage(), e);
     }
+  }
+
+  /** The Muxon node matching the hypervisor node the provider reports, or null. */
+  private UUID placedNodeId(ProviderContext context, VmCreationResult result) {
+    Map<String, Object> meta = context.getMetadata();
+    Object providerId = meta == null ? null : meta.get("providerId");
+    Object node =
+        result.vmInfo() == null || result.vmInfo().metadata() == null
+            ? null
+            : result.vmInfo().metadata().get("node");
+    if (nodeRepository == null || providerId == null || node == null) {
+      return null;
+    }
+    return nodeRepository
+        .findByProvider_IdAndExternalId(UUID.fromString(providerId.toString()), node.toString())
+        .map(n -> n.getId())
+        .orElse(null);
   }
 
   private static String selectedNode(ProviderContext context) {

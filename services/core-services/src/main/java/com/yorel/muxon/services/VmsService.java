@@ -152,6 +152,9 @@ public class VmsService {
 
   @Autowired private CustomizationSecretService customizationSecretService;
 
+  @Autowired(required = false)
+  private com.yorel.muxon.db.repository.NodeRepository nodeRepository;
+
   @Autowired private SystemSettingsRepository systemSettingsRepository;
 
   @Autowired private MuxonConsoleProperties muxonConsoleProperties;
@@ -1054,6 +1057,9 @@ public class VmsService {
     vm.setSpec(null);
     vm.setProviderId(entity.getProviderId());
     vm.setNodeId(entity.getNodeId());
+    if (entity.getNodeId() != null && nodeRepository != null) {
+      nodeRepository.findById(entity.getNodeId()).ifPresent(n -> vm.setNodeName(n.getName()));
+    }
     vm.setExternalId(entity.getExternalId());
     vm.setContentItemId(entity.getContentItemId());
     if (entity.getAttachedIsoItemIds() != null && !entity.getAttachedIsoItemIds().isEmpty()) {
