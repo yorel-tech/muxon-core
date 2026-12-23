@@ -120,9 +120,8 @@ public class AuthorizationServiceImpl implements AuthorizationService {
   }
 
   /**
-   * A role bound to a service account in a tenant counts only on that tenant's paths. Endpoints
-   * outside a tenant path (jobs, platform content libraries, compute profiles) are not limited to
-   * one tenant's data.
+   * A role bound to a service account in a tenant counts only on that tenant's paths, also where
+   * {@link com.yorel.muxon.auth.AllowsTenantRoles} admits the tenant roles of users.
    */
   private static boolean isServiceAccountTenantBinding(UserRoleBindingViewEntity b) {
     return RoleBindingSubjectType.SERVICE_ACCOUNT.name().equalsIgnoreCase(b.getSubjectType())
@@ -146,19 +145,28 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     if (actionScope == null || !permissionRegistry.isAvailable(action)) {
       return false; // unknown or unavailable actions are always denied
     }
-    // A system-scoped action is granted only by system-scoped role bindings, never by a role
-    // bound to a tenant. Tenant-scoped actions checked outside a tenant path (for example
-    // /api/v1/jobs) consider every binding of a user, but not a service account's tenant bindings.
-    List<String> perms =
-        actionScope == Permission.Scope.SYSTEM
-            ? getSystemBindingActions(user)
-            : getCachedPermissions(user);
-    return perms.stream().anyMatch(p -> matchesPermissionPattern(p, action));
+    // A role bound to one tenant never counts here: nothing says the resource is in that tenant.
+    // System-scoped actions also exclude roles bound to all tenants.
+    boolean allTenantRolesCount = actionScope != Permission.Scope.SYSTEM;
+    return getPlatformBindingActions(user, allTenantRolesCount).stream()
+        .anyMatch(p -> matchesPermissionPattern(p, action));
   }
 
-  private List<String> getSystemBindingActions(UserPrincipal user) {
+  @Override
+  public boolean isAllowedInAnyTenant(UserPrincipal user, String action) {
+    if (permissionRegistry.scopeOf(action).orElse(null) == Permission.Scope.SYSTEM) {
+      return isAllowed(user, action, Scope.SYSTEM, null);
+    }
+    return permissionRegistry.isAvailable(action)
+        && getCachedPermissions(user).stream().anyMatch(p -> matchesPermissionPattern(p, action));
+  }
+
+  private List<String> getPlatformBindingActions(UserPrincipal user, boolean allTenantRolesCount) {
     return userRoleRepo.findByExternalId(user.id()).stream()
-        .filter(b -> "SYSTEM".equalsIgnoreCase(b.getScopeType()))
+        .filter(
+            b ->
+                "SYSTEM".equalsIgnoreCase(b.getScopeType())
+                    || (allTenantRolesCount && "TENANT_GLOBAL".equalsIgnoreCase(b.getScopeType())))
         .map(UserRoleBindingViewEntity::getRoleName)
         .filter(Objects::nonNull)
         .flatMap(rn -> roleRegistry.getActionsForRole(rn).stream())
