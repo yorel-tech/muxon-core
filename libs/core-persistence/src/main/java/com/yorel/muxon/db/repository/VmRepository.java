@@ -17,11 +17,13 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -81,6 +83,34 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
 
   /** Count VMs by tenant datacenter grant */
   long countByTenantDatacenterGrantId(UUID tenantDatacenterGrantId);
+
+  /**
+   * Specs of the VMs that count against a grant's limits: all except deleted VMs and VMs that
+   * failed before the provider created anything ({@code ERROR} with no external ID).
+   */
+  default List<String> findSpecsCountedAgainstGrant(UUID grantId) {
+    return findSpecsCountedAgainstGrant(grantId, VmStatus.DELETED, VmStatus.ERROR);
+  }
+
+  // Statuses are parameters because Hibernate casts enum literals to a type named after the Java
+  // class (VmStatus), which does not match the vm_status type in the schema.
+  @Query(
+      "SELECT v.spec FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+          + "AND v.status <> :deleted AND NOT (v.status = :error AND v.externalId IS NULL)")
+  List<String> findSpecsCountedAgainstGrant(
+      @Param("grantId") UUID grantId,
+      @Param("deleted") VmStatus deleted,
+      @Param("error") VmStatus error);
+
+  /** Marks a VM as failed if the orchestrator never picked up its create request. */
+  default int markCreateDispatchFailed(UUID vmId) {
+    return updateStatusIf(vmId, VmStatus.PENDING, VmStatus.ERROR);
+  }
+
+  @Modifying
+  @Query("UPDATE VmEntity v SET v.status = :next WHERE v.id = :vmId AND v.status = :expected")
+  int updateStatusIf(
+      @Param("vmId") UUID vmId, @Param("expected") VmStatus expected, @Param("next") VmStatus next);
 
   /** Count VMs by provider */
   long countByProviderId(UUID providerId);

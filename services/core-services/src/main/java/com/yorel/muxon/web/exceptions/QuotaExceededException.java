@@ -1,0 +1,39 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.web.exceptions;
+
+import java.util.Map;
+
+/**
+ * A request would take a tenant past a limit on its datacenter grant. Mapped to HTTP 422 with one
+ * detail entry per exceeded limit.
+ */
+public class QuotaExceededException extends RuntimeException {
+
+  private final Map<String, String> violations;
+
+  /**
+   * @param violations exceeded limit name (for example {@code maxCpus}) to a readable explanation
+   */
+  public QuotaExceededException(Map<String, String> violations) {
+    super("Tenant limit exceeded: " + String.join("; ", violations.values()));
+    this.violations = violations;
+  }
+
+  public Map<String, String> getViolations() {
+    return violations;
+  }
+}
