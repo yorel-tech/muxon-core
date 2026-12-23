@@ -17,6 +17,7 @@ package com.yorel.muxon.worker;
 
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.executors.ContentTaskExecutor;
 import com.yorel.muxon.worker.executors.NetworkTaskExecutor;
 import com.yorel.muxon.worker.executors.ProviderTaskExecutor;
@@ -53,6 +54,12 @@ public class TaskRouter {
     EntityType type = command.entityType();
     if (type == null) {
       log.warn("Cannot route command {} (null entityType)", command.id());
+      return;
+    }
+
+    // Queued against the provider, but the content executor is the one that carries it out.
+    if (ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE.equals(command.queueType())) {
+      contentTaskExecutor.execute(command);
       return;
     }
 
