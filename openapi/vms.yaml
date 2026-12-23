@@ -34,7 +34,6 @@ components:
     VmSpec:
       type: object
       required:
-        - compute
         - storage
       properties:
         compute:
@@ -48,9 +47,9 @@ components:
 
     ComputeSpec:
       type: object
-      required:
-        - cpus
-        - memorySizeMb
+      description: >
+        Size of the VM. On create, any value left out is taken from the compute profile, then from
+        the template. A create that leaves the CPU count or memory unknown is rejected with 400.
       properties:
         cpus:
           type: integer
@@ -62,6 +61,12 @@ components:
           minimum: 512
           maximum: 1048576
           description: Memory size in MB
+        nestedVirtualization:
+          type: boolean
+          description: >
+            Let the VM run virtual machines of its own. The VM then sees the host's CPU model, so it
+            can only live-migrate between hosts with matching CPUs. The host must allow nested
+            virtualization. Off when not set here or by the compute profile.
 
     DiskSpec:
       type: object
@@ -574,6 +579,12 @@ components:
           type: string
           format: uuid
           description: Optional content item reference to materialize before deployment.
+        compute_profile_id:
+          type: string
+          format: uuid
+          description: >
+            Optional compute profile to take the size from. Values in spec.compute override the
+            profile. The size is copied, so later changes to the profile do not affect the VM.
         iso_content_item_ids:
           type: array
           items:

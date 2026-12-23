@@ -75,7 +75,7 @@ components:
           type: integer
           minimum: 1
           maximum: 128
-          description: Number of CPU cores
+          description: Number of CPU cores per socket. A VM gets cores x sockets x threads CPUs.
         sockets:
           type: integer
           minimum: 1
@@ -90,7 +90,9 @@ components:
           type: string
           enum: [EMULATED, HOST_PASSTHROUGH]
           default: EMULATED
-          description: CPU virtualization type
+          description: >
+            CPU virtualization type. HOST_PASSTHROUGH turns on nested virtualization for VMs created
+            from the profile.
 
     MemorySpec:
       type: object
@@ -311,6 +313,41 @@ components:
       bearerFormat: JWT
 
 paths:
+  /api/v1/tenants/{tenantId}/compute-profiles:
+    get:
+      tags:
+        - ComputeProfiles
+      summary: List compute profiles a tenant can use
+      description: >
+        Returns the system profiles, plus the profiles of the given datacenter grant when one is
+        given.
+      operationId: listTenantComputeProfiles
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: tenantDatacenterGrantId
+          in: query
+          description: Also include the profiles of this datacenter grant
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Compute profiles, smallest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ComputeProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/v1/compute-profiles:
     get:
       tags:

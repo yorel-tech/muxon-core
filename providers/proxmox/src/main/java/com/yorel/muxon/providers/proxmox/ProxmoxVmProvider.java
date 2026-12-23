@@ -30,6 +30,7 @@ import com.yorel.muxon.providers.ProviderError;
 import com.yorel.muxon.providers.Reference;
 import com.yorel.muxon.providers.ResourceLimits;
 import com.yorel.muxon.providers.ValidationResult;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmConsoleType;
@@ -37,6 +38,7 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
@@ -55,6 +57,7 @@ import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuStatus;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuVmVncProxy;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -150,6 +153,14 @@ public class ProxmoxVmProvider implements VmProvider {
                 .create(nextVmId, createOptions)
                 .waitForCompletion(client)
                 .execute();
+
+            if (hasSourceImage(request)) {
+              long diskMb = VmDiskSize.firstDiskMb(request.spec(), 0);
+              if (diskMb > 0) {
+                ProxmoxDiskResizer.connect(context.getClusterEndpoint(), context.getCredentials())
+                    .growTo(nodeName, nextVmId, "scsi0", diskMb);
+              }
+            }
 
             boolean autoStart = true;
 
@@ -596,7 +607,7 @@ public class ProxmoxVmProvider implements VmProvider {
     return endpoint.split(":")[0];
   }
 
-  private PveQemuCreateOptions buildQemuCreateOptions(
+  PveQemuCreateOptions buildQemuCreateOptions(
       VmCreationRequest request, ProxmoxProviderContext context) {
     Map<String, Object> md = context.getMetadata();
     Object storage = md != null ? md.get("storagePool") : null;
@@ -606,13 +617,13 @@ public class ProxmoxVmProvider implements VmProvider {
         importSrc != null && !importSrc.toString().isBlank()
             ? importSrc.toString().trim()
             : diskStoragePool;
-    String diskConfig =
-        buildDiskConfig(diskStoragePool, importSourcePool, request.sourceImagePath());
+    String diskConfig = buildDiskConfig(diskStoragePool, importSourcePool, request);
+    VmComputeSize size = VmComputeSize.fromSpec(request.spec());
     var builder =
         PveQemuCreateOptions.builder()
             .name("vm-" + request.vmId().toString().substring(0, 8))
-            .memory(2048)
-            .cores(2)
+            .memory(size.memoryMb())
+            .cores(size.cpus())
             .ostype("l26")
             .onboot(true)
             .boot("order=scsi0;net0")
@@ -638,6 +649,10 @@ public class ProxmoxVmProvider implements VmProvider {
         builder = builder.net(i, devices.get(i));
       }
     }
+    if (size.nestedVirtualization()) {
+      // Only the host CPU type passes on the virtualization extensions a nested hypervisor needs.
+      builder = builder.cpu("host");
+    }
     // Enable QEMU guest agent when requested (always needed with customization)
     if (request.enableGuestAgent() || request.customizationSeed() != null) {
       builder = builder.agent(true);
@@ -662,18 +677,28 @@ public class ProxmoxVmProvider implements VmProvider {
     return builder.build();
   }
 
-  /** Size of a new empty disk until the requested size reaches this provider. */
-  private static final int EMPTY_DISK_GIB = 32;
+  /** Size of a new empty disk when the VM's spec does not give one. */
+  private static final long DEFAULT_EMPTY_DISK_MB = 32 * 1024L;
+
+  private static boolean hasSourceImage(VmCreationRequest request) {
+    return request.sourceImagePath() != null && !request.sourceImagePath().isBlank();
+  }
 
   private String buildDiskConfig(
-      String diskStoragePool, String importSourceStorage, String importFromPath) {
+      String diskStoragePool, String importSourceStorage, VmCreationRequest request) {
     String normalizedDisk = diskStoragePool != null ? diskStoragePool.toLowerCase(Locale.ROOT) : "";
-    boolean imported = importFromPath != null && !importFromPath.isBlank();
-    // With import-from, 0 means "as large as the source image". A new, empty disk needs a size.
-    int sizeGib = imported ? 0 : EMPTY_DISK_GIB;
+    String importFromPath = request.sourceImagePath();
+    // With import-from, 0 means "as large as the source image"; createVm grows the disk afterwards.
+    // The size is in GiB and may have decimals.
+    String sizeGib =
+        hasSourceImage(request)
+            ? "0"
+            : BigDecimal.valueOf(VmDiskSize.firstDiskMb(request.spec(), DEFAULT_EMPTY_DISK_MB))
+                .divide(BigDecimal.valueOf(1024))
+                .toPlainString();
     String format = normalizedDisk.contains("lvm") ? "raw" : "qcow2";
     String base = diskStoragePool + ":" + sizeGib + ",format=" + format;
-    if (importFromPath != null && !importFromPath.isBlank()) {
+    if (hasSourceImage(request)) {
       String importVolId =
           resolveProxmoxImportFromVolumeId(importSourceStorage, importFromPath.trim());
       return base + ",import-from=" + importVolId;
