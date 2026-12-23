@@ -18,6 +18,7 @@ package com.yorel.muxon.db.repository;
 import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.api.enums.RoleScopeType;
 import com.yorel.muxon.db.model.RoleBindingEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -32,6 +33,9 @@ public interface RoleBindingRepository
 
   List<RoleBindingEntity> findBySubjectTypeAndSubjectId(
       RoleBindingSubjectType subjectType, String subjectId);
+
+  List<RoleBindingEntity> findBySubjectTypeInAndSubjectId(
+      Collection<RoleBindingSubjectType> subjectTypes, String subjectId);
 
   List<RoleBindingEntity> findByRoleNameAndScopeTypeAndScopeId(
       String roleName, RoleScopeType scopeType, UUID scopeId);
