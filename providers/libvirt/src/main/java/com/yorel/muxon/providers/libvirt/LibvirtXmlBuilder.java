@@ -31,7 +31,7 @@ import java.util.UUID;
 public class LibvirtXmlBuilder {
 
   /** Default disk size in GiB when not specified in spec. */
-  static final long DEFAULT_DISK_CAPACITY_GIB = 10L;
+  static final long DEFAULT_DISK_CAPACITY_MIB = 10 * 1024L;
 
   /**
    * Builds complete Libvirt domain XML for VM creation.
@@ -231,16 +231,16 @@ public class LibvirtXmlBuilder {
    * Builds storage volume XML for creating a qcow2 disk in a libvirt storage pool.
    *
    * @param volumeName Name of the volume (e.g. vm-{uuid}.qcow2)
-   * @param capacityGib Capacity in GiB
+   * @param capacityMib Capacity in MiB
    * @return Volume XML for storageVolCreateXML
    */
-  public static String buildVolumeXml(String volumeName, long capacityGib) {
+  public static String buildVolumeXml(String volumeName, long capacityMib) {
     return "<volume>\n"
         + "  <name>"
         + escapeXmlText(volumeName)
         + "</name>\n"
-        + "  <capacity unit='GiB'>"
-        + capacityGib
+        + "  <capacity unit='MiB'>"
+        + capacityMib
         + "</capacity>\n"
         + "  <target><format type='qcow2'/></target>\n"
         + "</volume>";

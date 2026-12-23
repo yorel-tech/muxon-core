@@ -35,6 +35,7 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
@@ -47,8 +48,8 @@ import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.DataInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -278,7 +279,7 @@ public class LibvirtVmProvider implements VmProvider {
    *
    * @param connection Active libvirt connection
    * @param vmId VM UUID
-   * @param spec VM spec (disk size could be parsed from here in the future)
+   * @param spec VM spec, which gives the disk size
    * @return Absolute path to the created volume, or null on failure
    */
   private String createDiskVolume(Connect connection, UUID vmId, String spec) {
@@ -290,9 +291,8 @@ public class LibvirtVmProvider implements VmProvider {
         pool.create(0);
       }
       String volName = "vm-" + vmId + ".qcow2";
-      long capacityGib = LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_GIB;
-      // TODO: parse spec JSON for disk size when needed
-      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityGib);
+      long capacityMib = VmDiskSize.firstDiskMb(spec, LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_MIB);
+      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib);
       vol = pool.storageVolCreateXML(volXml, 0);
       String path = vol.getPath();
       logger.debug("Created disk volume {} for VM {} at {}", volName, vmId, path);
@@ -332,13 +332,13 @@ public class LibvirtVmProvider implements VmProvider {
       String poolPath = poolTargetPath(pool);
       String backing = resolveStoragePath(poolPath, templatePath);
       String volName = "vm-" + vmId + ".qcow2";
-      long capacityGib = LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_GIB;
-      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityGib);
+      long capacityMib = VmDiskSize.firstDiskMb(spec, LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_MIB);
+      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib);
       StorageVol vol = pool.storageVolCreateXML(volXml, 0);
       String destPath = vol.getPath();
       vol.free();
       vol = null;
-      if (!runQemuImgCreateBacking(backing, destPath)) {
+      if (!runQemuImgCreateBacking(backing, destPath, VmDiskSize.firstDiskMb(spec, 0))) {
         try {
           pool.storageVolLookupByName(volName).delete(0);
         } catch (LibvirtException ignored) {
@@ -385,26 +385,50 @@ public class LibvirtVmProvider implements VmProvider {
     return base + "/" + p;
   }
 
-  private boolean runQemuImgCreateBacking(String backingFile, String newQcow2Path) {
+  /**
+   * Creates a disk on top of a template image. It is as large as the image, or as {@code sizeMb} if
+   * that is larger; a smaller disk would cut off the image.
+   */
+  static boolean runQemuImgCreateBacking(String backingFile, String newQcow2Path, long sizeMb) {
+    if (!runQemuImg("create", "-f", "qcow2", "-F", "qcow2", "-b", backingFile, newQcow2Path)) {
+      return false;
+    }
+    if (sizeMb <= 0) {
+      return true;
+    }
     try {
-      ProcessBuilder pb =
-          new ProcessBuilder(
-              "qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", backingFile, newQcow2Path);
-      pb.redirectErrorStream(true);
-      Process p = pb.start();
-      String output;
-      try (BufferedReader r =
-          new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-        output = r.lines().reduce("", (a, b) -> a.isEmpty() ? b : a + "\n" + b);
+      if (virtualSizeBytes(newQcow2Path) >= sizeMb * 1024 * 1024) {
+        return true;
       }
+    } catch (IOException e) {
+      logger.error("Cannot read the size of {}: {}", newQcow2Path, e.getMessage(), e);
+      return false;
+    }
+    return runQemuImg("resize", "-f", "qcow2", newQcow2Path, sizeMb + "M");
+  }
+
+  /** Virtual size from a qcow2 header: a big-endian 64-bit integer at offset 24. */
+  private static long virtualSizeBytes(String qcow2Path) throws IOException {
+    try (DataInputStream in = new DataInputStream(Files.newInputStream(Path.of(qcow2Path)))) {
+      in.skipNBytes(24);
+      return in.readLong();
+    }
+  }
+
+  private static boolean runQemuImg(String... args) {
+    List<String> command = new ArrayList<>(List.of("qemu-img"));
+    command.addAll(List.of(args));
+    try {
+      Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+      String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
       int code = p.waitFor();
       if (code != 0) {
-        logger.error("qemu-img create failed ({}): {}", code, output);
+        logger.error("qemu-img {} failed ({}): {}", args[0], code, output);
         return false;
       }
       return true;
     } catch (Exception e) {
-      logger.error("qemu-img create error: {}", e.getMessage(), e);
+      logger.error("qemu-img {} error: {}", args[0], e.getMessage(), e);
       return false;
     }
   }

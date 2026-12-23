@@ -44,7 +44,25 @@ class ProxmoxVmSizeTest {
     assertEquals("host", params.get("cpu"));
   }
 
+  @Test
+  void emptyDiskGetsTheRequestedSize() {
+    assertEquals(
+        "local-lvm:50.5,format=raw", createParams("{}", "[{\"sizeMb\":51712}]", null).get("scsi0"));
+    assertEquals("local-lvm:32,format=raw", createParams("{}", "[]", null).get("scsi0"));
+  }
+
+  @Test
+  void importedDiskStartsAtTheSizeOfItsImage() {
+    assertEquals(
+        "local-lvm:0,format=raw,import-from=local:import/disk.qcow2",
+        createParams("{}", "[{\"sizeMb\":51200}]", "local:import/disk.qcow2").get("scsi0"));
+  }
+
   private static Map<String, Object> createParams(String compute) {
+    return createParams(compute, "[]", null);
+  }
+
+  private static Map<String, Object> createParams(String compute, String disks, String image) {
     ProviderEntity provider = new ProviderEntity();
     provider.setId(UUID.randomUUID());
     provider.setEndpoint("https://pve.example.com:8006");
@@ -52,7 +70,8 @@ class ProxmoxVmSizeTest {
     VmCreationRequest request =
         VmCreationRequest.builder()
             .vmId(UUID.randomUUID())
-            .spec("{\"compute\":" + compute + "}")
+            .spec("{\"compute\":" + compute + ",\"storage\":{\"disks\":" + disks + "}}")
+            .sourceImagePath(image)
             .providerContext(context)
             .build();
 

@@ -37,13 +37,7 @@ public record VmComputeSize(int cpus, int memoryMb, boolean nestedVirtualization
    * @throws IllegalArgumentException if the spec is not JSON or its size is not positive
    */
   public static VmComputeSize fromSpec(String specJson) {
-    JsonNode compute;
-    try {
-      compute = JSON.readTree(specJson == null || specJson.isBlank() ? "{}" : specJson);
-    } catch (JacksonException e) {
-      throw new IllegalArgumentException("VM spec is not valid JSON: " + e.getMessage(), e);
-    }
-    compute = compute.path("compute");
+    JsonNode compute = readSpec(specJson).path("compute");
     int cpus = compute.path("cpus").asInt(DEFAULT_CPUS);
     int memoryMb = compute.path("memorySizeMb").asInt(DEFAULT_MEMORY_MB);
     if (cpus < 1 || memoryMb < 1) {
@@ -51,5 +45,13 @@ public record VmComputeSize(int cpus, int memoryMb, boolean nestedVirtualization
           "VM size must be positive: " + cpus + " CPUs, " + memoryMb + " MB");
     }
     return new VmComputeSize(cpus, memoryMb, compute.path("nestedVirtualization").asBoolean(false));
+  }
+
+  static JsonNode readSpec(String specJson) {
+    try {
+      return JSON.readTree(specJson == null || specJson.isBlank() ? "{}" : specJson);
+    } catch (JacksonException e) {
+      throw new IllegalArgumentException("VM spec is not valid JSON: " + e.getMessage(), e);
+    }
   }
 }
