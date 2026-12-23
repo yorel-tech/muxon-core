@@ -16,7 +16,11 @@
 package com.yorel.muxon.tests;
 
 import io.restassured.RestAssured;
+import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.testcontainers.containers.Container;
 
@@ -42,39 +46,58 @@ public abstract class BaseIntegrationTest {
    * @return the access token
    */
   protected static String getAccessToken(String username, String password) {
-    String tokenUrl = "http://keycloak:8085/realms/muxon-dev/protocol/openid-connect/token";
-    String[] command = {
-      "curl",
-      "-s",
-      "-X",
-      "POST",
-      tokenUrl,
-      "-H",
-      "Content-Type: " + RestConstants.CONTENT_TYPE_FORM_URLENCODED,
-      "-d",
-      "grant_type=" + RestConstants.GRANT_TYPE,
-      "-d",
-      "client_id=" + RestConstants.CLIENT_ID,
-      "-d",
-      "username=" + username,
-      "-d",
-      "password=" + password
-    };
+    return requestToken(
+        "muxon-dev",
+        "grant_type=" + RestConstants.GRANT_TYPE,
+        "client_id=" + RestConstants.CLIENT_ID,
+        "username=" + username,
+        "password=" + password);
+  }
 
-    Container.ExecResult result = null;
+  /**
+   * Request a token from Keycloak, for any realm and grant type.
+   *
+   * @param realm the realm to sign in to
+   * @param form the form fields as {@code name=value}
+   * @return the access token
+   */
+  protected static String requestToken(String realm, String... form) {
+    List<String> args = new ArrayList<>();
+    for (String field : form) {
+      args.add("--data-urlencode");
+      args.add(field);
+    }
+    args.add("/realms/" + realm + "/protocol/openid-connect/token");
+    String token = JsonPath.from(keycloak(args.toArray(String[]::new))).getString("access_token");
+    if (token == null) {
+      throw new IllegalStateException("Keycloak issued no token for realm " + realm);
+    }
+    return token;
+  }
+
+  /**
+   * Call Keycloak from inside the core-services container, so that the issuer in the tokens is the
+   * address core-services knows.
+   *
+   * @param args curl arguments, ending with the path
+   * @return the response body
+   */
+  protected static String keycloak(String... args) {
+    List<String> command = new ArrayList<>(List.of("curl", "-sS", "--fail-with-body"));
+    command.addAll(Arrays.asList(args).subList(0, args.length - 1));
+    command.add("http://keycloak:8085" + args[args.length - 1]);
+
+    Container.ExecResult result;
     try {
-      result = environment.getCoreServices().execInContainer(command);
+      result = environment.getCoreServices().execInContainer(command.toArray(String[]::new));
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
     if (result.getExitCode() != 0) {
-      throw new RuntimeException("Failed to get access token: " + result.getStderr());
+      throw new RuntimeException(
+          "Keycloak request failed: " + result.getStderr() + result.getStdout());
     }
-
-    String output = result.getStdout();
-    int start = output.indexOf("\"access_token\":\"") + 16;
-    int end = output.indexOf("\"", start);
-    return output.substring(start, end);
+    return result.getStdout();
   }
 
   /**

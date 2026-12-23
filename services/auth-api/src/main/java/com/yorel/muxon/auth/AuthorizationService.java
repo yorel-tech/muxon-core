@@ -18,7 +18,19 @@ package com.yorel.muxon.auth;
 import java.util.List;
 
 public interface AuthorizationService {
+  /**
+   * Check if the user has the given permission for the whole platform. Roles bound to a single
+   * tenant do not count.
+   */
   boolean isAllowed(UserPrincipal user, String action, Scope resourceScope, Object resource);
+
+  /**
+   * Check if the user has the given permission in at least one tenant, or for the whole platform.
+   * This does not say which tenant, so the caller must check the tenant that owns the resource.
+   */
+  default boolean isAllowedInAnyTenant(UserPrincipal user, String action) {
+    return isAllowed(user, action, Scope.SYSTEM, null);
+  }
 
   /**
    * Check if the user has the given permission within the specified tenant (only role bindings

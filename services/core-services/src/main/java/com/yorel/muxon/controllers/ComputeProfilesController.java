@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.ComputeProfile;
 import com.yorel.muxon.api.model.ComputeProfileCreate;
 import com.yorel.muxon.api.model.ComputeProfileList;
 import com.yorel.muxon.api.model.ComputeProfileUpdate;
+import com.yorel.muxon.auth.AllowsTenantRoles;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.ComputeProfileService;
@@ -39,6 +40,8 @@ import org.springframework.web.bind.annotation.RestController;
  * Controller for compute profile (VM spec template) operations. Extends BaseController to inherit
  * metadata handling.
  */
+// Profile paths name no tenant. ComputeProfileService checks the tenant that owns each profile.
+@AllowsTenantRoles
 @RestController
 public class ComputeProfilesController implements ComputeProfilesApi {
 
@@ -82,7 +85,7 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_READ)
   public ResponseEntity<List<ComputeProfile>> listTenantComputeProfiles(
       @NotNull @PathVariable("tenantId") UUID tenantId,
-      @RequestParam(value = "tenantDatacenterGrantId", required = false)
+      @Valid @RequestParam(value = "tenantDatacenterGrantId", required = false)
           UUID tenantDatacenterGrantId) {
     return ResponseEntity.ok(
         computeProfileService.listUsableProfiles(tenantId, tenantDatacenterGrantId));

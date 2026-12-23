@@ -22,6 +22,7 @@ import com.yorel.muxon.api.model.RoleBindingBulkCreate;
 import com.yorel.muxon.api.model.RoleBindingList;
 import com.yorel.muxon.api.model.RoleUpdateRequest;
 import com.yorel.muxon.api.model.UserList;
+import com.yorel.muxon.auth.AllowsTenantRoles;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.UsersService;
@@ -58,6 +59,8 @@ public class UsersController implements UsersApi {
 
   @Override
   @RequiresPermission(Permission.Actions.USER_READ)
+  // Tenant admins pick the user to add to their tenant from this list. It holds no tenant data.
+  @AllowsTenantRoles
   public ResponseEntity<OidcUserList> listIdpUsers(
       @PathVariable UUID idpId, Integer page, Integer perPage, String q) {
     OidcUserList result = usersService.listIdpUsers(idpId, page, perPage, q);
