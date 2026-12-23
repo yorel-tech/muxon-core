@@ -30,29 +30,18 @@ import com.yorel.muxon.db.repository.VolumeRepository;
 import com.yorel.muxon.services.storage.VolumeService;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.DockerClientFactory;
 
 /** Integration tests for volume provisioning with capability-based storage scheduler. */
 @SpringBootTest(classes = CoreServicesApplication.class)
 @ActiveProfiles("test")
 @Transactional
-public class VolumeProvisioningIntegrationTest {
-
-  @BeforeAll
-  static void requireDocker() {
-    if (!DockerClientFactory.instance().isDockerAvailable()) {
-      throw new TestAbortedException(
-          "Docker is not available; skipping SpringBootTest storage integration tests");
-    }
-  }
+public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBase {
 
   @Autowired private VolumeService volumeService;
 

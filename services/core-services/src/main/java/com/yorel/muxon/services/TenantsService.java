@@ -210,7 +210,7 @@ public class TenantsService {
         tenantRepository
             .findById(tenantId)
             .orElseThrow(() -> new EntityNotFoundException("Tenant not found"));
-    return entity.getSettings();
+    return entity.getSettings() != null ? entity.getSettings() : new TenantSettings();
   }
 
   public TenantSettings replaceTenantSettings(UUID tenantId, TenantSettings tenantSettings) {

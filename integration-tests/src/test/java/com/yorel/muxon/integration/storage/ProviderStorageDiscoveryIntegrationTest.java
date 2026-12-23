@@ -31,29 +31,18 @@ import com.yorel.muxon.services.storage.ProviderStorageDiscoveryService;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.DockerClientFactory;
 
 /** Integration tests for provider storage discovery and normalization. */
 @SpringBootTest(classes = CoreServicesApplication.class)
 @ActiveProfiles("test")
 @Transactional
-public class ProviderStorageDiscoveryIntegrationTest {
-
-  @BeforeAll
-  static void requireDocker() {
-    if (!DockerClientFactory.instance().isDockerAvailable()) {
-      throw new TestAbortedException(
-          "Docker is not available; skipping SpringBootTest storage integration tests");
-    }
-  }
+public class ProviderStorageDiscoveryIntegrationTest extends StorageIntegrationTestBase {
 
   @Autowired private ProviderStorageDiscoveryService discoveryService;
 

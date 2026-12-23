@@ -176,9 +176,8 @@ public class ProviderTests extends BaseIntegrationTest {
     Response second =
         ProviderTestUtil.createProvider(
             name, ProviderType.LIBVIRT, "libvirt://localhost", credentials);
-    // Duplicate name: service throws IllegalArgumentException -> 500
-    assertStatusCode(second, 500);
-    second.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(second, 400);
+    second.then().body("code", equalTo("BAD_REQUEST"));
 
     assertStatusCode(ProviderTestUtil.deleteProvider(providerId), 204);
   }
@@ -192,8 +191,8 @@ public class ProviderTests extends BaseIntegrationTest {
     Response response =
         ProviderTestUtil.createProvider(
             name, ProviderType.LIBVIRT, "https://example.com", credentials);
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 400);
+    response.then().body("code", equalTo("BAD_REQUEST"));
   }
 
   @Test
@@ -201,8 +200,8 @@ public class ProviderTests extends BaseIntegrationTest {
     String name = ProviderTestUtil.generateUniqueProviderName();
     Response response =
         ProviderTestUtil.createProvider(name, ProviderType.LIBVIRT, "libvirt://localhost", null);
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 400);
+    response.then().body("code", equalTo("BAD_REQUEST"));
   }
 
   @Test
@@ -212,40 +211,39 @@ public class ProviderTests extends BaseIntegrationTest {
     Response response =
         ProviderTestUtil.createProvider(
             name, ProviderType.LIBVIRT, "libvirt://localhost", Collections.emptyMap());
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 400);
+    response.then().body("code", equalTo("BAD_REQUEST"));
   }
 
   @Test
   public void testGetProviderNotFound() {
     String nonExistentId = UUID.randomUUID().toString();
     Response response = ProviderTestUtil.getProvider(nonExistentId);
-    // Service throws IllegalArgumentException -> 500 (no ResourceNotFoundException)
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 404);
+    response.then().body("code", equalTo("RESOURCE_NOT_FOUND"));
   }
 
   @Test
   public void testDeleteProviderNotFound() {
     String nonExistentId = UUID.randomUUID().toString();
     Response response = ProviderTestUtil.deleteProvider(nonExistentId);
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 404);
+    response.then().body("code", equalTo("RESOURCE_NOT_FOUND"));
   }
 
   @Test
   public void testTestConnectionProviderNotFound() {
     String nonExistentId = UUID.randomUUID().toString();
     Response response = ProviderTestUtil.testProviderConnection(nonExistentId);
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 404);
+    response.then().body("code", equalTo("RESOURCE_NOT_FOUND"));
   }
 
   @Test
   public void testGetCapabilitiesProviderNotFound() {
     String nonExistentId = UUID.randomUUID().toString();
     Response response = ProviderTestUtil.getProviderCapabilities(nonExistentId, false);
-    assertStatusCode(response, 500);
-    response.then().body("code", equalTo("INTERNAL_ERROR"));
+    assertStatusCode(response, 404);
+    response.then().body("code", equalTo("RESOURCE_NOT_FOUND"));
   }
 }

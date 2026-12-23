@@ -25,6 +25,8 @@ DOCKER_HOST=unix:///run/user/1000/podman/podman.sock ../gradlew test
 ./gradlew :services:core-services:bootJar --no-daemon
 ./gradlew :services:muxon-initializer:bootJar --no-daemon
 docker build -t muxon-core-services:test -f services/core-services/Dockerfile .
+./gradlew :services:orchestrator:bootJar --no-daemon
+docker build -t muxon-orchestrator:test -f services/orchestrator/Dockerfile .
 ```
 
 Prefer pulling a CI-published image when available:
@@ -32,7 +34,12 @@ Prefer pulling a CI-published image when available:
 ```bash
 docker pull ghcr.io/<owner>/yorel/core-services:main
 docker tag ghcr.io/<owner>/yorel/core-services:main muxon-core-services:test
+docker pull ghcr.io/<owner>/yorel/orchestrator:main
+docker tag ghcr.io/<owner>/yorel/orchestrator:main muxon-orchestrator:test
 ```
+
+No hypervisor is behind these tests. The orchestrator accepts a Libvirt provider after checking its
+settings only, so VMs are created but never run, and starting or stopping one is not covered.
 
 ### Debugging
 

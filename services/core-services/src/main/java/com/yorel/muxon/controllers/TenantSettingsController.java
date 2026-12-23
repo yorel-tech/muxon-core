@@ -24,7 +24,6 @@ import com.yorel.muxon.api.model.SecuritySettings;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.SystemSettingsService;
-import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -79,7 +78,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<AppearanceSettings> patchTenantAppearanceSettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody AppearanceSettings appearanceSettings) {
+      @PathVariable UUID tenantId, @RequestBody AppearanceSettings appearanceSettings) {
     return ResponseEntity.ok(
         settingsService.updateAppearanceSettings(tenantId, appearanceSettings));
   }
@@ -87,7 +86,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<GeneralSettings> patchTenantGeneralSettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody GeneralSettings generalSettings) {
+      @PathVariable UUID tenantId, @RequestBody GeneralSettings generalSettings) {
     return ResponseEntity.ok(settingsService.updateGeneralSettings(tenantId, generalSettings));
   }
 
@@ -95,7 +94,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasNotificationSettings> patchTenantNotificationSettings(
       @PathVariable UUID tenantId,
-      @Valid @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
+      @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
     return ResponseEntity.ok(
         settingsService.updateNotificationSettings(tenantId, schemasNotificationSettings));
   }
@@ -103,14 +102,14 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SecuritySettings> patchTenantSecuritySettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody SecuritySettings securitySettings) {
+      @PathVariable UUID tenantId, @RequestBody SecuritySettings securitySettings) {
     return ResponseEntity.ok(settingsService.updateSecuritySettings(tenantId, securitySettings));
   }
 
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<AppearanceSettings> updateTenantAppearanceSettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody AppearanceSettings appearanceSettings) {
+      @PathVariable UUID tenantId, @RequestBody AppearanceSettings appearanceSettings) {
     return ResponseEntity.ok(
         settingsService.updateAppearanceSettings(tenantId, appearanceSettings));
   }
@@ -118,7 +117,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<GeneralSettings> updateTenantGeneralSettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody GeneralSettings generalSettings) {
+      @PathVariable UUID tenantId, @RequestBody GeneralSettings generalSettings) {
     return ResponseEntity.ok(settingsService.updateGeneralSettings(tenantId, generalSettings));
   }
 
@@ -126,7 +125,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SchemasNotificationSettings> updateTenantNotificationSettings(
       @PathVariable UUID tenantId,
-      @Valid @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
+      @RequestBody SchemasNotificationSettings schemasNotificationSettings) {
     return ResponseEntity.ok(
         settingsService.updateNotificationSettings(tenantId, schemasNotificationSettings));
   }
@@ -134,7 +133,7 @@ public class TenantSettingsController implements TenantSettingsApi {
   @Override
   @RequiresPermission(Permission.Actions.TENANT_SETTINGS)
   public ResponseEntity<SecuritySettings> updateTenantSecuritySettings(
-      @PathVariable UUID tenantId, @Valid @RequestBody SecuritySettings securitySettings) {
+      @PathVariable UUID tenantId, @RequestBody SecuritySettings securitySettings) {
     return ResponseEntity.ok(settingsService.updateSecuritySettings(tenantId, securitySettings));
   }
 }

@@ -23,6 +23,7 @@ import static org.hamcrest.Matchers.notNullValue;
 
 import com.yorel.muxon.tests.BaseIntegrationTest;
 import io.restassured.response.Response;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -32,9 +33,26 @@ import org.junit.jupiter.api.Test;
  */
 public class SystemSettingsTests extends BaseIntegrationTest {
 
+  // The IdP tests change the provider that the other test classes sign in with, so put it back.
+  private static String originalIdp;
+
   @BeforeAll
   public static void setup() {
     accessToken = getAccessToken();
+    originalIdp =
+        environment.sql("SELECT row_to_json(i) FROM identity_providers i WHERE is_system");
+  }
+
+  @AfterAll
+  public static void restoreIdp() {
+    environment.sql(
+        """
+        UPDATE identity_providers t
+        SET name = o.name, enabled = o.enabled, metadata = o.metadata
+        FROM json_populate_record(NULL::identity_providers, $idp$%s$idp$) o
+        WHERE t.id = o.id
+        """
+            .formatted(originalIdp));
   }
 
   // ==================== System Settings (All) ====================

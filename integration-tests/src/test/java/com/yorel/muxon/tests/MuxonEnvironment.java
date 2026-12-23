@@ -17,6 +17,7 @@ package com.yorel.muxon.tests;
 
 import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -36,6 +37,7 @@ import org.testcontainers.containers.Network;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
 public class MuxonEnvironment {
 
@@ -75,6 +77,10 @@ public class MuxonEnvironment {
   // Image names
   private static final String CORE_SERVICES_IMAGE = "muxon-core-services:test";
 
+  private static final String ORCHESTRATOR_IMAGE = "muxon-orchestrator:test";
+  private static final String ORCHESTRATOR_ALIAS = "orchestrator";
+  private static final String ORCHESTRATOR_CONFIG_PATH = "/etc/muxon/orchestrator-application.yaml";
+
   // Keycloak commands
   private static final String KEYCLOAK_START_CMD = "start-dev";
   private static final String KEYCLOAK_HTTP_PORT = "--http-port=8085";
@@ -89,6 +95,7 @@ public class MuxonEnvironment {
   private PostgreSQLContainer<?> postgres;
   private GenericContainer<?> keycloak;
   private GenericContainer<?> coreServices;
+  private GenericContainer<?> orchestrator;
 
   private MuxonEnvironment() {
     // Private constructor for singleton
@@ -142,6 +149,7 @@ public class MuxonEnvironment {
     startPostgres();
     startKeycloak();
     startCoreServices();
+    startOrchestrator();
   }
 
   private void startPostgres() {
@@ -223,7 +231,12 @@ public class MuxonEnvironment {
             .withNetwork(network)
             .withNetworkAliases(CORE_SERVICES_ALIAS)
             .withCreateContainerCmdModifier(cmd -> cmd.withName("muxon-its-core-services"))
-            .withEnv(Map.of("SPRING_CONFIG_LOCATION", SPRING_CONFIG_LOCATION))
+            .withEnv(
+                Map.of(
+                    "SPRING_CONFIG_LOCATION",
+                    SPRING_CONFIG_LOCATION,
+                    "SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS",
+                    "static://" + ORCHESTRATOR_ALIAS + ":9090"))
             .withFileSystemBind(
                 INITIAL_CONFIG_PATH,
                 CONTAINER_CONFIG_PATH,
@@ -263,6 +276,69 @@ public class MuxonEnvironment {
       System.out.println("Failed to start muxon-its-core-services. Logs:");
       System.out.println(coreServices.getLogs());
       throw e;
+    }
+  }
+
+  /**
+   * The worker that carries out provider and VM jobs. It starts after core-services, whose
+   * bootstrap writes its configuration file. No hypervisor is behind it.
+   */
+  private void startOrchestrator() throws IOException {
+    System.out.println("Starting muxon-its-orchestrator...");
+    Path config = Files.createTempFile("orchestrator-application", ".yaml");
+    coreServices.copyFileFromContainer(ORCHESTRATOR_CONFIG_PATH, config.toString());
+    Path passphrase = Files.createTempFile("passphrase", ".txt");
+    Files.writeString(passphrase, DB_PASSWORD);
+
+    orchestrator =
+        new GenericContainer<>(DockerImageName.parse(ORCHESTRATOR_IMAGE))
+            .withNetwork(network)
+            .withNetworkAliases(ORCHESTRATOR_ALIAS)
+            .withCreateContainerCmdModifier(cmd -> cmd.withName("muxon-its-orchestrator"))
+            .withEnv("JAVA_TOOL_OPTIONS", "-Xmx384m")
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(config, 0644), ORCHESTRATOR_CONFIG_PATH)
+            .withCopyFileToContainer(
+                MountableFile.forHostPath(passphrase, 0644), PASSPHRASE_FILE_PATH)
+            .withCommand("--spring.config.additional-location=file:" + ORCHESTRATOR_CONFIG_PATH)
+            .waitingFor(
+                Wait.forLogMessage(".*Started OrchestratorApp.*", 1)
+                    .withStartupTimeout(java.time.Duration.ofMinutes(5)));
+    try {
+      orchestrator.start();
+      System.out.println("muxon-its-orchestrator started.");
+    } catch (Exception e) {
+      System.out.println("Failed to start muxon-its-orchestrator. Logs:");
+      System.out.println(orchestrator.getLogs());
+      throw e;
+    }
+  }
+
+  /** Runs SQL against the test database and returns the output, one unaligned row per line. */
+  public String sql(String statement) {
+    waitForInitialization();
+    try {
+      Container.ExecResult result =
+          postgres.execInContainer(
+              "psql",
+              "-U",
+              DB_USERNAME,
+              "-d",
+              DB_NAME,
+              "-tA",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-c",
+              statement);
+      if (result.getExitCode() != 0) {
+        throw new IllegalStateException("SQL failed: " + result.getStderr());
+      }
+      return result.getStdout().strip();
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
     }
   }
 
@@ -339,6 +415,9 @@ public class MuxonEnvironment {
   }
 
   public void stopInfrastructure() {
+    if (orchestrator != null) {
+      orchestrator.stop();
+    }
     if (coreServices != null) {
       coreServices.stop();
     }

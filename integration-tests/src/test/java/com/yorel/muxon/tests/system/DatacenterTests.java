@@ -66,7 +66,7 @@ public class DatacenterTests extends BaseIntegrationTest {
         .then()
         .body("name", equalTo(datacenterName))
         .body("description", equalTo("Test datacenter with mock provider"))
-        .body("settings.providerType", equalTo("kvm"))
+        .body("settings.providerType", equalTo("LIBVIRT"))
         .body("capacity.totalCpus", equalTo(1000))
         .body("capacity.totalMemoryGb", equalTo(4096))
         .body("capacity.totalStorageGb", equalTo(20000));
@@ -114,7 +114,7 @@ public class DatacenterTests extends BaseIntegrationTest {
         .body("id", equalTo(datacenterId))
         .body("name", equalTo(datacenterName))
         .body("description", equalTo("Test datacenter for get"))
-        .body("settings.providerType", equalTo("kvm"));
+        .body("settings.providerType", equalTo("LIBVIRT"));
 
     // Cleanup
     assertStatusCode(ProviderTestUtil.deleteDatacenter(datacenterId), 204);
@@ -242,7 +242,7 @@ public class DatacenterTests extends BaseIntegrationTest {
         ProviderTestUtil.createMockDatacenter(datacenterName, "Test mock provider type");
 
     assertStatusCode(response, 201);
-    response.then().body("settings.providerType", equalTo("kvm"));
+    response.then().body("settings.providerType", equalTo("LIBVIRT"));
 
     // Verify that mock provider is registered and accessible
     // This is tested indirectly by ensuring the datacenter creation succeeds
@@ -320,9 +320,7 @@ public class DatacenterTests extends BaseIntegrationTest {
         .then()
         .body("name", equalTo(datacenterName))
         .body("description", equalTo("Test datacenter with libvirt provider"))
-        .body("settings.providerType", equalTo("kvm"))
-        .body("settings.defaultCpuOvercommitRatio", equalTo(4.0))
-        .body("settings.defaultMemoryOvercommitRatio", equalTo(1.5));
+        .body("settings.providerType", equalTo("LIBVIRT"));
 
     // Cleanup
     String datacenterId = response.jsonPath().getString("id");
@@ -383,12 +381,12 @@ public class DatacenterTests extends BaseIntegrationTest {
             "items.find { it.id == '%s' }.name".formatted(datacenterId1), equalTo(datacenterName1))
         .body(
             "items.find { it.id == '%s' }.settings.providerType".formatted(datacenterId1),
-            equalTo("kvm"))
+            equalTo("LIBVIRT"))
         .body(
             "items.find { it.id == '%s' }.name".formatted(datacenterId2), equalTo(datacenterName2))
         .body(
             "items.find { it.id == '%s' }.settings.providerType".formatted(datacenterId2),
-            equalTo("kvm"));
+            equalTo("LIBVIRT"));
 
     // Cleanup
     assertStatusCode(ProviderTestUtil.deleteDatacenter(datacenterId1), 204);

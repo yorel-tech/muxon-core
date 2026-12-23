@@ -323,6 +323,8 @@ public class CoreInitializerService {
 
     idpEntity.setName(config.getMuxon().getSystem().getIdp().getName());
     idpEntity.setEnabled(true);
+    // The settings API and the admin setup look the provider up by this flag.
+    idpEntity.setIsSystem(true);
     idpEntity.setUpdatedAt(java.time.Instant.now());
 
     IdentityProviderProtocol protocolEnum =
