@@ -27,6 +27,7 @@ import com.yorel.muxon.providers.ProviderCapabilities;
 import com.yorel.muxon.providers.ProviderError;
 import com.yorel.muxon.providers.ResourceLimits;
 import com.yorel.muxon.providers.ValidationResult;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmConsoleType;
@@ -138,8 +139,9 @@ public class LibvirtVmProvider implements VmProvider {
                       .build());
             }
 
+            VmComputeSize size = VmComputeSize.fromSpec(request.spec());
             Optional<NodeEntity> selectedNodeOpt =
-                placementService.selectNodeForPlacement(activeNodes, 2, 2048);
+                placementService.selectNodeForPlacement(activeNodes, size.cpus(), size.memoryMb());
 
             if (selectedNodeOpt.isEmpty()) {
               return VmCreationResult.failure(

@@ -20,6 +20,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
@@ -40,11 +42,12 @@ import org.hibernate.type.SqlTypes;
 public class ComputeProfileEntity {
 
   @Id
+  @GeneratedValue(strategy = GenerationType.UUID)
   @Column(name = "id", updatable = false, nullable = false)
   private UUID id;
 
-  /** Tenant datacenter grant that owns this profile */
-  @Column(name = "tenant_datacenter_grant_id", nullable = false)
+  /** Tenant datacenter grant that owns this profile; null for system profiles */
+  @Column(name = "tenant_datacenter_grant_id")
   private UUID tenantDatacenterGrantId;
 
   /** Profile name (unique within tenant datacenter grant) */

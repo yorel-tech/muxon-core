@@ -20,24 +20,32 @@ import com.yorel.muxon.api.model.ComputeProfileCreate;
 import com.yorel.muxon.api.model.ComputeProfileList;
 import com.yorel.muxon.api.model.ComputeProfileSpec;
 import com.yorel.muxon.api.model.ComputeProfileUpdate;
+import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.CpuSpec;
 import com.yorel.muxon.api.model.Spec;
+import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.UserPrincipal;
+import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.ComputeProfileEntity;
 import com.yorel.muxon.db.repository.ComputeProfileRepository;
-import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -46,15 +54,23 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class ComputeProfileService {
 
+  private static final int MAX_CPUS = 128; // ComputeSpec.cpus maximum
+
   @Autowired private ComputeProfileRepository computeProfileRepository;
 
-  @Autowired private VmRepository vmRepository;
+  @Autowired private TenantDatacenterGrantRepository grantRepository;
+
+  @Autowired private AuthorizationService authorizationService;
 
   @Autowired private ObjectMapper objectMapper;
 
   /** Create a new compute profile */
   @Transactional
   public ComputeProfile createProfile(ComputeProfileCreate request) {
+    if (request.getTenantDatacenterGrantId() == null) {
+      throw new IllegalArgumentException("tenantDatacenterGrantId is required");
+    }
+    requireGrantAccess(request.getTenantDatacenterGrantId(), Permission.COMPUTE_PROFILE_CREATE);
     ComputeProfileEntity entity = new ComputeProfileEntity();
     entity.setTenantDatacenterGrantId(request.getTenantDatacenterGrantId());
     entity.setName(request.getName());
@@ -70,18 +86,17 @@ public class ComputeProfileService {
   }
 
   /** Get a compute profile by ID */
+  @Transactional(readOnly = true)
   public ComputeProfile getProfile(UUID profileId) {
-    ComputeProfileEntity entity =
-        computeProfileRepository
-            .findById(profileId)
-            .orElseThrow(
-                () ->
-                    new com.yorel.muxon.common.EntityNotFoundException(
-                        "Compute profile not found: " + profileId));
+    ComputeProfileEntity entity = requireReadable(profileId);
     return toApiModel(entity);
   }
 
-  /** List compute profiles with filters */
+  /**
+   * Lists compute profiles with filters. Without a filter, lists the system profiles. Profiles of
+   * tenants the caller cannot read are left out.
+   */
+  @Transactional(readOnly = true)
   public ComputeProfileList listProfiles(
       Integer page,
       Integer perPage,
@@ -89,55 +104,102 @@ public class ComputeProfileService {
       UUID tenantDatacenterGrantId,
       String name,
       List<String> tags) {
-    Pageable pageable = PageRequest.of(page - 1, perPage, Sort.by(sort != null ? sort : "name"));
-
-    Page<ComputeProfileEntity> entityPage;
-
+    Pageable all = Pageable.unpaged(Sort.by(sort != null ? sort : "name"));
+    List<ComputeProfileEntity> matches;
     if (tenantDatacenterGrantId != null) {
-      entityPage =
-          computeProfileRepository.findByTenantDatacenterGrantId(tenantDatacenterGrantId, pageable);
+      requireGrantAccess(tenantDatacenterGrantId, Permission.COMPUTE_PROFILE_READ);
+      matches =
+          computeProfileRepository
+              .findByTenantDatacenterGrantId(tenantDatacenterGrantId, all)
+              .getContent();
     } else if (name != null) {
-      entityPage = computeProfileRepository.findByNameContaining(name, pageable);
+      matches = readable(computeProfileRepository.findByNameContaining(name, all).getContent());
     } else if (tags != null && !tags.isEmpty()) {
-      entityPage = computeProfileRepository.findByTags(tags, pageable);
+      matches = readable(computeProfileRepository.findByTags(tags, all).getContent());
     } else {
-      // When no filters, include system profiles
-      List<ComputeProfile> allProfiles = getAllProfiles();
-      int start = (page - 1) * perPage;
-      int end = Math.min(start + perPage, allProfiles.size());
-
-      ComputeProfileList response = new ComputeProfileList();
-      response.setItems(allProfiles.subList(start, end));
-      response.setTotal(allProfiles.size());
-      response.setPage(page);
-      response.setPerPage(perPage);
-      response.setTotalPages((int) Math.ceil((double) allProfiles.size() / perPage));
-      return response;
+      matches = computeProfileRepository.findSystemProfiles();
     }
 
-    List<ComputeProfile> profiles =
-        entityPage.getContent().stream().map(this::toApiModel).collect(Collectors.toList());
-
     ComputeProfileList response = new ComputeProfileList();
-    response.setItems(profiles);
-    response.setTotal((int) entityPage.getTotalElements());
+    response.setItems(
+        matches.stream().skip((page - 1L) * perPage).limit(perPage).map(this::toApiModel).toList());
+    response.setTotal(matches.size());
     response.setPage(page);
     response.setPerPage(perPage);
-    response.setTotalPages(entityPage.getTotalPages());
-
+    response.setTotalPages((int) Math.ceil((double) matches.size() / perPage));
     return response;
+  }
+
+  /**
+   * Lists the profiles a tenant can create VMs from: the system profiles, plus those of one of its
+   * datacenter grants when given. Smallest first.
+   */
+  @Transactional(readOnly = true)
+  public List<ComputeProfile> listUsableProfiles(UUID tenantId, UUID grantId) {
+    List<ComputeProfileEntity> profiles =
+        new ArrayList<>(computeProfileRepository.findSystemProfiles());
+    if (grantId != null) {
+      grantRepository
+          .findByIdAndTenant_Id(grantId, tenantId)
+          .orElseThrow(() -> new EntityNotFoundException("Tenant datacenter grant not found"));
+      profiles.addAll(
+          computeProfileRepository
+              .findByTenantDatacenterGrantId(grantId, Pageable.unpaged())
+              .getContent());
+    }
+    return profiles.stream()
+        .map(this::toApiModel)
+        .sorted(
+            Comparator.comparingInt((ComputeProfile p) -> orZero(cpusOf(p.getSpec())))
+                .thenComparingInt(p -> orZero(memoryMbOf(p.getSpec())))
+                .thenComparing(ComputeProfile::getName))
+        .toList();
+  }
+
+  /**
+   * Fills the values missing from a requested VM size with those of a compute profile.
+   *
+   * @param grantId grant the VM is created in; the profile must be a system profile or belong to it
+   * @param requested size asked for, whose values win over the profile's; may be null
+   */
+  @Transactional(readOnly = true)
+  public ComputeSpec applyProfile(UUID profileId, UUID grantId, ComputeSpec requested) {
+    ComputeProfileSpec profile =
+        computeProfileRepository
+            .findById(profileId)
+            .filter(p -> p.isSystem() || grantId.equals(p.getTenantDatacenterGrantId()))
+            .map(p -> jsonToSpec(p.getSpec()))
+            .orElseThrow(() -> notFound(profileId));
+
+    ComputeSpec size = new ComputeSpec();
+    size.setCpus(cpusOf(profile));
+    size.setMemorySizeMb(memoryMbOf(profile));
+    if (profile.getCpu() != null
+        && profile.getCpu().getType() == CpuSpec.TypeEnum.HOST_PASSTHROUGH) {
+      size.setNestedVirtualization(true);
+    }
+    if (requested != null) {
+      if (requested.getCpus() != null) {
+        size.setCpus(requested.getCpus());
+      }
+      if (requested.getMemorySizeMb() != null) {
+        size.setMemorySizeMb(requested.getMemorySizeMb());
+      }
+      if (requested.getNestedVirtualization() != null) {
+        size.setNestedVirtualization(requested.getNestedVirtualization());
+      }
+    }
+    if (size.getCpus() != null && size.getCpus() > MAX_CPUS) {
+      throw new IllegalArgumentException(
+          "Compute profile has " + size.getCpus() + " CPUs; a VM can have at most " + MAX_CPUS);
+    }
+    return size;
   }
 
   /** Update a compute profile */
   @Transactional
   public ComputeProfile updateProfile(UUID profileId, ComputeProfileUpdate request) {
-    ComputeProfileEntity entity =
-        computeProfileRepository
-            .findById(profileId)
-            .orElseThrow(
-                () ->
-                    new com.yorel.muxon.common.EntityNotFoundException(
-                        "Compute profile not found: " + profileId));
+    ComputeProfileEntity entity = requireWritable(profileId, Permission.COMPUTE_PROFILE_EDIT);
 
     if (request.getName() != null) {
       entity.setName(request.getName());
@@ -163,22 +225,13 @@ public class ComputeProfileService {
   /** Delete a compute profile */
   @Transactional
   public void deleteProfile(UUID profileId) {
-    if (!computeProfileRepository.existsById(profileId)) {
-      throw new com.yorel.muxon.common.EntityNotFoundException(
-          "Compute profile not found: " + profileId);
-    }
-    computeProfileRepository.deleteById(profileId);
+    computeProfileRepository.delete(requireWritable(profileId, Permission.COMPUTE_PROFILE_MANAGE));
   }
 
   /** Get metadata for a compute profile */
+  @Transactional(readOnly = true)
   public java.util.Map<String, String> getMetadata(UUID profileId) {
-    ComputeProfileEntity entity =
-        computeProfileRepository
-            .findById(profileId)
-            .orElseThrow(
-                () ->
-                    new com.yorel.muxon.common.EntityNotFoundException(
-                        "Compute profile not found: " + profileId));
+    ComputeProfileEntity entity = requireReadable(profileId);
     return entity.getMetadata();
   }
 
@@ -186,42 +239,87 @@ public class ComputeProfileService {
   @Transactional
   public java.util.Map<String, String> updateMetadata(
       UUID profileId, java.util.Map<String, String> metadata) {
-    ComputeProfileEntity entity =
-        computeProfileRepository
-            .findById(profileId)
-            .orElseThrow(
-                () ->
-                    new com.yorel.muxon.common.EntityNotFoundException(
-                        "Compute profile not found: " + profileId));
+    ComputeProfileEntity entity = requireWritable(profileId, Permission.COMPUTE_PROFILE_EDIT);
     entity.setMetadata(metadata);
     entity.setUpdatedAt(Instant.now());
     entity = computeProfileRepository.save(entity);
     return entity.getMetadata();
   }
 
-  /** Get profiles for a tenant datacenter grant */
-  public List<ComputeProfile> getProfilesForTenantDatacenter(UUID tenantDatacenterGrantId) {
+  private ComputeProfileEntity requireReadable(UUID profileId) {
+    // Not found rather than forbidden, so that ids of other tenants' profiles are not confirmed.
     return computeProfileRepository
-        .findByTenantDatacenterGrantId(tenantDatacenterGrantId, PageRequest.of(0, 100))
-        .getContent()
-        .stream()
-        .map(this::toApiModel)
-        .collect(Collectors.toList());
+        .findById(profileId)
+        .filter(p -> isAllowed(p, Permission.COMPUTE_PROFILE_READ))
+        .orElseThrow(() -> notFound(profileId));
   }
 
-  /** Get system profiles (available to all tenants) */
-  public List<ComputeProfile> getSystemProfiles() {
-    return computeProfileRepository.findSystemProfiles().stream()
-        .map(this::toApiModel)
-        .collect(Collectors.toList());
+  private ComputeProfileEntity requireWritable(UUID profileId, Permission permission) {
+    ComputeProfileEntity profile = requireReadable(profileId);
+    if (profile.isSystem()) {
+      throw new IllegalStateException("System compute profiles cannot be changed");
+    }
+    requireGrantAccess(profile.getTenantDatacenterGrantId(), permission);
+    return profile;
   }
 
-  /** Get all profiles (tenant + system) */
-  public List<ComputeProfile> getAllProfiles() {
-    List<ComputeProfile> tenantProfiles = getProfilesForTenantDatacenter(null);
-    List<ComputeProfile> systemProfiles = getSystemProfiles();
-    tenantProfiles.addAll(systemProfiles);
-    return tenantProfiles;
+  private List<ComputeProfileEntity> readable(List<ComputeProfileEntity> profiles) {
+    return profiles.stream().filter(p -> isAllowed(p, Permission.COMPUTE_PROFILE_READ)).toList();
+  }
+
+  private boolean isAllowed(ComputeProfileEntity profile, Permission permission) {
+    return profile.isSystem()
+        ? permission == Permission.COMPUTE_PROFILE_READ
+        : hasGrantAccess(profile.getTenantDatacenterGrantId(), permission);
+  }
+
+  private void requireGrantAccess(UUID grantId, Permission permission) {
+    if (!hasGrantAccess(grantId, permission)) {
+      throw new AccessDeniedException(permission.getAction() + " required");
+    }
+  }
+
+  /**
+   * Profile paths carry no tenant, so the endpoint check only proves the caller has the permission
+   * in some tenant. This checks the tenant that owns the grant.
+   */
+  private boolean hasGrantAccess(UUID grantId, Permission permission) {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    if (authentication == null || !(authentication.getPrincipal() instanceof UserPrincipal user)) {
+      return false;
+    }
+    return grantRepository
+        .findById(grantId)
+        .map(grant -> grant.getTenant().getId().toString())
+        .filter(
+            tenantId ->
+                authorizationService.isAllowedForTenant(user, permission.getAction(), tenantId))
+        .isPresent();
+  }
+
+  private static EntityNotFoundException notFound(UUID profileId) {
+    return new EntityNotFoundException("Compute profile not found: " + profileId);
+  }
+
+  private static Integer cpusOf(ComputeProfileSpec spec) {
+    if (spec == null || spec.getCpu() == null || spec.getCpu().getCores() == null) {
+      return null;
+    }
+    return spec.getCpu().getCores()
+        * orOne(spec.getCpu().getSockets())
+        * orOne(spec.getCpu().getThreads());
+  }
+
+  private static Integer memoryMbOf(ComputeProfileSpec spec) {
+    return spec == null || spec.getMemory() == null ? null : spec.getMemory().getSizeMb();
+  }
+
+  private static int orOne(Integer value) {
+    return value != null ? value : 1;
+  }
+
+  private static int orZero(Integer value) {
+    return value != null ? value : 0;
   }
 
   /** Convert entity to API model */

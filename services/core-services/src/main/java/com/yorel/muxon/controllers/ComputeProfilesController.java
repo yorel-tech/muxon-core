@@ -79,6 +79,16 @@ public class ComputeProfilesController implements ComputeProfilesApi {
   }
 
   @Override
+  @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_READ)
+  public ResponseEntity<List<ComputeProfile>> listTenantComputeProfiles(
+      @NotNull @PathVariable("tenantId") UUID tenantId,
+      @RequestParam(value = "tenantDatacenterGrantId", required = false)
+          UUID tenantDatacenterGrantId) {
+    return ResponseEntity.ok(
+        computeProfileService.listUsableProfiles(tenantId, tenantDatacenterGrantId));
+  }
+
+  @Override
   @RequiresPermission(Permission.Actions.COMPUTE_PROFILE_EDIT)
   public ResponseEntity<ComputeProfile> updateComputeProfile(
       @NotNull @PathVariable("profileId") UUID profileId,

@@ -30,6 +30,7 @@ import com.yorel.muxon.providers.ProviderError;
 import com.yorel.muxon.providers.Reference;
 import com.yorel.muxon.providers.ResourceLimits;
 import com.yorel.muxon.providers.ValidationResult;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmConsoleType;
@@ -612,7 +613,7 @@ public class ProxmoxVmProvider implements VmProvider {
     return endpoint.split(":")[0];
   }
 
-  private PveQemuCreateOptions buildQemuCreateOptions(
+  PveQemuCreateOptions buildQemuCreateOptions(
       VmCreationRequest request, ProxmoxProviderContext context) {
     Map<String, Object> md = context.getMetadata();
     Object storage = md != null ? md.get("storagePool") : null;
@@ -624,11 +625,12 @@ public class ProxmoxVmProvider implements VmProvider {
             : diskStoragePool;
     String diskConfig =
         buildDiskConfig(diskStoragePool, importSourcePool, request.sourceImagePath());
+    VmComputeSize size = VmComputeSize.fromSpec(request.spec());
     var builder =
         PveQemuCreateOptions.builder()
             .name("vm-" + request.vmId().toString().substring(0, 8))
-            .memory(2048)
-            .cores(2)
+            .memory(size.memoryMb())
+            .cores(size.cpus())
             .ostype("l26")
             .onboot(true)
             .boot("order=scsi0;net0")
@@ -651,6 +653,10 @@ public class ProxmoxVmProvider implements VmProvider {
       for (int i = 0; i < devices.size(); i++) {
         builder = builder.net(i, devices.get(i));
       }
+    }
+    if (size.nestedVirtualization()) {
+      // Only the host CPU type passes on the virtualization extensions a nested hypervisor needs.
+      builder = builder.cpu("host");
     }
     // Enable QEMU guest agent when requested (always needed with customization)
     if (request.enableGuestAgent() || request.customizationSeed() != null) {
