@@ -17,6 +17,7 @@ package com.yorel.muxon.providers.libvirt;
 
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,7 +31,7 @@ import java.util.UUID;
 public class LibvirtXmlBuilder {
 
   /** Default disk size in GiB when not specified in spec. */
-  static final long DEFAULT_DISK_CAPACITY_GIB = 10L;
+  static final long DEFAULT_DISK_CAPACITY_MIB = 10 * 1024L;
 
   /**
    * Builds complete Libvirt domain XML for VM creation.
@@ -102,12 +103,13 @@ public class LibvirtXmlBuilder {
     List<IsoAttachment> isos = isoAttachments == null ? List.of() : isoAttachments;
     boolean anyBootableIso = isos.stream().anyMatch(IsoAttachment::bootable);
 
+    VmComputeSize size = VmComputeSize.fromSpec(spec);
     StringBuilder xml = new StringBuilder();
     xml.append("<domain type='kvm'>\n");
     xml.append("  <name>vm-").append(vmId).append("</name>\n");
     xml.append("  <uuid>").append(vmId).append("</uuid>\n");
-    xml.append("  <memory unit='MiB'>2048</memory>\n");
-    xml.append("  <vcpu>2</vcpu>\n");
+    xml.append("  <memory unit='MiB'>").append(size.memoryMb()).append("</memory>\n");
+    xml.append("  <vcpu>").append(size.cpus()).append("</vcpu>\n");
     xml.append("  <os>\n");
     xml.append("    <type arch='x86_64' machine='pc'>hvm</type>\n");
     if (anyBootableIso) {
@@ -121,6 +123,7 @@ public class LibvirtXmlBuilder {
     xml.append("    <acpi/>\n");
     xml.append("    <apic/>\n");
     xml.append("  </features>\n");
+    // Always the host's CPU, so nested virtualization needs no extra setting here.
     xml.append("  <cpu mode='host-passthrough'>\n");
     xml.append("  </cpu>\n");
     xml.append("  <clock offset='utc'>\n");
@@ -228,16 +231,16 @@ public class LibvirtXmlBuilder {
    * Builds storage volume XML for creating a qcow2 disk in a libvirt storage pool.
    *
    * @param volumeName Name of the volume (e.g. vm-{uuid}.qcow2)
-   * @param capacityGib Capacity in GiB
+   * @param capacityMib Capacity in MiB
    * @return Volume XML for storageVolCreateXML
    */
-  public static String buildVolumeXml(String volumeName, long capacityGib) {
+  public static String buildVolumeXml(String volumeName, long capacityMib) {
     return "<volume>\n"
         + "  <name>"
         + escapeXmlText(volumeName)
         + "</name>\n"
-        + "  <capacity unit='GiB'>"
-        + capacityGib
+        + "  <capacity unit='MiB'>"
+        + capacityMib
         + "</capacity>\n"
         + "  <target><format type='qcow2'/></target>\n"
         + "</volume>";

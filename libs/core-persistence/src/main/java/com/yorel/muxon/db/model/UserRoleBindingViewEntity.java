@@ -31,7 +31,6 @@ import org.hibernate.type.SqlTypes;
 @Table(name = "user_role_bindings")
 public class UserRoleBindingViewEntity {
 
-  @Id
   @Column(name = "user_id")
   private UUID userId;
 
@@ -60,6 +59,8 @@ public class UserRoleBindingViewEntity {
   @Column(name = "user_updated_at")
   private Instant userUpdatedAt;
 
+  // The view has one row per binding. Keying on user_id would collapse a user's bindings into one.
+  @Id
   @Column(name = "binding_id")
   private UUID bindingId;
 

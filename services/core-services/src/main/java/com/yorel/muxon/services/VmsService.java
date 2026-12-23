@@ -53,7 +53,6 @@ import com.yorel.muxon.db.model.SystemSettingsEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.model.VmEntity;
-import com.yorel.muxon.db.repository.ComputeProfileRepository;
 import com.yorel.muxon.db.repository.ConsoleSessionRepository;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
@@ -125,7 +124,7 @@ public class VmsService {
   private static final Logger log = LoggerFactory.getLogger(VmsService.class);
 
   @Autowired private VmRepository vmRepository;
-  @Autowired private ComputeProfileRepository computeProfileRepository;
+  @Autowired private ComputeProfileService computeProfileService;
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   @Autowired private TenantQuotaService tenantQuotaService;
   @Autowired private CommandQueue commandQueue; // kept for console-resolve polling flow
@@ -277,9 +276,18 @@ public class VmsService {
     vm.setTenantDatacenterGrantId(grant.getId());
     vm.setName(request.getName());
     VmSpec finalSpec = request.getSpec();
-    if (tpl != null) {
-      finalSpec = mergeTemplateIntoVmSpec(tpl, request.getSpec());
+    if (request.getComputeProfileId() != null) {
+      if (finalSpec == null) {
+        finalSpec = new VmSpec();
+      }
+      finalSpec.setCompute(
+          computeProfileService.applyProfile(
+              request.getComputeProfileId(), grant.getId(), finalSpec.getCompute()));
     }
+    if (tpl != null) {
+      finalSpec = mergeTemplateIntoVmSpec(tpl, finalSpec);
+    }
+    requireComputeSize(finalSpec);
     vm.setSpec(vmSpecToJson(finalSpec));
     vm.setStatus(com.yorel.muxon.api.enums.VmStatus.PENDING);
     vm.setPowerState(com.yorel.muxon.api.enums.VmPowerState.UNKNOWN);
@@ -1171,6 +1179,16 @@ public class VmsService {
    * index) - request spec can override by increasing resources (never decrease below template
    * minimums)
    */
+  /** The quota check and the provider both rely on a VM's size being known. */
+  private static void requireComputeSize(VmSpec spec) {
+    ComputeSpec compute = spec != null ? spec.getCompute() : null;
+    if (compute == null || compute.getCpus() == null || compute.getMemorySizeMb() == null) {
+      throw new IllegalArgumentException(
+          "spec.compute.cpus and spec.compute.memorySizeMb are required unless a compute profile"
+              + " or a template provides them");
+    }
+  }
+
   private VmSpec mergeTemplateIntoVmSpec(ContentItemEntity templateItem, VmSpec requestSpec) {
     if (templateItem.getTemplateSpec() == null) {
       throw new IllegalStateException("Template content item is missing template_spec in database");
@@ -1213,6 +1231,9 @@ public class VmsService {
     }
     compute.setCpus(reqCpus);
     compute.setMemorySizeMb(reqMem);
+    if (requestSpec != null && requestSpec.getCompute() != null) {
+      compute.setNestedVirtualization(requestSpec.getCompute().getNestedVirtualization());
+    }
     out.setCompute(compute);
 
     // Storage disks

@@ -94,10 +94,6 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-    ApiKeyHeader:
-      type: apiKey
-      in: header
-      name: X-API-Key
     OAuth2:
       type: oauth2
       flows:
@@ -107,10 +103,9 @@ components:
             admin: "Full admin access"
             read: "Read-only access"
 
-# Apply security globally: either BearerAuth OR ApiKeyHeader OR OAuth2 (clientCredentials w/ scopes)
+# Apply security globally: either BearerAuth OR OAuth2 (clientCredentials w/ scopes)
 security:
   - BearerAuth: []
-  - ApiKeyHeader: []
   - OAuth2: ["read"]
 
 paths:
@@ -227,6 +222,8 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
 
   # Compute Profiles
+  /api/v1/tenants/{tenantId}/compute-profiles:
+    $ref: './compute_profiles.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1compute-profiles'
   /api/v1/compute-profiles:
     $ref: './compute_profiles.yaml#/paths/~1api~1v1~1compute-profiles'
   /api/v1/compute-profiles/{profileId}:
