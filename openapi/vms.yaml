@@ -506,6 +506,10 @@ components:
               format: uuid
               nullable: true
               description: Node ID where VM is hosted
+            node_name:
+              type: string
+              nullable: true
+              description: Name of the hypervisor node hosting the VM
             external_id:
               type: string
               nullable: true
