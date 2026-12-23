@@ -22,7 +22,10 @@ spec:
           args:
             - |
               set -e
-              export KEYCLOAK_ADMIN_PASSWORD="$(cat /run/secrets/{{ .Values.keycloak.adminSecretKey }})"
+              KEYCLOAK_ADMIN_PASSWORD="$(cat /run/secrets/{{ .Values.keycloak.adminSecretKey }})"
+              MUXON_API_CLIENT_SECRET="$(cat /run/secrets/{{ .Values.bootstrap.secretKeys.oidcSecret }})"
+              MUXON_ADMIN_PASSWORD="$(cat /run/secrets/{{ .Values.keycloak.loginSecretKey }})"
+              export KEYCLOAK_ADMIN_PASSWORD MUXON_API_CLIENT_SECRET MUXON_ADMIN_PASSWORD
               exec /opt/keycloak/bin/kc.sh start-dev --http-port={{ .Values.keycloak.port }} --import-realm
           env:
             - name: KEYCLOAK_ADMIN

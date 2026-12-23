@@ -48,13 +48,13 @@ import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import fr.freshperf.pve4j.Proxmox;
-import fr.freshperf.pve4j.SecurityConfig;
 import fr.freshperf.pve4j.entities.nodes.PveNodesIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuConfigUpdateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuCreateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuStatus;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuVmVncProxy;
+import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,7 +84,7 @@ public class ProxmoxVmProvider implements VmProvider {
   private final ProviderRepository providerRepository;
   private final VmRepository vmRepository;
   private final NodeRepository nodeRepository;
-  private final Map<String, Proxmox> clientCache = new HashMap<>();
+  private final Map<ClientKey, Proxmox> clientCache = new ConcurrentHashMap<>();
 
   /**
    * Creates a new Proxmox VM provider instance.
@@ -576,50 +577,29 @@ public class ProxmoxVmProvider implements VmProvider {
   // Helper methods
 
   private Proxmox getOrCreateClient(ProxmoxProviderContext context) {
-    String cacheKey = context.getClusterEndpoint();
+    // Keyed by credentials too, so new passwords or TLS settings apply at once.
+    ClientKey cacheKey = new ClientKey(context.getClusterEndpoint(), context.getCredentials());
     return clientCache.computeIfAbsent(
         cacheKey,
         key -> {
           try {
-            Map<String, String> credentials = context.getCredentials();
-            String username = credentials.get("username");
-            String password = credentials.get("password");
-            String apiToken = credentials.get("apiToken");
-
-            if (apiToken != null && !apiToken.isEmpty()) {
-              return Proxmox.create(
-                  extractHost(context.getClusterEndpoint()),
-                  8006,
-                  apiToken,
-                  SecurityConfig.insecure());
-            } else {
-              String realm = credentials.get("realm");
-              if (realm == null || realm.isBlank()) {
-                realm = "pam";
-              }
-
-              // Accept username as "user@realm" and split for pve4j.
-              if (username != null) {
-                int atIndex = username.indexOf('@');
-                if (atIndex > 0 && atIndex < username.length() - 1) {
-                  realm = username.substring(atIndex + 1);
-                  username = username.substring(0, atIndex);
-                }
-              }
-
-              return Proxmox.createWithPassword(
-                  extractHost(context.getClusterEndpoint()),
-                  8006,
-                  username,
-                  password,
-                  realm,
-                  SecurityConfig.insecure());
-            }
-          } catch (Exception e) {
+            return ProxmoxClients.connect(key.endpoint(), key.credentials());
+          } catch (IOException e) {
             logger.error("Failed to create Proxmox client: {}", e.getMessage(), e);
-            throw new RuntimeException("Failed to create Proxmox client", e);
+            throw new IllegalStateException("Failed to connect to Proxmox: " + e.getMessage(), e);
           }
         });
+  }
+
+  private record ClientKey(String endpoint, Map<String, String> credentials) {
+    ClientKey {
+      credentials = credentials == null ? Map.of() : new HashMap<>(credentials);
+    }
+
+    @Override
+    public String toString() {
+      return endpoint;
+    }
   }
 
   private String extractHost(String endpoint) {

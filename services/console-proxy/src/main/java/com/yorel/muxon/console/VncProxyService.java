@@ -27,12 +27,16 @@ import org.springframework.stereotype.Service;
 @Service
 public class VncProxyService {
 
-  public Socket connect(ConsoleSessionEntity session, ConsoleProxyProperties properties)
-      throws IOException {
+  private final HypervisorTlsResolver tlsResolver;
+
+  public VncProxyService(HypervisorTlsResolver tlsResolver) {
+    this.tlsResolver = tlsResolver;
+  }
+
+  public Socket connect(ConsoleSessionEntity session) throws IOException {
     return HypervisorSocketFactory.connect(
         session.getHypervisorHost(),
         session.getHypervisorPort(),
-        session.isTls(),
-        properties.isTrustAllHypervisorTls());
+        session.isTls() ? tlsResolver.resolve(session) : null);
   }
 }

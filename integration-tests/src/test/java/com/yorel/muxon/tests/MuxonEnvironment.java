@@ -63,7 +63,8 @@ public class MuxonEnvironment {
   public static final String DB_PASSWORD = "Infr0n@1234";
 
   // File paths
-  private static final String KEYCLOAK_REALM_PATH = "../compose/keycloak/realm-muxon-dev.json";
+  private static final String KEYCLOAK_REALM_PATH =
+      "../compose/keycloak/realm-muxon-dev-seeded.json";
   private static final String CONTAINER_REALM_PATH = "/opt/keycloak/data/import/muxon-dev.json";
   private static final String PASSPHRASE_FILE_PATH = "/run/secrets/muxon-passphrase";
   private static final String OIDC_SECRET_FILE_PATH = "/run/secrets/muxon-oidc-secret";

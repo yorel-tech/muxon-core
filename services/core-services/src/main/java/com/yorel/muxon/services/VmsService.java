@@ -127,6 +127,7 @@ public class VmsService {
   @Autowired private VmRepository vmRepository;
   @Autowired private ComputeProfileRepository computeProfileRepository;
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
+  @Autowired private TenantQuotaService tenantQuotaService;
   @Autowired private CommandQueue commandQueue; // kept for console-resolve polling flow
   @Autowired private JobRepository jobRepository;
 
@@ -341,8 +342,16 @@ public class VmsService {
       }
     }
 
-    // Save VM
-    VmEntity saved = vmRepository.save(vm);
+    // Check the grant's limits and save the VM in one transaction, committed before dispatch so the
+    // orchestrator can read the row.
+    VmSpec requestedSpec = finalSpec;
+    TransactionTemplate createTx = new TransactionTemplate(transactionManager);
+    VmEntity saved =
+        createTx.execute(
+            status -> {
+              tenantQuotaService.checkVmFits(grant.getId(), requestedSpec);
+              return vmRepository.save(vm);
+            });
 
     // Dispatch VM creation workflow to orchestrator via gRPC
     CreateVMRequest grpcRequest = buildGrpcCreateRequest(saved, request);
@@ -356,7 +365,14 @@ public class VmsService {
           grpcRequest.getSpecJson() != null ? grpcRequest.getSpecJson().length() : 0,
           grpcRequest.getIsoContentIdsList().size());
     }
-    JobResponse jobResponse = vmWorkflowStub.createVM(grpcRequest);
+    JobResponse jobResponse;
+    try {
+      jobResponse = vmWorkflowStub.createVM(grpcRequest);
+    } catch (RuntimeException e) {
+      // Do not leave the VM PENDING, where it would hold the tenant's quota indefinitely.
+      createTx.executeWithoutResult(status -> vmRepository.markCreateDispatchFailed(saved.getId()));
+      throw e;
+    }
     log.debug(
         "VM create orchestrator accepted: vmId={}, jobId={}",
         saved.getId(),
@@ -717,6 +733,7 @@ public class VmsService {
             throw new AccessDeniedException("VM tenant mismatch");
           }
           session.setToken(token);
+          session.setProviderId(UUID.fromString(vmProviderId));
           session.setConsoleType(mapPersistenceConsoleType(consoleType));
           session.setHypervisorHost(host);
           session.setHypervisorPort(port);

@@ -556,6 +556,7 @@ tables:
       vm_id: { type: uuid, nullable: false, references: vms.id }
       tenant_id: { type: uuid, nullable: false, references: tenants.id }
       user_id: { type: uuid, nullable: false, references: idp_users.id }
+      provider_id: { type: uuid, nullable: true, references: providers.id }
       token: { type: text, nullable: false }
       console_type: { type: vm_console_type, nullable: false }
       hypervisor_host: { type: text, nullable: false }

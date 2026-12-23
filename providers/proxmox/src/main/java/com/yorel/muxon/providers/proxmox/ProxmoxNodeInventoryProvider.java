@@ -16,10 +16,9 @@
 package com.yorel.muxon.providers.proxmox;
 
 import fr.freshperf.pve4j.Proxmox;
-import fr.freshperf.pve4j.SecurityConfig;
 import fr.freshperf.pve4j.entities.cluster.PveClusterStatus;
+import java.io.IOException;
 import java.lang.reflect.Method;
-import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -107,22 +106,10 @@ public final class ProxmoxNodeInventoryProvider {
     if (endpoint == null || credentials == null) {
       throw new IllegalArgumentException("Missing endpoint or credentials");
     }
-    URI uri = URI.create(endpoint);
-    String host = uri.getHost();
-    int port = uri.getPort() != -1 ? uri.getPort() : 8006;
-    String username = credentials.get("username");
-    String password = credentials.get("password");
-    String realm = credentials.getOrDefault("realm", "pam");
-    if (username != null && username.contains("@")) {
-      int atIndex = username.indexOf('@');
-      realm = username.substring(atIndex + 1);
-      username = username.substring(0, atIndex);
-    }
     try {
-      return Proxmox.createWithPassword(
-          host, port, username, password, realm, SecurityConfig.insecure());
-    } catch (Exception e) {
-      throw new RuntimeException("Failed to create Proxmox client", e);
+      return ProxmoxClients.connect(endpoint, credentials);
+    } catch (IOException e) {
+      throw new IllegalStateException("Failed to connect to Proxmox: " + e.getMessage(), e);
     }
   }
 

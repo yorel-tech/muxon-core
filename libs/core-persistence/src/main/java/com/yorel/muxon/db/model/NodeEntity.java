@@ -18,6 +18,7 @@ package com.yorel.muxon.db.model;
 import com.yorel.muxon.api.model.Node;
 import com.yorel.muxon.api.model.Resources;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -64,6 +65,7 @@ public class NodeEntity extends BaseEntity {
   @Column(name = "last_seen_at")
   private Instant lastSeenAt;
 
+  @Convert(converter = EncryptedMapConverter.class)
   @JdbcTypeCode(SqlTypes.JSON)
   @Column(columnDefinition = "jsonb")
   private Map<String, String> credentials;

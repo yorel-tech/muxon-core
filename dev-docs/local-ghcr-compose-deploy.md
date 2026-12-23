@@ -139,7 +139,7 @@ Useful flags: `--render-only`, `--profile external`, `--regenerate-secrets`, `--
 | Encryption passphrase | `secrets/muxon-passphrase` |
 | Keycloak admin console | `secrets/keycloak-admin-password` |
 | System admin username | Install input → `initial-config.yaml` + primary user in realm runtime |
-| IdP user login passwords | Still in realm JSON for local trials (e.g. seeded users) |
+| First login password | `secrets/muxon-admin-password` → realm runtime (temporary, changed at first login) |
 
 ---
 

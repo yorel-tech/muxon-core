@@ -57,7 +57,6 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
   private static final String ATTR_SESSION_ROW_ID = "consoleSessionDbId";
 
   private final ConsoleSessionRepository consoleSessionRepository;
-  private final ConsoleProxyProperties properties;
   private final VncProxyService vncProxyService;
   private final SpiceProxyService spiceProxyService;
   private final ConsoleUpstreamWebSocketService upstreamWebSocketService;
@@ -65,12 +64,10 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
 
   public ConsoleWebSocketHandler(
       ConsoleSessionRepository consoleSessionRepository,
-      ConsoleProxyProperties properties,
       VncProxyService vncProxyService,
       SpiceProxyService spiceProxyService,
       ConsoleUpstreamWebSocketService upstreamWebSocketService) {
     this.consoleSessionRepository = consoleSessionRepository;
-    this.properties = properties;
     this.vncProxyService = vncProxyService;
     this.spiceProxyService = spiceProxyService;
     this.upstreamWebSocketService = upstreamWebSocketService;
@@ -102,7 +99,7 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
 
     if (row.getUpstreamWsUrl() != null && !row.getUpstreamWsUrl().isBlank()) {
       try {
-        WebSocket upstreamWs = upstreamWebSocketService.connect(row, properties, session);
+        WebSocket upstreamWs = upstreamWebSocketService.connect(row, session);
         session.getAttributes().put(ATTR_UPSTREAM_WS, upstreamWs);
         session.getAttributes().put(ATTR_SESSION_ROW_ID, row.getId());
         log.info(
@@ -125,8 +122,8 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
     try {
       socket =
           row.getConsoleType() == ConsoleSessionConsoleType.SPICE
-              ? spiceProxyService.connect(row, properties)
-              : vncProxyService.connect(row, properties);
+              ? spiceProxyService.connect(row)
+              : vncProxyService.connect(row);
     } catch (IOException e) {
       log.warn(
           "Failed to connect to hypervisor {}:{} : {}",

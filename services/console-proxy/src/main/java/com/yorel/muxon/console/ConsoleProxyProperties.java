@@ -33,10 +33,10 @@ public class ConsoleProxyProperties {
   private long cleanupIntervalMs = 60_000L;
 
   /**
-   * When true, trust all TLS certificates when connecting to hypervisor VNC (e.g. Proxmox). Use
-   * only in dev/lab.
+   * When true, accept any certificate from every hypervisor, whatever the provider's TLS settings
+   * say. Use only in a lab.
    */
-  private boolean trustAllHypervisorTls = true;
+  private boolean trustAllHypervisorTls = false;
 
   public List<String> getAllowedOrigins() {
     return allowedOrigins;

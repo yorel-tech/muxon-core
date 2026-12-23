@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.common.tls.HypervisorTls;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -27,17 +28,11 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.GeneralSecurityException;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -51,17 +46,14 @@ public final class ProxmoxStorageUploader {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final int MAX_FILENAME_LEN = 255;
   private static final Duration HTTP_TIMEOUT = Duration.ofMinutes(30);
+  private static final Duration SIGN_IN_TIMEOUT = Duration.ofSeconds(30);
   private static final int UPLOAD_COPY_BUFFER = 64 * 1024;
-  private static final SSLContext INSECURE_SSL = buildInsecureSslContext();
 
-  /** Ticket cookie + CSRF token returned by {@code /access/ticket}. */
-  public record PveAuthSession(String pveAuthCookie, String csrfToken) {}
-
-  private final HttpClient httpClient;
-
-  public ProxmoxStorageUploader() {
-    this.httpClient = buildInsecureHttpClient();
-  }
+  /**
+   * Ticket cookie + CSRF token returned by {@code /access/ticket}, with the TLS settings of the
+   * provider that issued them.
+   */
+  public record PveAuthSession(String pveAuthCookie, String csrfToken, HypervisorTls tls) {}
 
   /**
    * Maps a leaf filename to Proxmox upload {@code content} parameter (multipart field {@code
@@ -174,15 +166,19 @@ public final class ProxmoxStorageUploader {
     Objects.requireNonNull(endpoint, "endpoint");
     Objects.requireNonNull(credentials, "credentials");
     Endpoint ep = Endpoint.parse(endpoint);
+    HypervisorTls tls = HypervisorTls.fromCredentials(credentials);
     String username = credentials.get("username");
     String password = credentials.get("password");
-    String realm = credentials.getOrDefault("realm", "pam");
+    String realm = credentials.get("realm");
+    if (realm == null || realm.isBlank()) {
+      realm = "pam";
+    }
     if (username != null && username.contains("@")) {
       int at = username.indexOf('@');
       realm = username.substring(at + 1);
       username = username.substring(0, at);
     }
-    if (username == null || password == null) {
+    if (username == null || username.isBlank() || password == null || password.isBlank()) {
       throw new IOException("Proxmox credentials require username and password for ticket auth");
     }
     String form =
@@ -190,12 +186,12 @@ public final class ProxmoxStorageUploader {
     String url = ep.baseApi() + "/access/ticket";
     HttpRequest request =
         HttpRequest.newBuilder(URI.create(url))
-            .timeout(HTTP_TIMEOUT)
+            .timeout(SIGN_IN_TIMEOUT)
             .version(HttpClient.Version.HTTP_1_1)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8))
             .build();
-    try {
+    try (HttpClient httpClient = newHttpClient(tls)) {
       HttpResponse<String> response =
           httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
       if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -212,7 +208,7 @@ public final class ProxmoxStorageUploader {
       if (ticket == null || csrf == null) {
         throw new IOException("Proxmox ticket response missing ticket or CSRFPreventionToken");
       }
-      return new PveAuthSession(ticket, csrf);
+      return new PveAuthSession(ticket, csrf, tls);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IOException("Proxmox ticket interrupted", e);
@@ -254,7 +250,7 @@ public final class ProxmoxStorageUploader {
     long fileSize = Files.size(localFile);
     long totalLen = Math.addExact(Math.addExact(part1.length, fileSize), closing.length);
 
-    HttpURLConnection conn = openUploadConnection(ep, url);
+    HttpURLConnection conn = openUploadConnection(ep, url, session.tls());
     conn.setRequestMethod("POST");
     conn.setDoOutput(true);
     conn.setUseCaches(false);
@@ -318,6 +314,19 @@ public final class ProxmoxStorageUploader {
 
   public void waitForTask(
       String endpoint, PveAuthSession session, String nodeName, String upid, int maxWaitSeconds)
+      throws IOException {
+    try (HttpClient httpClient = newHttpClient(session.tls())) {
+      waitForTask(httpClient, endpoint, session, nodeName, upid, maxWaitSeconds);
+    }
+  }
+
+  private static void waitForTask(
+      HttpClient httpClient,
+      String endpoint,
+      PveAuthSession session,
+      String nodeName,
+      String upid,
+      int maxWaitSeconds)
       throws IOException {
     Endpoint ep = Endpoint.parse(endpoint);
     String encodedUpid = urlPathSegment(upid);
@@ -457,13 +466,12 @@ public final class ProxmoxStorageUploader {
     return n == null || n.isNull() ? null : n.asText();
   }
 
-  private static HttpURLConnection openUploadConnection(Endpoint ep, String urlStr)
-      throws IOException {
+  private static HttpURLConnection openUploadConnection(
+      Endpoint ep, String urlStr, HypervisorTls tls) throws IOException {
     var url = URI.create(urlStr).toURL();
     if (ep.https()) {
       HttpsURLConnection c = (HttpsURLConnection) url.openConnection();
-      c.setSSLSocketFactory(INSECURE_SSL.getSocketFactory());
-      c.setHostnameVerifier((hostname, session) -> true);
+      c.setSSLSocketFactory(tls.sslContext().getSocketFactory());
       return c;
     }
     return (HttpURLConnection) url.openConnection();
@@ -491,36 +499,11 @@ public final class ProxmoxStorageUploader {
     }
   }
 
-  private static SSLContext buildInsecureSslContext() {
-    try {
-      TrustManager[] trust =
-          new TrustManager[] {
-            new X509TrustManager() {
-              @Override
-              public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-              @Override
-              public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-              @Override
-              public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-              }
-            }
-          };
-      SSLContext ssl = SSLContext.getInstance("TLS");
-      ssl.init(null, trust, new SecureRandom());
-      return ssl;
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException("Failed to build insecure SSLContext", e);
-    }
-  }
-
-  private static HttpClient buildInsecureHttpClient() {
+  private static HttpClient newHttpClient(HypervisorTls tls) {
     return HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofSeconds(30))
-        .sslContext(INSECURE_SSL)
+        .sslContext(tls.sslContext())
         .build();
   }
 
