@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -300,108 +301,91 @@ public class ProxmoxVmProvider implements VmProvider {
 
   @Override
   public CompletableFuture<VmOperationResult> startVm(VmOperationRequest request) {
-    logger.info("Starting VM {} on Proxmox provider {}", request.vmId(), providerId);
-
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            // Implementation similar to deleteVm but for start operation
-            // TODO: Implement start operation
-            return VmOperationResult.failure("Start operation not yet implemented");
-          } catch (Exception e) {
-            logger.error(
-                "Failed to start VM {} on Proxmox provider {}: {}",
-                request.vmId(),
-                providerId,
-                e.getMessage(),
-                e);
-            return VmOperationResult.failure("Failed to start VM: " + e.getMessage());
-          }
-        });
+    return powerOperation("start", request, ProxmoxVmPowerControl::start);
   }
 
   @Override
   public CompletableFuture<VmOperationResult> stopVm(VmOperationRequest request) {
-    logger.info("Stopping VM {} on Proxmox provider {}", request.vmId(), providerId);
-
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            // TODO: Implement stop operation
-            return VmOperationResult.failure("Stop operation not yet implemented");
-          } catch (Exception e) {
-            logger.error(
-                "Failed to stop VM {} on Proxmox provider {}: {}",
-                request.vmId(),
-                providerId,
-                e.getMessage(),
-                e);
-            return VmOperationResult.failure("Failed to stop VM: " + e.getMessage());
-          }
-        });
+    return powerOperation("stop", request, ProxmoxVmPowerControl::stop);
   }
 
   @Override
   public CompletableFuture<VmOperationResult> restartVm(VmOperationRequest request) {
-    logger.info("Restarting VM {} on Proxmox provider {}", request.vmId(), providerId);
-
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            // TODO: Implement restart operation
-            return VmOperationResult.failure("Restart operation not yet implemented");
-          } catch (Exception e) {
-            logger.error(
-                "Failed to restart VM {} on Proxmox provider {}: {}",
-                request.vmId(),
-                providerId,
-                e.getMessage(),
-                e);
-            return VmOperationResult.failure("Failed to restart VM: " + e.getMessage());
-          }
-        });
+    return powerOperation("restart", request, ProxmoxVmPowerControl::restart);
   }
 
   @Override
   public CompletableFuture<VmOperationResult> suspendVm(VmOperationRequest request) {
-    logger.info("Suspending VM {} on Proxmox provider {}", request.vmId(), providerId);
-
-    return CompletableFuture.supplyAsync(
-        () -> {
-          try {
-            // TODO: Implement suspend operation
-            return VmOperationResult.failure("Suspend operation not yet implemented");
-          } catch (Exception e) {
-            logger.error(
-                "Failed to suspend VM {} on Proxmox provider {}: {}",
-                request.vmId(),
-                providerId,
-                e.getMessage(),
-                e);
-            return VmOperationResult.failure("Failed to suspend VM: " + e.getMessage());
-          }
-        });
+    return powerOperation("suspend", request, ProxmoxVmPowerControl::suspend);
   }
 
   @Override
   public CompletableFuture<VmOperationResult> resumeVm(VmOperationRequest request) {
-    logger.info("Resuming VM {} on Proxmox provider {}", request.vmId(), providerId);
+    return powerOperation("resume", request, ProxmoxVmPowerControl::resume);
+  }
+
+  private CompletableFuture<VmOperationResult> powerOperation(
+      String operation,
+      VmOperationRequest request,
+      BiFunction<ProxmoxVmPowerControl, Integer, VmInfo> action) {
+    logger.info("VM {} {} on Proxmox provider {}", request.vmId(), operation, providerId);
 
     return CompletableFuture.supplyAsync(
         () -> {
           try {
-            // TODO: Implement resume operation
-            return VmOperationResult.failure("Resume operation not yet implemented");
+            String externalId = request.externalVmId();
+            if (externalId == null || externalId.isBlank()) {
+              return VmOperationResult.failure("VM has no external ID (Proxmox VMID)");
+            }
+            Optional<ProviderEntity> provider = providerRepository.findById(providerId);
+            if (provider.isEmpty()) {
+              return VmOperationResult.failure("Provider not found");
+            }
+            ProxmoxVmPowerControl power =
+                ProxmoxVmPowerControl.connect(
+                    provider.get().getEndpoint(), provider.get().getCredentials());
+            VmInfo vmInfo = action.apply(power, Integer.parseInt(externalId.trim()));
+            logger.info(
+                "VM {} {} finished on Proxmox provider {}", request.vmId(), operation, providerId);
+            return VmOperationResult.success(vmInfo);
           } catch (Exception e) {
             logger.error(
-                "Failed to resume VM {} on Proxmox provider {}: {}",
+                "Failed to {} VM {} on Proxmox provider {}: {}",
+                operation,
                 request.vmId(),
                 providerId,
                 e.getMessage(),
                 e);
-            return VmOperationResult.failure("Failed to resume VM: " + e.getMessage());
+            return powerFailure(operation, e);
           }
         });
+  }
+
+  /** The worker reports {@code message} to the user, so it is set alongside the typed error. */
+  private static VmOperationResult powerFailure(String operation, Exception e) {
+    String message = "Failed to " + operation + " VM: " + e.getMessage();
+    ProxmoxApiException.Kind kind = e instanceof ProxmoxApiException api ? api.kind() : null;
+    ProviderError.ErrorCode code =
+        switch (kind) {
+          case TIMEOUT -> ProviderError.ErrorCode.TIMEOUT;
+          case NETWORK -> ProviderError.ErrorCode.NETWORK_ERROR;
+          case AUTHENTICATION, FORBIDDEN -> ProviderError.ErrorCode.AUTHENTICATION_ERROR;
+          case null, default -> ProviderError.ErrorCode.PROVIDER_ERROR;
+        };
+    VmOperationResult.ResultType type =
+        switch (kind) {
+          case TIMEOUT -> VmOperationResult.ResultType.TIMEOUT;
+          case NOT_FOUND -> VmOperationResult.ResultType.NOT_FOUND;
+          case null, default -> VmOperationResult.ResultType.FAILED;
+        };
+    ProviderError error =
+        ProviderError.builder()
+            .code(code)
+            .message(message)
+            .providerErrorCode("PROXMOX_ERROR")
+            .retryable(e instanceof ProxmoxApiException api && api.retryable())
+            .build();
+    return new VmOperationResult(type, null, message, error);
   }
 
   @Override
