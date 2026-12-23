@@ -32,8 +32,10 @@ import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -196,11 +198,48 @@ class AuthorizationMatrixTest {
     return Stream.of(TA, OP, US);
   }
 
+  @Test
+  void serviceAccountUsesItsRoleInItsOwnTenantOnly() throws Exception {
+    String vms = "/api/v1/tenants/{tenantId}/vms";
+    assertEquals(200, serviceAccountStatus(OP, TENANT, "POST", vms));
+    assertEquals(200, serviceAccountStatus(OP, TENANT, "GET", vms));
+    assertEquals(403, serviceAccountStatus(OP, OTHER_TENANT, "POST", vms));
+    assertEquals(403, serviceAccountStatus(OP, OTHER_TENANT, "GET", vms));
+    assertEquals(403, serviceAccountStatus(US, TENANT, "POST", vms));
+  }
+
+  @ParameterizedTest(name = "service account with a tenant role cannot {0} {1}")
+  @CsvSource({
+    "GET, /api/v1/jobs",
+    "POST, /api/v1/jobs/{jobId}/cancel",
+    "GET, /api/v1/compute-profiles",
+    "DELETE, /api/v1/compute-profiles/{profileId}",
+    "GET, /api/v1/datacenters",
+  })
+  void serviceAccountTenantRoleDoesNotReachEndpointsOutsideTheTenant(String method, String pattern)
+      throws Exception {
+    assertEquals(403, serviceAccountStatus(TA, TENANT, method, pattern));
+  }
+
+  private int serviceAccountStatus(String role, UUID requestTenant, String method, String pattern)
+      throws Exception {
+    UserRoleBindingViewEntity b = binding("ext-" + role, role);
+    b.setSubjectType("SERVICE_ACCOUNT");
+    return statusFor(b, requestTenant, method, pattern);
+  }
+
   private int statusFor(String role, UUID requestTenant, String method, String pattern)
       throws Exception {
+    return statusFor(binding("ext-" + role, role), requestTenant, method, pattern);
+  }
+
+  private int statusFor(
+      UserRoleBindingViewEntity binding, UUID requestTenant, String method, String pattern)
+      throws Exception {
     HandlerMethod handler = find(method, pattern);
-    UserPrincipal user = new UserPrincipal("ext-" + role, role, List.of());
-    when(repo.findByExternalId(user.id())).thenReturn(List.of(binding(user.id(), role)));
+    UserPrincipal user =
+        new UserPrincipal(binding.getExternalId(), binding.getRoleName(), List.of());
+    when(repo.findByExternalId(user.id())).thenReturn(List.of(binding));
     SecurityContextHolder.getContext()
         .setAuthentication(new TestingAuthenticationToken(user, null));
 
@@ -218,6 +257,7 @@ class AuthorizationMatrixTest {
     UserRoleBindingViewEntity b = new UserRoleBindingViewEntity();
     b.setExternalId(externalId);
     b.setRoleName(role);
+    b.setSubjectType("USER");
     if (SA.equals(role)) {
       b.setScopeType("SYSTEM");
     } else {

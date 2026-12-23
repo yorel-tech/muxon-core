@@ -94,10 +94,6 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-    ApiKeyHeader:
-      type: apiKey
-      in: header
-      name: X-API-Key
     OAuth2:
       type: oauth2
       flows:
@@ -107,10 +103,9 @@ components:
             admin: "Full admin access"
             read: "Read-only access"
 
-# Apply security globally: either BearerAuth OR ApiKeyHeader OR OAuth2 (clientCredentials w/ scopes)
+# Apply security globally: either BearerAuth OR OAuth2 (clientCredentials w/ scopes)
 security:
   - BearerAuth: []
-  - ApiKeyHeader: []
   - OAuth2: ["read"]
 
 paths:

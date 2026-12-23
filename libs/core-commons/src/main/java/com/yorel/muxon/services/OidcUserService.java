@@ -34,6 +34,8 @@ import tools.jackson.databind.ObjectMapper;
 
 public class OidcUserService {
 
+  private static final String SERVICE_ACCOUNT_PREFIX = "service-account-";
+
   private final RestTemplate restTemplate;
   private final ObjectMapper objectMapper;
 
@@ -106,6 +108,43 @@ public class OidcUserService {
     }
   }
 
+  /** True for the account Keycloak creates for a client that has service accounts enabled. */
+  public static boolean isServiceAccountUsername(String username) {
+    return username != null && username.startsWith(SERVICE_ACCOUNT_PREFIX);
+  }
+
+  /** Finds the service account of a client, or null if the client has none. */
+  public OidcUserInfo getServiceAccount(
+      String serviceClientId, String issuerUri, String clientId, String clientSecret) {
+    String username = SERVICE_ACCOUNT_PREFIX + serviceClientId;
+    String realm = extractRealm(issuerUri);
+    // Keycloak leaves service accounts out of user lists, but returns them for an exact username.
+    String url =
+        issuerUri.replace("/realms/" + realm, "/admin/realms/" + realm + "/users")
+            + "?username={username}&exact=true";
+
+    HttpHeaders headers = new HttpHeaders();
+    headers.setBearerAuth(getAccessToken(issuerUri, clientId, clientSecret));
+
+    ResponseEntity<String> response =
+        restTemplate.exchange(
+            url, HttpMethod.GET, new HttpEntity<>(headers), String.class, username);
+    try {
+      for (JsonNode user : objectMapper.readTree(response.getBody())) {
+        // Keycloak stores usernames in lower case.
+        if (username.equalsIgnoreCase(user.get("username").asText())) {
+          OidcUserInfo info = new OidcUserInfo();
+          info.setSub(user.get("id").asText());
+          info.setPreferredUsername(user.get("username").asText());
+          return info;
+        }
+      }
+      return null;
+    } catch (JacksonException e) {
+      throw new RuntimeException("Failed to parse service account", e);
+    }
+  }
+
   public OidcUserInfo getUserByExternalId(
       String externalId, String issuerUri, String clientId, String clientSecret) {
     // Assuming externalId is the Keycloak user id
@@ -118,8 +157,12 @@ public class OidcUserService {
     headers.setBearerAuth(accessToken);
     HttpEntity<?> entity = new HttpEntity<>(headers);
 
-    ResponseEntity<String> response =
-        restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+    ResponseEntity<String> response;
+    try {
+      response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+    } catch (HttpClientErrorException.NotFound e) {
+      return null;
+    }
     try {
       JsonNode user = objectMapper.readTree(response.getBody());
       OidcUserInfo info = new OidcUserInfo();

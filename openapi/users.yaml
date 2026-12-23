@@ -54,6 +54,10 @@ components:
         role_name:
           type: string
           example: "system:admin"
+        subject_type:
+          type: string
+          description: Whether this entry is a person (user) or a service account (service_account)
+          example: "user"
         scope_type:
           type: string
           example: "SYSTEM"
@@ -196,7 +200,7 @@ paths:
       operationId: addSystemUsers
       tags: [Users]
       summary: Add users to system
-      description: Adds Keycloak users to the system by creating idp_user entries (if needed) and role bindings
+      description: Adds Keycloak users or service accounts to the system by creating idp_user entries (if needed) and role bindings
       requestBody:
         required: true
         content:
@@ -297,7 +301,7 @@ paths:
       operationId: addTenantUsers
       tags: [Users]
       summary: Add users to tenant
-      description: Adds Keycloak users to a tenant by creating idp_user entries (if needed) and role bindings
+      description: Adds Keycloak users or service accounts to a tenant by creating idp_user entries (if needed) and role bindings
       parameters:
         - $ref: './commons.yaml#/components/parameters/tenantId'
       requestBody:

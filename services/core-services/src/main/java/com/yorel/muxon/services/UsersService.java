@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -66,6 +67,10 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class UsersService {
+
+  /** Subjects that sign in with a token. Their bindings point at an idp_users row. */
+  private static final Set<RoleBindingSubjectType> SIGN_IN_SUBJECTS =
+      Set.of(RoleBindingSubjectType.USER, RoleBindingSubjectType.SERVICE_ACCOUNT);
 
   @Autowired private UserRoleBindingViewRepository userRoleBindingViewRepository;
 
@@ -234,8 +239,7 @@ public class UsersService {
   @Transactional
   public void deleteSystemUser(UUID userId) {
     List<RoleBindingEntity> bindings =
-        roleBindingRepository.findBySubjectTypeAndSubjectId(
-            RoleBindingSubjectType.USER, userId.toString());
+        roleBindingRepository.findBySubjectTypeInAndSubjectId(SIGN_IN_SUBJECTS, userId.toString());
 
     // Filter for SYSTEM scope only
     List<RoleBindingEntity> systemBindings =
@@ -255,8 +259,7 @@ public class UsersService {
   @Transactional
   public void deleteTenantUser(UUID tenantId, UUID userId) {
     List<RoleBindingEntity> bindings =
-        roleBindingRepository.findBySubjectTypeAndSubjectId(
-            RoleBindingSubjectType.USER, userId.toString());
+        roleBindingRepository.findBySubjectTypeInAndSubjectId(SIGN_IN_SUBJECTS, userId.toString());
 
     // Filter for TENANT scope with matching tenantId
     List<RoleBindingEntity> tenantBindings =
@@ -280,8 +283,7 @@ public class UsersService {
   @Transactional
   public RoleBinding updateSystemUserRole(UUID userId, RoleUpdateRequest request) {
     List<RoleBindingEntity> bindings =
-        roleBindingRepository.findBySubjectTypeAndSubjectId(
-            RoleBindingSubjectType.USER, userId.toString());
+        roleBindingRepository.findBySubjectTypeInAndSubjectId(SIGN_IN_SUBJECTS, userId.toString());
 
     // Find SYSTEM scope binding
     RoleBindingEntity systemBinding =
@@ -307,8 +309,7 @@ public class UsersService {
   @Transactional
   public RoleBinding updateTenantUserRole(UUID tenantId, UUID userId, RoleUpdateRequest request) {
     List<RoleBindingEntity> bindings =
-        roleBindingRepository.findBySubjectTypeAndSubjectId(
-            RoleBindingSubjectType.USER, userId.toString());
+        roleBindingRepository.findBySubjectTypeInAndSubjectId(SIGN_IN_SUBJECTS, userId.toString());
 
     // Find TENANT scope binding for this tenant
     RoleBindingEntity tenantBinding =
@@ -347,12 +348,14 @@ public class UsersService {
       RoleBindingSubjectType subjectType =
           RoleBindingSubjectType.valueOf(item.getSubjectType().name());
       RoleScopeType scopeType = RoleScopeType.valueOf(item.getScopeType().name());
-      // Callers name a user by the identity provider's ID. Bindings are stored against the
-      // idp_users row, which is what the user_role_bindings view joins on.
+      // Callers name a user by the identity provider's ID, and a service account by that ID or its
+      // client ID. Bindings are stored against the idp_users row, which is what the
+      // user_role_bindings view joins on.
       String subjectId = item.getSubjectId();
-      if (subjectType == RoleBindingSubjectType.USER) {
-        externalIds.add(subjectId);
-        subjectId = findOrCreateIdpUser(subjectId).getId().toString();
+      if (SIGN_IN_SUBJECTS.contains(subjectType)) {
+        IdpUserEntity subject = resolveSubject(subjectType, subjectId);
+        externalIds.add(subject.getExternalId());
+        subjectId = subject.getId().toString();
       }
       // Requests carry no scope ID for the system scope. It is stored as the system tenant.
       UUID scopeId =
@@ -415,10 +418,12 @@ public class UsersService {
 
   private static void validateBindingCreateItem(RoleBindingCreateItem item) {
     if (RoleBindingCreateItem.SubjectTypeEnum.USER.equals(item.getSubjectType())
-        || RoleBindingCreateItem.SubjectTypeEnum.SERVICE_ACCOUNT.equals(item.getSubjectType())) {
-      if (!UuidUtils.isValidUUID(item.getSubjectId())) {
-        throw new RuntimeException("Invalid subject ID format: must be a valid UUID");
-      }
+        && !UuidUtils.isValidUUID(item.getSubjectId())) {
+      throw new RuntimeException("Invalid subject ID format: must be a valid UUID");
+    }
+    if (RoleBindingCreateItem.SubjectTypeEnum.SERVICE_ACCOUNT.equals(item.getSubjectType())
+        && (item.getSubjectId() == null || item.getSubjectId().isBlank())) {
+      throw new IllegalArgumentException("subjectId is required: the service account's client ID");
     }
     if (RoleBindingCreateItem.ScopeTypeEnum.TENANT.equals(item.getScopeType())
         && item.getScopeId() == null) {
@@ -473,56 +478,95 @@ public class UsersService {
   }
 
   /**
+   * Finds the idp_users row a binding is stored against, creating it on first use.
+   *
+   * @throws IllegalArgumentException if the subject does not exist or is of the other type
+   */
+  private IdpUserEntity resolveSubject(RoleBindingSubjectType subjectType, String subjectId) {
+    if (subjectType == RoleBindingSubjectType.SERVICE_ACCOUNT
+        && !UuidUtils.isValidUUID(subjectId)) {
+      return findOrCreateServiceAccountByClientId(subjectId);
+    }
+    IdpUserEntity subject = findOrCreateIdpUser(subjectId);
+    boolean serviceAccount = OidcUserService.isServiceAccountUsername(subject.getUsername());
+    if (serviceAccount != (subjectType == RoleBindingSubjectType.SERVICE_ACCOUNT)) {
+      throw new IllegalArgumentException(
+          serviceAccount
+              ? "Subject is a service account; use subjectType service_account: " + subjectId
+              : "Subject is not a service account: " + subjectId);
+    }
+    return subject;
+  }
+
+  private IdpUserEntity findOrCreateServiceAccountByClientId(String clientId) {
+    OidcIdentityProviderEntity idp = requireOidcProvider();
+    OidcMetadata metadata = idp.getOidcMetadata();
+    OidcUserInfo info =
+        oidcUserService.getServiceAccount(
+            clientId,
+            metadata.resolveServerIssuerUri(),
+            metadata.getClientId(),
+            EncryptionUtil.decrypt(metadata.getClientSecret()));
+    if (info == null) {
+      throw new IllegalArgumentException(
+          "No client with a service account found in the identity provider: " + clientId);
+    }
+    return findIdpUser(info.getSub()).orElseGet(() -> saveIdpUser(idp, info));
+  }
+
+  private Optional<IdpUserEntity> findIdpUser(String externalId) {
+    return idpUserRepository.findAll().stream()
+        .filter(u -> externalId.equals(u.getExternalId()))
+        .findFirst();
+  }
+
+  /**
    * Create idp_user entry if it doesn't exist. This is needed when adding users from Keycloak to
    * system/tenant.
    */
   private IdpUserEntity findOrCreateIdpUser(String externalId) {
-    // Check if idp_user already exists
-    List<IdpUserEntity> existingUsers =
-        idpUserRepository.findAll().stream()
-            .filter(u -> externalId.equals(u.getExternalId()))
-            .toList();
-
-    if (!existingUsers.isEmpty()) {
-      return existingUsers.get(0);
+    Optional<IdpUserEntity> existing = findIdpUser(externalId);
+    if (existing.isPresent()) {
+      return existing.get();
     }
 
-    // Get the identity provider from the role
-    // For now, we'll use the first available OIDC provider
+    OidcIdentityProviderEntity idp = requireOidcProvider();
+    OidcMetadata oidcMetadata = idp.getOidcMetadata();
+    OidcUserInfo userInfo =
+        oidcUserService.getUserByExternalId(
+            externalId,
+            oidcMetadata.resolveServerIssuerUri(),
+            oidcMetadata.getClientId(),
+            EncryptionUtil.decrypt(oidcMetadata.getClientSecret()));
+
+    if (userInfo == null) {
+      throw new IllegalArgumentException(
+          "Subject not found in the identity provider: " + externalId);
+    }
+    return saveIdpUser(idp, userInfo);
+  }
+
+  /** The first OIDC provider, with the credentials needed to look up its users. */
+  private OidcIdentityProviderEntity requireOidcProvider() {
     IdentityProviderEntity idp =
         identityProviderRepository.findAll().stream()
             .filter(i -> i.getProtocol() != null && i.getProtocol().name().equals("OIDC"))
             .findFirst()
             .orElseThrow(() -> new RuntimeException("No OIDC identity provider found"));
 
-    if (!(idp instanceof OidcIdentityProviderEntity)) {
+    if (!(idp instanceof OidcIdentityProviderEntity oidcIdp)) {
       throw new RuntimeException("Identity provider is not an OIDC provider");
     }
-
-    OidcIdentityProviderEntity oidcIdp = (OidcIdentityProviderEntity) idp;
     OidcMetadata oidcMetadata = oidcIdp.getOidcMetadata();
     if (oidcMetadata == null
         || oidcMetadata.getClientId() == null
         || oidcMetadata.getClientSecret() == null) {
       throw new RuntimeException("Identity provider credentials not configured for user lookup");
     }
+    return oidcIdp;
+  }
 
-    // Decrypt client secret before using it
-    String decryptedClientSecret = EncryptionUtil.decrypt(oidcMetadata.getClientSecret());
-
-    // Fetch user info from Keycloak to populate the idp_user entry
-    OidcUserInfo userInfo =
-        oidcUserService.getUserByExternalId(
-            externalId,
-            oidcMetadata.resolveServerIssuerUri(),
-            oidcMetadata.getClientId(),
-            decryptedClientSecret);
-
-    if (userInfo == null) {
-      throw new RuntimeException("User not found in Keycloak: " + externalId);
-    }
-
-    // Create idp_user entry
+  private IdpUserEntity saveIdpUser(IdentityProviderEntity idp, OidcUserInfo userInfo) {
     IdpUserEntity idpUser = new IdpUserEntity();
     idpUser.setId(UUID.randomUUID());
     idpUser.setExternalId(userInfo.getSub());
@@ -549,6 +593,7 @@ public class UsersService {
     user.setUserCreatedAt(entity.getUserCreatedAt().atOffset(ZoneOffset.UTC));
     user.setUserUpdatedAt(entity.getUserUpdatedAt().atOffset(ZoneOffset.UTC));
     user.setRoleName(entity.getRoleName());
+    user.setSubjectType(subjectTypeToApi(RoleBindingSubjectType.valueOf(entity.getSubjectType())));
     user.setScopeType(entity.getScopeType());
     user.setScopeId(entity.getScopeId());
     user.setExpiresAt(
