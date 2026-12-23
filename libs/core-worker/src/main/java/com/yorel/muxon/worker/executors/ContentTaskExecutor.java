@@ -216,14 +216,28 @@ public class ContentTaskExecutor {
       }
 
       int uploadCount = 0;
-      int n = available.size();
-      int done = 0;
-      if (n == 0) {
+      if (available.isEmpty()) {
         jobEvents.completed(entry.id(), jobId, replicateResult(libraryId, datacenterId, 0));
         publishDistributionCompleted(distributionId, entry.id());
         commandQueue.markCompleted(entry.id());
         return;
       }
+      Map<UUID, List<String>> nodesByPool = new HashMap<>();
+      for (ProviderStorageEntity ps : poolEntities) {
+        nodesByPool.put(ps.getId(), nodesHolding(providerId, ps));
+      }
+      long copies = nodesByPool.values().stream().mapToLong(List::size).sum();
+      long totalBytes = 0;
+      for (ContentItemEntity item : available) {
+        totalBytes += copies * uploadSize(artifactRoot, item);
+      }
+      UploadProgress progress =
+          new UploadProgress(
+              totalBytes,
+              percent -> {
+                jobEvents.progress(entry.id(), jobId, percent);
+                publishDistributionProgress(distributionId, entry.id(), percent);
+              });
       for (ContentItemEntity item : available) {
         String rel = item.getProviderRelativePath();
         if (rel == null || rel.isBlank()) {
@@ -249,14 +263,14 @@ public class ContentTaskExecutor {
                 item.getId(),
                 src);
           }
-          done++;
+          progress.fileDone(copies * uploadSize(artifactRoot, item));
           continue;
         }
 
         List<Path> uploads = filesToUpload(item.getContentType(), src);
         for (ProviderStorageEntity ps : poolEntities) {
           String storagePoolId = ps.getExternalId().trim();
-          for (String nodeName : nodesHolding(providerId, ps)) {
+          for (String nodeName : nodesByPool.get(ps.getId())) {
             for (Path file : uploads) {
               if (isCancelled(jobId)) {
                 cancelReplicate(entry.id(), jobId, distributionId);
@@ -279,16 +293,16 @@ public class ContentTaskExecutor {
                       proxmoxContent,
                       uploadName,
                       file,
-                      item.getContentType());
+                      item.getContentType(),
+                      progress::sending);
               proxmoxStorageUploader.waitForTask(
                   entity.getEndpoint(), session, nodeName, upid, execTimeoutSec);
+              progress.fileDone(Files.size(file));
               uploadCount++;
             }
           }
         }
 
-        done++;
-        int progressPercent = n == 0 ? 100 : (done * 100 / n);
         publishDistributionItemUpdated(
             distributionId,
             entry.id(),
@@ -297,8 +311,7 @@ public class ContentTaskExecutor {
             sizeBytes,
             true,
             null,
-            progressPercent);
-        jobEvents.progress(entry.id(), jobId, progressPercent);
+            progress.percent());
       }
 
       jobEvents.completed(entry.id(), jobId, replicateResult(libraryId, datacenterId, uploadCount));
@@ -347,6 +360,15 @@ public class ContentTaskExecutor {
     } catch (Exception ex) {
       logger.warn("Failed to publish CL_DISTRIBUTION_ITEM_UPDATED: {}", ex.getMessage());
     }
+  }
+
+  private void publishDistributionProgress(UUID distributionId, UUID taskId, int percent) {
+    entityEventQueue.publishEntityEvent(
+        EntityType.CONTENT_LIBRARY,
+        distributionId,
+        EntityEventQueue.EntityEventTypes.CL_DISTRIBUTION_PROGRESS,
+        taskId,
+        Map.of("progressPercent", percent));
   }
 
   private void publishDistributionCompleted(UUID distributionId, UUID taskId) {
@@ -444,6 +466,27 @@ public class ContentTaskExecutor {
         throw new IOException("VM template has no disk images in " + disks);
       }
       return found;
+    }
+  }
+
+  /** Bytes sent for one copy of an item. An item that cannot be read fails when its turn comes. */
+  private static long uploadSize(Path artifactRoot, ContentItemEntity item) {
+    String rel = item.getProviderRelativePath();
+    if (rel == null || rel.isBlank()) {
+      return 0;
+    }
+    Path src = artifactRoot.resolve(rel).normalize();
+    if (!src.startsWith(artifactRoot)) {
+      return 0;
+    }
+    try {
+      long size = 0;
+      for (Path file : filesToUpload(item.getContentType(), src)) {
+        size += Files.size(file);
+      }
+      return size;
+    } catch (IOException e) {
+      return 0;
     }
   }
 

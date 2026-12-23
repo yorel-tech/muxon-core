@@ -68,7 +68,8 @@ final class ProxmoxFirstBoot {
     ProxmoxStorageUploader uploader = new ProxmoxStorageUploader();
     ProxmoxStorageUploader.PveAuthSession session = uploader.authenticate(endpoint, credentials);
     String upid =
-        uploader.upload(endpoint, session, node, SEED_STORAGE, "iso", fileName, seed, null);
+        uploader.upload(
+            endpoint, session, node, SEED_STORAGE, "iso", fileName, seed, null, sent -> {});
     uploader.waitForTask(endpoint, session, node, upid, UPLOAD_TASK_SECONDS);
   }
 

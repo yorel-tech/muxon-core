@@ -89,6 +89,8 @@ public class EntityEventProcessor {
     switch (event.eventType()) {
       case EntityEventTypes.CL_DISTRIBUTION_ITEM_UPDATED ->
           contentLibraryEntityEventHandler.onItemUpdated(event);
+      case EntityEventTypes.CL_DISTRIBUTION_PROGRESS ->
+          contentLibraryEntityEventHandler.onProgress(event);
       case EntityEventTypes.CL_DISTRIBUTION_COMPLETED ->
           contentLibraryEntityEventHandler.onCompleted(event);
       case EntityEventTypes.CL_DISTRIBUTION_FAILED ->

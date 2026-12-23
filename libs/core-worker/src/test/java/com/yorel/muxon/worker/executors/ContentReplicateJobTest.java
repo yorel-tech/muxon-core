@@ -57,6 +57,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.LongConsumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -102,7 +103,7 @@ class ContentReplicateJobTest {
 
     job.setStatus(JobStatus.PENDING);
     when(jobs.findById(jobId)).thenReturn(Optional.of(job));
-    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any()))
+    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any(), any()))
         .thenReturn("UPID:pve:1");
 
     JobEventPublisher publisher = new JobEventPublisher();
@@ -139,13 +140,38 @@ class ContentReplicateJobTest {
         .verify(taskEvents)
         .publishTaskEvent(eq(commandId), eq(TaskEventTypes.COMPLETED), done.capture());
     assertTrue(done.getValue().get(PayloadKeys.RESULT).toString().contains("\"uploadCount\":2"));
+    verify(entityEvents)
+        .publishEntityEvent(
+            EntityType.CONTENT_LIBRARY,
+            distributionId,
+            EntityEventTypes.CL_DISTRIBUTION_PROGRESS,
+            commandId,
+            Map.of("progressPercent", 50));
     verify(jobs, never()).save(any());
     verify(commands).markCompleted(commandId);
   }
 
   @Test
+  void progressMovesWhileASingleFileIsBeingSent() throws IOException {
+    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+        .thenAnswer(
+            call -> {
+              call.<LongConsumer>getArgument(8).accept(2);
+              return "UPID:pve:1";
+            });
+
+    executor.execute(command());
+
+    verify(taskEvents)
+        .publishTaskEvent(
+            commandId,
+            TaskEventTypes.HEARTBEAT,
+            Map.of(PayloadKeys.JOB_ID, jobId.toString(), PayloadKeys.PROGRESS_PERCENTAGE, 20));
+  }
+
+  @Test
   void failureIsReportedWithItsReason() throws IOException {
-    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any()))
+    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any(), any()))
         .thenThrow(new IOException("storage is full"));
 
     executor.execute(command());
@@ -165,7 +191,7 @@ class ContentReplicateJobTest {
 
   @Test
   void cancelDuringTheUploadSkipsTheRemainingFiles() throws IOException {
-    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any()))
+    when(uploader.upload(any(), any(), any(), any(), any(), any(), any(), any(), any()))
         .thenAnswer(
             call -> {
               job.setStatus(JobStatus.CANCELLED);
@@ -174,7 +200,8 @@ class ContentReplicateJobTest {
 
     executor.execute(command());
 
-    verify(uploader, times(1)).upload(any(), any(), any(), any(), any(), any(), any(), any());
+    verify(uploader, times(1))
+        .upload(any(), any(), any(), any(), any(), any(), any(), any(), any());
     assertCancelled();
   }
 
@@ -184,7 +211,7 @@ class ContentReplicateJobTest {
 
     executor.execute(command());
 
-    verify(uploader, never()).upload(any(), any(), any(), any(), any(), any(), any(), any());
+    verify(uploader, never()).upload(any(), any(), any(), any(), any(), any(), any(), any(), any());
     verify(taskEvents, never()).publishTaskEvent(any(), eq(TaskEventTypes.STARTED), any());
     assertCancelled();
   }
