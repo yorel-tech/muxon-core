@@ -22,6 +22,14 @@ public class OidcMetadata {
 
   // Required OIDC fields
   private String issuerUri;
+
+  /**
+   * Issuer address for calls made by Muxon itself. Set when the public issuer, which browsers use
+   * and tokens carry, cannot be reached from the services (e.g. a bundled Keycloak behind the
+   * gateway).
+   */
+  private String backchannelIssuerUri;
+
   private String clientId;
   private String clientSecret;
   private String redirectUri;
@@ -67,6 +75,21 @@ public class OidcMetadata {
 
   public void setIssuerUri(String issuerUri) {
     this.issuerUri = issuerUri;
+  }
+
+  public String getBackchannelIssuerUri() {
+    return backchannelIssuerUri;
+  }
+
+  public void setBackchannelIssuerUri(String backchannelIssuerUri) {
+    this.backchannelIssuerUri = backchannelIssuerUri;
+  }
+
+  /** Base address for server-to-server calls; never use it to validate a token's issuer. */
+  public String resolveServerIssuerUri() {
+    return backchannelIssuerUri != null && !backchannelIssuerUri.isBlank()
+        ? backchannelIssuerUri
+        : issuerUri;
   }
 
   public String getClientId() {

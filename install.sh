@@ -11,10 +11,12 @@ TEMPLATE_CONFIG="compose/initial-config.yaml.template"
 REALM_TEMPLATE="compose/keycloak/realm-muxon-dev.json"
 REALM_RUNTIME="compose/keycloak/realm-muxon-dev.runtime.json"
 OUT_CONFIG="initial-config.yaml"
+ENV_FILE="compose/.env"
+CERTS_DIR="certs"
 SECRETS_DIR="secrets"
 VERSION_FILE="VERSION"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8080/actuator/health}"
-HEALTH_TIMEOUT_SEC="${HEALTH_TIMEOUT_SEC:-180}"
+HEALTH_TIMEOUT_SEC="${HEALTH_TIMEOUT_SEC:-300}"
 
 PROFILE="internal"
 NON_INTERACTIVE=0
@@ -23,6 +25,14 @@ RENDER_ONLY=0
 SKIP_HEALTH=0
 
 MUXON_VERSION=""
+PUBLIC_HOST=""
+HTTPS_PORT=""
+PUBLIC_URL=""
+TLS_CERT=""
+TLS_KEY=""
+TLS_MODE="internal"
+WEB_CLIENT_ID=""
+BACKCHANNEL_ISSUER_URI=""
 INSTANCE_NAME=""
 INSTANCE_ID=""
 SYSTEM_ADMIN_USERNAME=""
@@ -38,18 +48,23 @@ Usage: ./install.sh [options]
 
   --profile internal|external   Bundled Postgres+Keycloak (default) or external only
   --version TAG                 Image tag (default: contents of VERSION)
+  --public-host HOST            Name or IP that browsers will use for this server
+  --https-port PORT             Default: 443
+  --tls-cert FILE               Certificate for --public-host, PEM with its chain
+  --tls-key FILE                Private key for --tls-cert (default: self-signed certificate)
   --admin-user EMAIL            System admin username (IdP user)
   --tenant-admin EMAIL          Tenant admin (default: same as --admin-user)
   --instance-name NAME          Default: docker
   --instance-id ID              Default: 1
-  --issuer-uri URI              Required for external; internal default Keycloak URI
-  --client-id ID                Default: muxon-api
+  --issuer-uri URI              Required for external; internal uses the bundled Keycloak
+  --client-id ID                API client in the IdP. Default: muxon-api
+  --web-client-id ID            Public web console client in the IdP. Default: muxon-web
   --datasource-url JDBC         Required for external; internal default postgres URL
   --datasource-user USER        Default: muxon
   --non-interactive             Fail if required inputs missing (no prompts)
   --regenerate-secrets          Overwrite existing secrets/*
   --render-only                 Secrets + templates only; do not start Compose
-  --skip-health                 Do not wait for actuator health
+  --skip-health                 Do not wait for the services to become healthy
   -h, --help                    Show this help
 EOF
 }
@@ -144,6 +159,21 @@ parse_args() {
       --version)
         MUXON_VERSION="${2:-}"; shift 2 || die "missing value for --version"
         ;;
+      --public-host)
+        PUBLIC_HOST="${2:-}"; shift 2 || die "missing value for --public-host"
+        ;;
+      --https-port)
+        HTTPS_PORT="${2:-}"; shift 2 || die "missing value for --https-port"
+        ;;
+      --tls-cert)
+        TLS_CERT="${2:-}"; shift 2 || die "missing value for --tls-cert"
+        ;;
+      --tls-key)
+        TLS_KEY="${2:-}"; shift 2 || die "missing value for --tls-key"
+        ;;
+      --web-client-id)
+        WEB_CLIENT_ID="${2:-}"; shift 2 || die "missing value for --web-client-id"
+        ;;
       --admin-user)
         SYSTEM_ADMIN_USERNAME="${2:-}"; shift 2 || die "missing value for --admin-user"
         ;;
@@ -223,15 +253,28 @@ phase_prerequisites() {
   [[ -f "$TEMPLATE_CONFIG" ]] || die "missing $TEMPLATE_CONFIG"
   [[ -f "$REALM_TEMPLATE" ]] || die "missing $REALM_TEMPLATE"
   [[ -f "scripts/create-secrets.sh" ]] || die "missing scripts/create-secrets.sh"
+  [[ -f "compose/gateway/Caddyfile" ]] || die "missing compose/gateway/Caddyfile"
+  [[ -f "compose/postgres/init-keycloak.sql" ]] || die "missing compose/postgres/init-keycloak.sql"
   case "$PROFILE" in
     internal|external) ;;
     *) die "--profile must be internal or external" ;;
   esac
+  if [[ -n "$TLS_CERT" || -n "$TLS_KEY" ]]; then
+    [[ -n "$TLS_CERT" && -n "$TLS_KEY" ]] || die "--tls-cert and --tls-key must be used together"
+    [[ -r "$TLS_CERT" ]] || die "cannot read $TLS_CERT"
+    [[ -r "$TLS_KEY" ]] || die "cannot read $TLS_KEY"
+  fi
   if [[ "$RENDER_ONLY" -eq 0 ]]; then
     have_cmd docker || die "docker is required (install Docker Engine 24+)"
     docker info >/dev/null 2>&1 || die "cannot talk to Docker daemon (start Docker or fix permissions)"
     docker compose version >/dev/null 2>&1 || die "docker compose v2 is required"
   fi
+}
+
+previous_setting() {
+  # Value of KEY in the compose/.env of an earlier run, if any.
+  [[ -f "$ENV_FILE" ]] || return 0
+  sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1
 }
 
 collect_inputs() {
@@ -240,15 +283,32 @@ collect_inputs() {
     MUXON_VERSION="$(tr -d '[:space:]' <"$VERSION_FILE")"
   fi
   prompt_if_empty MUXON_VERSION "Image version (MUXON_VERSION)" "latest"
+  local previous_host previous_port
+  previous_host="$(previous_setting MUXON_PUBLIC_HOST)"
+  previous_port="$(previous_setting MUXON_HTTPS_PORT)"
+  prompt_if_empty PUBLIC_HOST "Name or IP that browsers will use for this server" \
+    "${previous_host:-localhost}"
+  [[ "$PUBLIC_HOST" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+    die "--public-host must be a host name or IPv4 address, without https:// or a port"
+  # Browsers send host names in lower case, and the issuer in a token must match exactly.
+  PUBLIC_HOST="$(printf '%s' "$PUBLIC_HOST" | tr '[:upper:]' '[:lower:]')"
+  prompt_if_empty HTTPS_PORT "HTTPS port" "${previous_port:-443}"
+  [[ "$HTTPS_PORT" =~ ^[0-9]+$ ]] || die "--https-port must be a number"
+  PUBLIC_URL="https://${PUBLIC_HOST}"
+  [[ "$HTTPS_PORT" == "443" ]] || PUBLIC_URL="${PUBLIC_URL}:${HTTPS_PORT}"
   prompt_if_empty INSTANCE_NAME "Instance name" "docker"
   prompt_if_empty INSTANCE_ID "Instance id" "1"
   prompt_if_empty SYSTEM_ADMIN_USERNAME "System admin username (IdP email/user)"
   prompt_if_empty TENANT_ADMIN_USERNAME "Tenant admin username" "$SYSTEM_ADMIN_USERNAME"
   prompt_if_empty CLIENT_ID "OIDC client id" "muxon-api"
+  prompt_if_empty WEB_CLIENT_ID "OIDC client id of the web console" "muxon-web"
   prompt_if_empty DATASOURCE_USERNAME "Datasource username" "muxon"
 
   if [[ "$PROFILE" == "internal" ]]; then
-    prompt_if_empty ISSUER_URI "Issuer URI" "http://keycloak:8085/realms/muxon-dev"
+    # The bundled Keycloak sits behind the gateway, so its public issuer follows the public URL.
+    [[ -z "$ISSUER_URI" ]] || die "--issuer-uri needs --profile external"
+    ISSUER_URI="${PUBLIC_URL}/realms/muxon-dev"
+    BACKCHANNEL_ISSUER_URI="http://keycloak:8085/realms/muxon-dev"
     prompt_if_empty DATASOURCE_URL "JDBC URL" "jdbc:postgresql://postgres:5432/muxon"
   else
     prompt_if_empty ISSUER_URI "Issuer URI (required for external)"
@@ -297,6 +357,7 @@ phase_render_templates() {
   replace_all "$OUT_CONFIG" "__SYSTEM_ADMIN_USERNAME__" "$SYSTEM_ADMIN_USERNAME"
   replace_all "$OUT_CONFIG" "__TENANT_ADMIN_USERNAME__" "$TENANT_ADMIN_USERNAME"
   replace_all "$OUT_CONFIG" "__ISSUER_URI__" "$ISSUER_URI"
+  replace_all "$OUT_CONFIG" "__BACKCHANNEL_ISSUER_URI__" "$BACKCHANNEL_ISSUER_URI"
   replace_all "$OUT_CONFIG" "__CLIENT_ID__" "$CLIENT_ID"
   replace_all "$OUT_CONFIG" "__DATASOURCE_URL__" "$DATASOURCE_URL"
   replace_all "$OUT_CONFIG" "__DATASOURCE_USERNAME__" "$DATASOURCE_USERNAME"
@@ -328,14 +389,50 @@ phase_render_templates() {
   info "Wrote $OUT_CONFIG and $REALM_RUNTIME"
 }
 
+phase_render_env() {
+  # Compose loads compose/.env by itself, so later docker compose commands see the same settings.
+  local image_prefix keycloak_image compose_profiles="" console_ws_url
+  mkdir -p "$CERTS_DIR"
+  if [[ -n "$TLS_CERT" ]]; then
+    install -m 0644 "$TLS_CERT" "$CERTS_DIR/tls.crt"
+    install -m 0600 "$TLS_KEY" "$CERTS_DIR/tls.key"
+  fi
+  if [[ -f "$CERTS_DIR/tls.crt" && -f "$CERTS_DIR/tls.key" ]]; then
+    TLS_MODE="/certs/tls.crt /certs/tls.key"
+  fi
+  [[ "$PROFILE" != "internal" ]] || compose_profiles="internal"
+  console_ws_url="wss://${PUBLIC_URL#https://}/ws/console"
+  image_prefix="${MUXON_IMAGE_PREFIX:-$(previous_setting MUXON_IMAGE_PREFIX)}"
+  keycloak_image="${KEYCLOAK_IMAGE:-$(previous_setting KEYCLOAK_IMAGE)}"
+  cat >"$ENV_FILE" <<EOF
+# Written by ./install.sh. Holds no secrets.
+COMPOSE_PROFILES=${compose_profiles}
+MUXON_VERSION=${MUXON_VERSION}
+MUXON_PUBLIC_HOST=${PUBLIC_HOST}
+MUXON_HTTPS_PORT=${HTTPS_PORT}
+MUXON_PUBLIC_URL=${PUBLIC_URL}
+MUXON_CONSOLE_WS_URL=${console_ws_url}
+MUXON_OIDC_AUTHORITY=${ISSUER_URI}
+MUXON_WEB_CLIENT_ID=${WEB_CLIENT_ID}
+MUXON_TLS=${TLS_MODE}
+EOF
+  [[ -z "$image_prefix" ]] || echo "MUXON_IMAGE_PREFIX=${image_prefix}" >>"$ENV_FILE"
+  [[ -z "$keycloak_image" ]] || echo "KEYCLOAK_IMAGE=${keycloak_image}" >>"$ENV_FILE"
+  info "Wrote $ENV_FILE"
+}
+
 phase_compose_up() {
   info "Phase: start Compose (profile=$PROFILE, MUXON_VERSION=$MUXON_VERSION)"
+  # An exported value would win over compose/.env.
   export MUXON_VERSION
-  if [[ "$PROFILE" == "internal" ]]; then
-    docker compose -f "$COMPOSE_FILE" --profile internal up -d
-  else
-    docker compose -f "$COMPOSE_FILE" up -d
-  fi
+  docker compose -f "$COMPOSE_FILE" up -d
+}
+
+service_health() {
+  local container
+  container="$(docker compose -f "$COMPOSE_FILE" ps -q "$1" 2>/dev/null)"
+  [[ -n "$container" ]] || { echo "missing"; return 0; }
+  docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || echo "unknown"
 }
 
 print_first_login() {
@@ -352,20 +449,32 @@ phase_health() {
     info "Skipping health check (--skip-health)"
     return 0
   fi
-  info "Phase: verify health ($HEALTH_URL, timeout ${HEALTH_TIMEOUT_SEC}s)"
-  local elapsed=0
-  while [[ "$elapsed" -lt "$HEALTH_TIMEOUT_SEC" ]]; do
-    if curl -sf "$HEALTH_URL" >/dev/null 2>&1; then
+  info "Phase: verify health (timeout ${HEALTH_TIMEOUT_SEC}s)"
+  local deadline=$((SECONDS + HEALTH_TIMEOUT_SEC)) service waiting_for=""
+  while [[ "$SECONDS" -lt "$deadline" ]]; do
+    waiting_for=""
+    curl -sf "$HEALTH_URL" >/dev/null 2>&1 || waiting_for="core-services"
+    for service in orchestrator console-proxy web; do
+      [[ "$(service_health "$service")" == "healthy" ]] || waiting_for="$waiting_for $service"
+    done
+    # Through the gateway, the way a browser arrives. -k: the certificate may be self-signed.
+    curl -skf --noproxy '*' \
+      --connect-to "${PUBLIC_HOST}:${HTTPS_PORT}:127.0.0.1:${HTTPS_PORT}" \
+      "${PUBLIC_URL}/api/v1/status" >/dev/null 2>&1 || waiting_for="$waiting_for gateway"
+    if [[ -z "$waiting_for" ]]; then
       info "Health check OK"
-      echo "Muxon Core is up at http://127.0.0.1:8080"
-      echo "Logs: docker compose -f $COMPOSE_FILE logs -f core-services"
+      echo "Muxon Core is up at ${PUBLIC_URL}"
+      if [[ "$TLS_MODE" == "internal" ]]; then
+        echo "The certificate is self-signed, so the browser warns on the first visit."
+      fi
+      echo "Logs: docker compose -f $COMPOSE_FILE logs -f"
       return 0
     fi
     sleep 3
-    elapsed=$((elapsed + 3))
   done
-  echo "ERROR: health check did not succeed within ${HEALTH_TIMEOUT_SEC}s" >&2
-  echo "Inspect: docker compose -f $COMPOSE_FILE logs -f core-services" >&2
+  echo "ERROR: not healthy within ${HEALTH_TIMEOUT_SEC}s: ${waiting_for# }" >&2
+  echo "Inspect: docker compose -f $COMPOSE_FILE ps -a" >&2
+  echo "         docker compose -f $COMPOSE_FILE logs" >&2
   exit 1
 }
 
@@ -375,6 +484,7 @@ main() {
   collect_inputs
   phase_secrets
   phase_render_templates
+  phase_render_env
   if [[ "$RENDER_ONLY" -eq 1 ]]; then
     info "Render-only complete; not starting Compose"
     print_first_login

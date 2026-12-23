@@ -115,12 +115,6 @@ public class CoreInitializerService {
     // Flyway must run before reading system_init (that table is created by migrations).
     runFlywayMigrations(config, dbPassword);
 
-    BootstrapStatus bootstrapValue = getBootstrapValue();
-    if (!BootstrapStatus.NOTREADY.equals(bootstrapValue)) {
-      System.out.println("Bootstrap already completed");
-      return;
-    }
-
     String passphrase = Files.readString(Paths.get(passphrasePath)).trim();
 
     String encryptionKey =
@@ -128,7 +122,14 @@ public class CoreInitializerService {
             config.getMuxon().getInstanceName(), config.getMuxon().getInstanceId(), passphrase);
     EncryptionUtil.setKey(encryptionKey);
 
+    // Written on every run: the output folder may be new (recreated container or pod) or may hold
+    // files from an older version. The same inputs always derive the same encryption key.
     generateAllApplicationYamls(config, outputFolder, encryptionKey, dbPassword);
+
+    if (!BootstrapStatus.NOTREADY.equals(getBootstrapValue())) {
+      System.out.println("Bootstrap already completed");
+      return;
+    }
     insertBootstrapData(config, encryptionKey, oidcSecretPath);
   }
 
@@ -363,6 +364,11 @@ public class CoreInitializerService {
     OidcMetadata oidcMetadata = new OidcMetadata();
     Map<String, String> rawMetadata = config.getMuxon().getSystem().getIdp().getMetadata();
     oidcMetadata.setIssuerUri(rawMetadata.get("issuerUri"));
+    String backchannelIssuerUri = rawMetadata.get("backchannelIssuerUri");
+    if (backchannelIssuerUri != null && !backchannelIssuerUri.isBlank()) {
+      oidcMetadata.setBackchannelIssuerUri(backchannelIssuerUri);
+      oidcMetadata.setJwkSetUri(backchannelIssuerUri + "/protocol/openid-connect/certs");
+    }
     oidcMetadata.setClientId(rawMetadata.get("clientId"));
     String clientSecret = Files.readString(Paths.get(oidcSecretPath)).trim();
     oidcMetadata.setClientSecret(EncryptionUtil.encrypt(clientSecret));
@@ -371,7 +377,7 @@ public class CoreInitializerService {
 
   private void insertSystemAdmin(BootstrapConfig config, UUID idpId, String oidcSecretPath)
       throws IOException {
-    String issuerUri = config.getMuxon().getSystem().getIdp().getMetadata().get("issuerUri");
+    String issuerUri = getOidcMetadata(config, oidcSecretPath).resolveServerIssuerUri();
     String clientId = config.getMuxon().getSystem().getIdp().getMetadata().get("clientId");
     String clientSecret = Files.readString(Paths.get(oidcSecretPath)).trim();
 
@@ -419,7 +425,7 @@ public class CoreInitializerService {
     tenantEntity.setUpdatedAt(java.time.Instant.now());
     TenantEntity savedTenant = tenantRepository.save(tenantEntity);
 
-    String issuerUri = config.getMuxon().getSystem().getIdp().getMetadata().get("issuerUri");
+    String issuerUri = getOidcMetadata(config, oidcSecretPath).resolveServerIssuerUri();
     String clientId = config.getMuxon().getSystem().getIdp().getMetadata().get("clientId");
     String clientSecret = Files.readString(Paths.get(oidcSecretPath)).trim();
 

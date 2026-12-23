@@ -2,7 +2,19 @@
 
 This kit installs Muxon Core with Docker Compose. You can use the guided script or the manual steps below (same order).
 
-**Requirements:** 64-bit x86 host, Docker Engine 24+, Docker Compose v2, OpenSSL, curl. About 4 GB RAM recommended for the internal (bundled Postgres + Keycloak) profile.
+**Requirements:** 64-bit x86 host, Docker Engine 24+, Docker Compose v2, OpenSSL, curl. About 6 GB RAM recommended for the internal (bundled Postgres + Keycloak) profile. Port 443 must be free, or choose another with `--https-port`.
+
+## What runs
+
+| Service | Role |
+|---------|------|
+| `gateway` | HTTPS entry point, the only port open to the network |
+| `web` | Web console |
+| `core-services` | REST API |
+| `orchestrator` | Worker that carries out VM, storage and content jobs on the hypervisors |
+| `console-proxy` | Relays VM consoles to the browser |
+| `bootstrap` | Runs once per start: migrates the database and writes the service config, then exits |
+| `postgres`, `keycloak` | Bundled database and IdP (internal profile only) |
 
 ## Guided install (recommended)
 
@@ -15,9 +27,13 @@ Non-interactive example (internal profile):
 ```bash
 ./install.sh --non-interactive \
   --profile internal \
-  --admin-user admin@example.com \
-  --version "$(cat VERSION)"
+  --public-host muxon.example.com \
+  --admin-user admin@example.com
 ```
+
+`--public-host` is the name or IP address that browsers will use for this server. Choose it before the first install: sign-in is tied to it. The default, `localhost`, only works in a browser on the server itself.
+
+Then open `https://<public host>`. The certificate is self-signed unless you pass your own with `--tls-cert` and `--tls-key`, so the browser warns on the first visit.
 
 Flags: `--help` lists all options. `--render-only` creates secrets and rendered config/realm without starting Compose. `--regenerate-secrets` overwrites existing secret files.
 
@@ -63,7 +79,8 @@ Copy and substitute placeholders, or run `./install.sh --render-only`.
 | `__INSTANCE_ID__` | Operator input (default `1`) |
 | `__SYSTEM_ADMIN_USERNAME__` | Operator input (must exist in IdP) |
 | `__TENANT_ADMIN_USERNAME__` | Operator input (default: same as system admin) |
-| `__ISSUER_URI__` | Internal: `http://keycloak:8085/realms/muxon-dev`; else your IdP issuer |
+| `__ISSUER_URI__` | Internal: `https://<public host>/realms/muxon-dev`; else your IdP issuer |
+| `__BACKCHANNEL_ISSUER_URI__` | Internal: `http://keycloak:8085/realms/muxon-dev`; else empty |
 | `__CLIENT_ID__` | Default `muxon-api` |
 | `__DATASOURCE_URL__` | Internal: `jdbc:postgresql://postgres:5432/muxon` |
 | `__DATASOURCE_USERNAME__` | Default `muxon` |
@@ -81,19 +98,27 @@ Copy and substitute placeholders, or run `./install.sh --render-only`.
 
 The kit has no built-in login. Both passwords are random and temporary: Keycloak asks for a new one at first login. Keycloak **admin console** password is only in `secrets/keycloak-admin-password`.
 
+**`compose/.env`** (Compose loads it by itself; it holds no secrets)
+
+| Key | Value |
+|-----|-------|
+| `COMPOSE_PROFILES` | `internal` for the bundled Postgres and Keycloak, empty for external ones |
+| `MUXON_VERSION` | Contents of `VERSION` |
+| `MUXON_PUBLIC_HOST` | Name or IP that browsers use, lower case |
+| `MUXON_HTTPS_PORT` | `443` |
+| `MUXON_PUBLIC_URL` | `https://<public host>`, plus `:<port>` when it is not 443 |
+| `MUXON_CONSOLE_WS_URL` | `wss://<public host>/ws/console`, with the same port |
+| `MUXON_OIDC_AUTHORITY` | Same as `__ISSUER_URI__` |
+| `MUXON_WEB_CLIENT_ID` | `muxon-web`, or your IdP's client for the console |
+| `MUXON_TLS` | `internal` for a self-signed certificate, or `/certs/tls.crt /certs/tls.key` |
+
+For your own certificate, put `tls.crt` and `tls.key` in `certs/` at the kit root. Create that directory even when it stays empty.
+
+With an external IdP, register a public client for the console with the redirect address `<public URL>/auth/callback` and the web origin `<public URL>`.
+
 ### 4. Start Compose
 
-Bundled Postgres + Keycloak:
-
 ```bash
-export MUXON_VERSION="$(cat VERSION)"
-docker compose -f compose/muxon.yml --profile internal up -d
-```
-
-External DB / IdP only:
-
-```bash
-export MUXON_VERSION="$(cat VERSION)"
 docker compose -f compose/muxon.yml up -d
 ```
 
@@ -105,11 +130,30 @@ curl -sS http://127.0.0.1:8080/actuator/health
 docker compose -f compose/muxon.yml logs -f core-services
 ```
 
-### 6. Uninstall
+`bootstrap` should show `Exited (0)` and the others `Up`. The API port 8080 is open on this host only; other machines reach the API at `https://<public host>/api/v1`.
+
+Add more users in the bundled Keycloak at `https://<public host>/admin`: sign in as `admin` with the password in `secrets/keycloak-admin-password` and switch to the `muxon-dev` realm.
+
+### 6. Upgrade
+
+Back up the database first. Unpack the new kit next to the old one, then carry over the files that belong to your install:
 
 ```bash
-docker compose -f compose/muxon.yml --profile internal down
-# add -v to destroy the Postgres volume (destructive)
+cp -a old-kit/secrets old-kit/certs old-kit/initial-config.yaml new-kit/
+cp -a old-kit/compose/.env new-kit/compose/
+cp -a old-kit/compose/keycloak/realm-muxon-dev.runtime.json new-kit/compose/keycloak/
+cd new-kit
+sed -i "s/^MUXON_VERSION=.*/MUXON_VERSION=$(cat VERSION)/" compose/.env
+docker compose -f compose/muxon.yml up -d
+```
+
+Keep `secrets/`, `instanceName` and `instanceId` unchanged. Together they form the key that decrypts the stored credentials.
+
+### 7. Uninstall
+
+```bash
+docker compose -f compose/muxon.yml down
+# add -v to destroy the database, uploaded images and certificates (destructive)
 ```
 
 ## Layout
@@ -120,10 +164,14 @@ docker compose -f compose/muxon.yml --profile internal down
   install.sh
   VERSION                 # default image tag (MUXON_VERSION)
   compose/muxon.yml
+  compose/.env                                   # generated
+  compose/gateway/Caddyfile
+  compose/postgres/init-keycloak.sql
   compose/initial-config.yaml.template
   compose/keycloak/realm-muxon-dev.json          # pristine
   compose/keycloak/realm-muxon-dev.runtime.json  # generated
   scripts/create-secrets.sh
   secrets/                                       # generated
+  certs/                                         # generated; your own certificate, if any
   initial-config.yaml                            # generated
 ```
