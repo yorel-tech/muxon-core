@@ -64,7 +64,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
 
     // Create test storage class with capabilities
     testStorageClass = new StorageClassEntity();
-    testStorageClass.setName("fast-ssd");
+    testStorageClass.setName("it-fast-ssd");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
     testStorageClass.setFeatures(Map.of());
@@ -126,7 +126,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     // When: Schedule storage for fast-ssd class
     StorageSchedulerService.SchedulingResult result =
         schedulerService.scheduleStorage(
-            "fast-ssd", testProviderId, 100L * 1024 * 1024 * 1024 // 100GB
+            "it-fast-ssd", testProviderId, 100L * 1024 * 1024 * 1024 // 100GB
             );
 
     // Then: Should succeed and select ssd_pool
@@ -167,7 +167,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     // When: Request more storage than available
     StorageSchedulerService.SchedulingResult result =
         schedulerService.scheduleStorage(
-            "fast-ssd",
+            "it-fast-ssd",
             testProviderId,
             600L * 1024 * 1024 * 1024 // 600GB (more than ssd_pool has free)
             );
@@ -197,7 +197,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
 
     // When: Schedule storage
     StorageSchedulerService.SchedulingResult result =
-        schedulerService.scheduleStorage("fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
+        schedulerService.scheduleStorage("it-fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
 
     // Then: Should succeed and select based on scoring
     assertTrue(result.isSuccess());
@@ -213,7 +213,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
   public void testScheduleStorage_WithOverride() {
     // Given: Create an override for fast-ssd to use balanced_pool
     StorageOverrideEntity override = new StorageOverrideEntity();
-    override.setStorageClassName("fast-ssd");
+    override.setStorageClassName("it-fast-ssd");
     override.setProviderType("libvirt");
     override.setProviderStorageNames(List.of("balanced_pool"));
     override.setPriority(100);
@@ -221,7 +221,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
 
     // When: Schedule storage
     StorageSchedulerService.SchedulingResult result =
-        schedulerService.scheduleStorage("fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
+        schedulerService.scheduleStorage("it-fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
 
     // Then: Should use override and select balanced_pool
     assertTrue(result.isSuccess());
@@ -237,6 +237,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
     impossible.setTier("performance");
     impossible.setFeatures(Map.of());
     impossible.setCapabilities(Map.of("performance", "ultra"));
+    impossible.setConstraints(Map.of());
     storageClassRepository.save(impossible);
 
     // When: Schedule storage
@@ -251,7 +252,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
   @Test
   public void testGetAvailableStorage() {
     // When: Get all available storage for a storage class
-    List<ProviderStorageEntity> available = schedulerService.getAvailableStorage("fast-ssd");
+    List<ProviderStorageEntity> available = schedulerService.getAvailableStorage("it-fast-ssd");
 
     // Then: Should return only matching storage
     assertNotNull(available);
@@ -269,7 +270,7 @@ public class StorageSchedulerIntegrationTest extends StorageIntegrationTestBase 
 
     // When: Schedule storage
     StorageSchedulerService.SchedulingResult result =
-        schedulerService.scheduleStorage("fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
+        schedulerService.scheduleStorage("it-fast-ssd", testProviderId, 50L * 1024 * 1024 * 1024);
 
     // Then: Should fail (no enabled storage matches)
     assertFalse(result.isSuccess());

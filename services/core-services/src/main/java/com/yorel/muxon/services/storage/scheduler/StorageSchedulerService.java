@@ -108,7 +108,8 @@ public class StorageSchedulerService {
     List<ProviderStorageEntity> candidates = checkOverrides(context);
 
     // Step 2: If no overrides, get all provider storage
-    if (candidates.isEmpty()) {
+    boolean overridden = !candidates.isEmpty();
+    if (!overridden) {
       candidates = providerStorageRepository.findByProviderIdAndEnabled(providerId, true);
       log.debug(
           "Found {} enabled storage candidates for provider {}", candidates.size(), providerId);
@@ -120,8 +121,11 @@ public class StorageSchedulerService {
       return SchedulingResult.failure("No storage available for provider");
     }
 
-    // Step 3: Filter by capabilities and constraints
-    List<ProviderStorageEntity> filtered = capabilityFilter.filter(candidates, context);
+    // Step 3: Filter by capabilities and constraints. An override replaces that matching.
+    List<ProviderStorageEntity> filtered =
+        overridden
+            ? capabilityFilter.filterByCapacity(candidates, context)
+            : capabilityFilter.filter(candidates, context);
 
     if (filtered.isEmpty()) {
       return SchedulingResult.failure(
@@ -198,10 +202,11 @@ public class StorageSchedulerService {
             .constraints(storageClass.getConstraints())
             .build();
     List<ProviderStorageEntity> candidates = checkOverrides(context);
-    if (candidates.isEmpty()) {
-      candidates =
-          new ArrayList<>(providerStorageRepository.findByProviderIdAndEnabled(providerId, true));
+    if (!candidates.isEmpty()) {
+      return capabilityFilter.filterByCapacity(candidates, context);
     }
+    candidates =
+        new ArrayList<>(providerStorageRepository.findByProviderIdAndEnabled(providerId, true));
     if (candidates.isEmpty()) {
       return List.of();
     }

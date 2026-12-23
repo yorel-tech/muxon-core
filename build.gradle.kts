@@ -15,6 +15,8 @@ allprojects {
 
     tasks.withType<JavaCompile> {
         options.release.set(25)
+        // Spring Data needs parameter names to bind named query parameters in the library modules.
+        options.compilerArgs.add("-parameters")
     }
 }
 

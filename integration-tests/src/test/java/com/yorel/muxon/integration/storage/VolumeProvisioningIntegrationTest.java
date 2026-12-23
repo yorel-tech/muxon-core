@@ -62,7 +62,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
 
     // Create test storage class
     testStorageClass = new StorageClassEntity();
-    testStorageClass.setName("fast-ssd");
+    testStorageClass.setName("it-fast-ssd");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
     testStorageClass.setFeatures(Map.of());
@@ -95,7 +95,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("test-volume");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(100L * 1024 * 1024 * 1024); // 100GB
     volume.setProviderVolumeId("vol-12345");
 
@@ -135,7 +135,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("test-volume");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(50L * 1024 * 1024 * 1024); // 50GB
     volume.setProviderVolumeId("vol-12345");
 
@@ -160,7 +160,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("huge-volume");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(600L * 1024 * 1024 * 1024); // 600GB (more than free)
     volume.setProviderVolumeId("vol-12345");
 
@@ -200,6 +200,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     impossible.setTier("performance");
     impossible.setFeatures(Map.of());
     impossible.setCapabilities(Map.of("performance", "ultra"));
+    impossible.setConstraints(Map.of());
     storageClassRepository.save(impossible);
 
     VolumeEntity volume = new VolumeEntity();
@@ -225,7 +226,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("lifecycle-test");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(50L * 1024 * 1024 * 1024);
     volume.setProviderVolumeId("vol-12345");
 
@@ -255,7 +256,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("resize-test");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(50L * 1024 * 1024 * 1024); // 50GB
     volume.setProviderVolumeId("vol-12345");
 
@@ -279,7 +280,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("resize-fail-test");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(100L * 1024 * 1024 * 1024);
     volume.setProviderVolumeId("vol-12345");
 
@@ -301,7 +302,7 @@ public class VolumeProvisioningIntegrationTest extends StorageIntegrationTestBas
     volume.setName("metadata-test");
     volume.setWorkspaceId(testWorkspaceId);
     volume.setProviderId(testProviderId);
-    volume.setStorageClass("fast-ssd");
+    volume.setStorageClass("it-fast-ssd");
     volume.setSizeBytes(50L * 1024 * 1024 * 1024);
     volume.setProviderVolumeId("vol-12345");
 
