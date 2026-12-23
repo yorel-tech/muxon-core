@@ -75,12 +75,14 @@ public class JobQueryGrpcService extends JobQueryServiceGrpc.JobQueryServiceImpl
       int page = Math.max(0, request.getPage());
       int size = request.getSize() > 0 ? request.getSize() : 20;
 
+      PageRequest pageRequest =
+          PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+
       Page<JobEntity> jobPage =
-          jobService.listJobs(
-              entityType,
-              entityId,
-              status,
-              PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt")));
+          request.getTenantId().isBlank()
+              ? jobService.listJobs(entityType, entityId, status, pageRequest)
+              : jobService.listTenantJobs(
+                  UUID.fromString(request.getTenantId()), status, pageRequest);
 
       ListJobsResponse.Builder builder =
           ListJobsResponse.newBuilder().setTotal((int) jobPage.getTotalElements());

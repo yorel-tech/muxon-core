@@ -273,8 +273,8 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
               simpleVmPayload(request.getExternalId(), request.getGrantId());
           payload.put("isoContentItemId", request.getIsoContentId());
           return jobService.createJob(
-              JobType.VM_CREATE,
-              EntityType.VM, // reuse nearest type; extend JobType if needed
+              JobType.VM_ATTACH_ISO,
+              EntityType.VM,
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),
               "VM_ATTACH_ISO_COMMAND",
@@ -297,7 +297,7 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
               simpleVmPayload(request.getExternalId(), request.getGrantId());
           payload.put("deviceName", request.getDeviceName());
           return jobService.createJob(
-              JobType.VM_CREATE,
+              JobType.VM_DETACH_ISO,
               EntityType.VM,
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),
@@ -322,7 +322,7 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
               simpleVmPayload(request.getExternalId(), request.getGrantId());
           payload.put("contentItemId", request.getContentItemId());
           return jobService.createJob(
-              JobType.VM_CREATE,
+              JobType.VM_PUBLISH_TEMPLATE,
               EntityType.VM,
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),
@@ -354,7 +354,7 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
             payload.put(VmConsoleResolvePayloadKeys.PROVIDER_ID, request.getProviderId());
           }
           return jobService.createJob(
-              JobType.VM_CREATE,
+              JobType.VM_CONSOLE,
               EntityType.VM,
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),

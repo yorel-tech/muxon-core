@@ -24,7 +24,9 @@ import com.yorel.muxon.grpc.workflow.v1.JobQueryServiceGrpc;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsRequest;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsResponse;
+import com.yorel.muxon.services.task.JobTargetNameService;
 import io.grpc.StatusRuntimeException;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -42,7 +44,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * REST controller for the /api/v1/jobs endpoints.
+ * REST controller for the /api/v1/jobs endpoints and the job list of a tenant.
  *
  * <p>Read-only + cancel. Jobs are never created directly; they are always created as side effects
  * of workflow API calls (e.g. POST /api/v1/vms).
@@ -50,12 +52,14 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>All requests are forwarded to the orchestrator's {@link JobQueryServiceGrpc} via gRPC.
  */
 @RestController
-@RequestMapping("/api/v1/jobs")
+@RequestMapping("/api/v1")
 public class JobsController {
 
   private static final Logger log = LoggerFactory.getLogger(JobsController.class);
 
   @Autowired private JobQueryServiceGrpc.JobQueryServiceBlockingStub jobQueryStub;
+
+  @Autowired private JobTargetNameService jobTargetNameService;
 
   /**
    * List jobs, optionally filtered by entity.
@@ -66,7 +70,7 @@ public class JobsController {
    * @param page 0-based page index (default 0)
    * @param size page size (default 20)
    */
-  @GetMapping
+  @GetMapping("/jobs")
   @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<?> listJobs(
       @RequestParam(required = false) UUID entityId,
@@ -87,21 +91,47 @@ public class JobsController {
     }
   }
 
+  /**
+   * List jobs on a tenant's VMs and content libraries, newest first.
+   *
+   * @param status PENDING | RUNNING | COMPLETED | FAILED | CANCELLED (optional)
+   * @param page 0-based page index (default 0)
+   * @param size page size (default 20)
+   */
+  @GetMapping("/tenants/{tenantId}/jobs")
+  @RequiresPermission(Permission.Actions.VM_READ)
+  public ResponseEntity<?> listTenantJobs(
+      @PathVariable UUID tenantId,
+      @RequestParam(required = false) String status,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "20") int size) {
+    try {
+      ListJobsRequest.Builder req =
+          ListJobsRequest.newBuilder().setTenantId(tenantId.toString()).setPage(page).setSize(size);
+      if (status != null) req.setStatus(status);
+
+      return ResponseEntity.ok(toRestResponse(jobQueryStub.listJobs(req.build())));
+    } catch (StatusRuntimeException e) {
+      return handleGrpcError(e);
+    }
+  }
+
   /** Get a single job by ID. */
-  @GetMapping("/{jobId}")
+  @GetMapping("/jobs/{jobId}")
   @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<?> getJob(@PathVariable UUID jobId) {
     try {
       JobResponse response =
           jobQueryStub.getJob(GetJobRequest.newBuilder().setJobId(jobId.toString()).build());
-      return ResponseEntity.ok(toJobDto(response));
+      return ResponseEntity.ok(
+          toJobDto(response, jobTargetNameService.findNames(List.of(response))));
     } catch (StatusRuntimeException e) {
       return handleGrpcError(e);
     }
   }
 
   /** Cancel a job. */
-  @PostMapping("/{jobId}/cancel")
+  @PostMapping("/jobs/{jobId}/cancel")
   @RequiresPermission(Permission.Actions.VM_MANAGE)
   public ResponseEntity<?> cancelJob(
       @PathVariable UUID jobId, @RequestBody(required = false) Map<String, String> body) {
@@ -126,20 +156,31 @@ public class JobsController {
 
   // ── mapping helpers ────────────────────────────────────────────────────────
 
-  private Map<String, Object> toJobDto(JobResponse r) {
-    return Map.of(
-        "id", r.getJobId(),
-        "status", r.getStatus(),
-        "entityId", r.getEntityId(),
-        "entityType", r.getEntityType(),
-        "taskCount", r.getTaskCount(),
-        "tasksDone", r.getTasksDone(),
-        "createdAt", r.getCreatedAt(),
-        "errorMessage", r.getErrorMessage());
+  private Map<String, Object> toJobDto(JobResponse r, Map<String, String> targetNames) {
+    Map<String, Object> dto = new LinkedHashMap<>();
+    dto.put("id", r.getJobId());
+    dto.put("jobType", r.getJobType());
+    dto.put("status", r.getStatus());
+    dto.put("entityId", r.getEntityId());
+    dto.put("entityType", r.getEntityType());
+    dto.put("entityName", targetNames.get(r.getEntityId()));
+    dto.put("taskCount", r.getTaskCount());
+    dto.put("tasksDone", r.getTasksDone());
+    dto.put("createdAt", r.getCreatedAt());
+    dto.put("startedAt", emptyToNull(r.getStartedAt()));
+    dto.put("completedAt", emptyToNull(r.getCompletedAt()));
+    dto.put("errorMessage", r.getErrorMessage());
+    return dto;
+  }
+
+  private static String emptyToNull(String value) {
+    return value.isEmpty() ? null : value;
   }
 
   private Map<String, Object> toRestResponse(ListJobsResponse response) {
-    List<Map<String, Object>> items = response.getJobsList().stream().map(this::toJobDto).toList();
+    Map<String, String> targetNames = jobTargetNameService.findNames(response.getJobsList());
+    List<Map<String, Object>> items =
+        response.getJobsList().stream().map(job -> toJobDto(job, targetNames)).toList();
     return Map.of("jobs", items, "total", response.getTotal());
   }
 
