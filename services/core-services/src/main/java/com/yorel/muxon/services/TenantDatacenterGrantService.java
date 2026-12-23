@@ -211,7 +211,7 @@ public class TenantDatacenterGrantService {
             .orElseThrow(
                 () -> new EntityNotFoundException("Datacenter not found: " + datacenterId));
 
-    Datacenter datacenter = datacentersService.getDatacenter(datacenterId);
+    Datacenter datacenter = datacentersService.getDatacenterForTenant(datacenterId);
     TenantDatacenterGrant grant = mapEntityToGrant(grantEntity);
     DatacenterSettings effectiveSettings =
         mergeEffectiveSettings(dcEntity.getSettings(), grantEntity.getOverrideSettings());
