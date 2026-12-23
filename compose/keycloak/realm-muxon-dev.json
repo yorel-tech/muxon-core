@@ -20,48 +20,15 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
+          "value": "${MUXON_ADMIN_PASSWORD}",
+          "temporary": true
         }
+      ],
+      "requiredActions": [
+        "UPDATE_PASSWORD"
       ],
       "realmRoles": [
         "admin"
-      ],
-      "enabled": true
-    },
-    {
-      "username": "limited-admin@muxon.dev",
-      "firstName": "Limited",
-      "lastName": "Admin",
-      "email": "limited-admin@muxon.dev",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
-        }
-      ],
-      "realmRoles": [
-        "admin"
-      ],
-      "enabled": true
-    },
-    {
-      "username": "dev@muxon.dev",
-      "firstName": "Dev",
-      "lastName": "User",
-      "email": "dev@muxon.dev",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
-        }
-      ],
-      "realmRoles": [
-        "member"
       ],
       "enabled": true
     },
@@ -74,43 +41,16 @@
       "credentials": [
         {
           "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
+          "value": "${MUXON_TENANT_ADMIN_PASSWORD}",
+          "temporary": true
         }
       ],
-      "realmRoles": ["tenantadmin"],
-      "enabled": true
-    },
-    {
-      "username": "workload-operator@muxon.dev",
-      "firstName": "Workload",
-      "lastName": "Operator",
-      "email": "workload-operator@muxon.dev",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
-        }
+      "requiredActions": [
+        "UPDATE_PASSWORD"
       ],
-      "realmRoles": ["workload-operator"],
-      "enabled": true
-    },
-    {
-      "username": "workload-user@muxon.dev",
-      "firstName": "Workload",
-      "lastName": "User",
-      "email": "workload-user@muxon.dev",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "Infr0n@1234",
-          "temporary": false
-        }
+      "realmRoles": [
+        "tenantadmin"
       ],
-      "realmRoles": ["workload-user"],
       "enabled": true
     },
     {

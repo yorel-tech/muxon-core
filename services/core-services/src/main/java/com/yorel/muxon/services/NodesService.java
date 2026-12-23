@@ -30,13 +30,19 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class NodesService {
+
+  private static final Set<String> VISIBLE_CREDENTIAL_KEYS =
+      Set.of("host", "user", "username", "realm", "port", "sshPort");
 
   @Autowired private NodeRepository nodeRepository;
 
@@ -50,6 +56,7 @@ public class NodesService {
   }
 
   public NodeList listNodes(
+      UUID providerId,
       Integer page,
       Integer perPage,
       String sort,
@@ -60,9 +67,8 @@ public class NodesService {
     List<NodeEntity> entities;
 
     // TODO: Implement proper filtering with pagination
-    // For now, return all entities
     entities =
-        nodeRepository.findAll().stream()
+        nodeRepository.findByProviderId(providerId).stream()
             .filter(
                 entity ->
                     clusterId == null
@@ -261,6 +267,18 @@ public class NodesService {
     nodeRepository.deleteById(nodeId);
   }
 
+  /** Keeps only the fields known to be safe, so a new kind of secret is hidden by default. */
+  private static Map<String, String> withoutSecrets(Map<String, String> credentials) {
+    Map<String, String> visible = new HashMap<>();
+    credentials.forEach(
+        (key, value) -> {
+          if (VISIBLE_CREDENTIAL_KEYS.contains(key)) {
+            visible.put(key, value);
+          }
+        });
+    return visible;
+  }
+
   private Node mapEntityToApi(NodeEntity entity) {
     Node api = new Node();
     api.setId(entity.getId());
@@ -292,7 +310,7 @@ public class NodesService {
     }
 
     if (entity.getCredentials() != null) {
-      api.setCredentials(entity.getCredentials());
+      api.setCredentials(withoutSecrets(entity.getCredentials()));
     }
     if (entity.getMetadata() != null) {
       api.setMetadata(entity.getMetadata());

@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.common.tls.HypervisorTls;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -22,17 +23,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -50,8 +46,8 @@ import tools.jackson.databind.ObjectMapper;
  *       tokens, API-token secrets, and passwords never reach exceptions or logs.
  * </ul>
  *
- * <p>TLS verification is intentionally lenient toward self-signed cluster certificates, matching
- * {@code ProxmoxStorageUploader}. Token-scoped credentials remain the recommended posture.
+ * <p>The server's certificate is checked as the credentials' {@link HypervisorTls} settings say.
+ * Token-scoped credentials remain the recommended posture.
  */
 public final class ProxmoxApiClient {
 
@@ -122,7 +118,7 @@ public final class ProxmoxApiClient {
     this.http =
         HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT)
-            .sslContext(lenientSslContext())
+            .sslContext(HypervisorTls.fromCredentials(credentials).sslContext())
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
   }
@@ -363,29 +359,6 @@ public final class ProxmoxApiClient {
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value;
-  }
-
-  private static SSLContext lenientSslContext() {
-    try {
-      SSLContext context = SSLContext.getInstance("TLS");
-      TrustManager trustAll =
-          new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-              return new X509Certificate[0];
-            }
-          };
-      context.init(null, new TrustManager[] {trustAll}, new SecureRandom());
-      return context;
-    } catch (Exception e) {
-      throw new IllegalStateException("Unable to initialize Proxmox HTTP client", e);
-    }
   }
 
   // Visible for tests: current cached ticket presence without exposing the secret itself.

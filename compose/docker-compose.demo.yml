@@ -24,7 +24,7 @@ services:
     ports:
       - "8085:8080"
     volumes:
-      - ./compose/keycloak/realm-muxon-dev.json:/opt/keycloak/data/import/muxon-dev.json:ro
+      - ./compose/keycloak/realm-muxon-dev-seeded.json:/opt/keycloak/data/import/muxon-dev.json:ro
     depends_on:
       postgres:
         condition: service_healthy

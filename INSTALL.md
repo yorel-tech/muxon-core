@@ -62,6 +62,8 @@ Creates `secrets/` (mode 600 files):
 | `muxon-oidc-secret` | OIDC client secret for `muxon-api` |
 | `muxon-db-password` | PostgreSQL / app DB password |
 | `keycloak-admin-password` | Keycloak admin console (internal profile) |
+| `muxon-admin-password` | First Muxon login of the system admin (internal profile) |
+| `muxon-tenant-admin-password` | First Muxon login of the tenant admin, if it is a different user (internal profile) |
 
 Do **not** put these values into `initial-config.yaml` for runtime auth.
 
@@ -89,9 +91,12 @@ Copy and substitute placeholders, or run `./install.sh --render-only`.
 | Value in template | Replaced with |
 |-------------------|---------------|
 | `${MUXON_API_CLIENT_SECRET}` | Contents of `secrets/muxon-oidc-secret` |
+| `${MUXON_ADMIN_PASSWORD}` | Contents of `secrets/muxon-admin-password` |
+| `${MUXON_TENANT_ADMIN_PASSWORD}` | Contents of `secrets/muxon-tenant-admin-password` |
 | Primary admin `username` / `email` (`admin@muxon.dev`) | Same as `__SYSTEM_ADMIN_USERNAME__` |
+| Tenant admin `username` / `email` (`tenantadmin@muxon.dev`) | Same as `__TENANT_ADMIN_USERNAME__`. If that is the system admin, delete this user from the file instead |
 
-Seeded Keycloak user **login passwords** in the realm JSON (e.g. `Infr0n@1234`) remain in that file for local trials. Keycloak **admin console** password is only in `secrets/keycloak-admin-password`.
+The kit has no built-in login. Both passwords are random and temporary: Keycloak asks for a new one at first login. Keycloak **admin console** password is only in `secrets/keycloak-admin-password`.
 
 **`compose/.env`** (Compose loads it by itself; it holds no secrets)
 

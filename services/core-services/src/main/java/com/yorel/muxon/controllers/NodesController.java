@@ -53,7 +53,8 @@ public class NodesController implements NodesApi {
       String name,
       NodeProviderType providerType) {
     NodeList nodeList =
-        nodesService.listNodes(page, perPage, sort, clusterId, null, name, providerType);
+        nodesService.listNodes(
+            providerId, page, perPage, sort, clusterId, null, name, providerType);
     return ResponseEntity.ok(nodeList);
   }
 

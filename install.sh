@@ -105,6 +105,43 @@ replace_all() {
   mv "$tmp" "$file"
 }
 
+replace_quoted() {
+  # Replace a whole JSON string value in one pass, so the new value is never matched again.
+  local file="$1" search="$2" replacement="$3"
+  local tmp
+  tmp="$(mktemp)"
+  SEARCH="\"$search\"" REPL="\"$replacement\"" awk '
+    BEGIN { s = ENVIRON["SEARCH"]; r = ENVIRON["REPL"] }
+    {
+      rest = $0; out = ""
+      while ((i = index(rest, s)) > 0) {
+        out = out substr(rest, 1, i - 1) r
+        rest = substr(rest, i + length(s))
+      }
+      print out rest
+    }
+  ' "$file" >"$tmp"
+  mv "$tmp" "$file"
+}
+
+remove_realm_user() {
+  # Remove one entry of the realm template's "users" list (a block indented by four spaces).
+  local file="$1" username="$2"
+  local tmp
+  tmp="$(mktemp)"
+  NAME="\"username\": \"$username\"" awk '
+    /^    \{$/ { inblock = 1; block = ""; drop = 0 }
+    inblock {
+      block = block $0 "\n"
+      if (index($0, ENVIRON["NAME"]) > 0) drop = 1
+      if ($0 ~ /^    \},?$/) { if (!drop) printf "%s", block; inblock = 0 }
+      next
+    }
+    { print }
+  ' "$file" >"$tmp"
+  mv "$tmp" "$file"
+}
+
 require_no_placeholder() {
   local file="$1"
   # Ignore comment lines; only fail on unresolved tokens in active content.
@@ -289,7 +326,9 @@ phase_secrets() {
     rm -f "${SECRETS_DIR}/muxon-passphrase" \
       "${SECRETS_DIR}/muxon-oidc-secret" \
       "${SECRETS_DIR}/muxon-db-password" \
-      "${SECRETS_DIR}/keycloak-admin-password"
+      "${SECRETS_DIR}/keycloak-admin-password" \
+      "${SECRETS_DIR}/muxon-admin-password" \
+      "${SECRETS_DIR}/muxon-tenant-admin-password"
   fi
   # create-secrets.sh skips existing files
   sh scripts/create-secrets.sh
@@ -298,16 +337,19 @@ phase_secrets() {
   [[ -f "${SECRETS_DIR}/muxon-passphrase" ]] || die "missing ${SECRETS_DIR}/muxon-passphrase"
   if [[ "$PROFILE" == "internal" ]]; then
     [[ -f "${SECRETS_DIR}/keycloak-admin-password" ]] || die "missing ${SECRETS_DIR}/keycloak-admin-password"
+    [[ -s "${SECRETS_DIR}/muxon-admin-password" ]] || die "missing ${SECRETS_DIR}/muxon-admin-password"
+    [[ -s "${SECRETS_DIR}/muxon-tenant-admin-password" ]] || die "missing ${SECRETS_DIR}/muxon-tenant-admin-password"
   fi
 }
 
 phase_render_templates() {
   info "Phase: render templates"
-  local oidc_secret oidc_json admin_json
+  local oidc_secret oidc_json admin_json tenant_json admin_password tenant_password
   oidc_secret="$(tr -d '\n\r' <"${SECRETS_DIR}/muxon-oidc-secret")"
   [[ -n "$oidc_secret" ]] || die "muxon-oidc-secret is empty"
   oidc_json="$(json_escape "$oidc_secret")"
   admin_json="$(json_escape "$SYSTEM_ADMIN_USERNAME")"
+  tenant_json="$(json_escape "$TENANT_ADMIN_USERNAME")"
 
   cp "$TEMPLATE_CONFIG" "$OUT_CONFIG"
   replace_all "$OUT_CONFIG" "__INSTANCE_NAME__" "$INSTANCE_NAME"
@@ -324,32 +366,24 @@ phase_render_templates() {
   cp "$REALM_TEMPLATE" "$REALM_RUNTIME"
   # Concrete OIDC secret (also exported into Keycloak env by muxon.yml).
   replace_all "$REALM_RUNTIME" '${MUXON_API_CLIENT_SECRET}' "$oidc_json"
-  # Align primary admin identity with initial-config (first admin@muxon.dev only).
-  local tmp
-  tmp="$(mktemp)"
-  ADMIN_JSON="$admin_json" awk '
-    BEGIN { a = ENVIRON["ADMIN_JSON"]; n = 0 }
-    {
-      if (n < 2 && /"username": "admin@muxon.dev"/) {
-        sub(/"username": "admin@muxon.dev"/, "\"username\": \"" a "\"")
-        n++
-      } else if (n < 2 && /"email": "admin@muxon.dev"/) {
-        sub(/"email": "admin@muxon.dev"/, "\"email\": \"" a "\"")
-        n++
-      }
-      print
-    }
-  ' "$REALM_RUNTIME" >"$tmp"
-  mv "$tmp" "$REALM_RUNTIME"
-
-  if grep -F '${MUXON_API_CLIENT_SECRET}' "$REALM_RUNTIME" >/dev/null 2>&1; then
-    die "OIDC secret placeholder still present in $REALM_RUNTIME"
+  # First-login passwords (temporary in the realm, so Keycloak asks for a new one).
+  admin_password="$(tr -d '\n\r' <"${SECRETS_DIR}/muxon-admin-password")"
+  tenant_password="$(tr -d '\n\r' <"${SECRETS_DIR}/muxon-tenant-admin-password")"
+  replace_all "$REALM_RUNTIME" '${MUXON_ADMIN_PASSWORD}' "$(json_escape "$admin_password")"
+  # The operator may pick a name that is also a template name, so mark the admin entry first.
+  replace_quoted "$REALM_RUNTIME" "admin@muxon.dev" "__SYSTEM_ADMIN__"
+  if [[ "$TENANT_ADMIN_USERNAME" == "$SYSTEM_ADMIN_USERNAME" ]]; then
+    # One person holds both roles: drop the separate tenant admin account.
+    remove_realm_user "$REALM_RUNTIME" "tenantadmin@muxon.dev"
+  else
+    replace_all "$REALM_RUNTIME" '${MUXON_TENANT_ADMIN_PASSWORD}' "$(json_escape "$tenant_password")"
+    replace_quoted "$REALM_RUNTIME" "tenantadmin@muxon.dev" "$tenant_json"
   fi
-  if grep -F 'admin@muxon.dev' "$REALM_RUNTIME" >/dev/null 2>&1; then
-    # Other seeded users may still use @muxon.dev; primary admin must be updated.
-    if grep -E '"username": "admin@muxon.dev"|"email": "admin@muxon.dev"' "$REALM_RUNTIME" >/dev/null 2>&1; then
-      die "primary admin@muxon.dev was not replaced in $REALM_RUNTIME"
-    fi
+  replace_quoted "$REALM_RUNTIME" "__SYSTEM_ADMIN__" "$admin_json"
+
+  # Checked as a pattern, not by name, so a placeholder added later cannot be missed.
+  if grep -E '\$\{MUXON_[A-Z_]+\}' "$REALM_RUNTIME" >/dev/null 2>&1; then
+    die "Unresolved placeholder(s) remain in $REALM_RUNTIME"
   fi
   chmod 600 "$OUT_CONFIG" 2>/dev/null || true
   info "Wrote $OUT_CONFIG and $REALM_RUNTIME"
@@ -401,6 +435,15 @@ service_health() {
   docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || echo "unknown"
 }
 
+print_first_login() {
+  [[ "$PROFILE" == "internal" ]] || return 0
+  echo "First login (Keycloak then asks for a new password):"
+  echo "  $SYSTEM_ADMIN_USERNAME: password in ${SECRETS_DIR}/muxon-admin-password"
+  if [[ "$TENANT_ADMIN_USERNAME" != "$SYSTEM_ADMIN_USERNAME" ]]; then
+    echo "  $TENANT_ADMIN_USERNAME: password in ${SECRETS_DIR}/muxon-tenant-admin-password"
+  fi
+}
+
 phase_health() {
   if [[ "$SKIP_HEALTH" -eq 1 ]]; then
     info "Skipping health check (--skip-health)"
@@ -444,10 +487,12 @@ main() {
   phase_render_env
   if [[ "$RENDER_ONLY" -eq 1 ]]; then
     info "Render-only complete; not starting Compose"
+    print_first_login
     exit 0
   fi
   phase_compose_up
   phase_health
+  print_first_login
 }
 
 main "$@"
