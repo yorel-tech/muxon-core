@@ -18,6 +18,7 @@ bootstrap:
   # Create first: kubectl create secret generic muxon-secrets -n muxon \
   #   --from-file=muxon-passphrase=... --from-file=muxon-oidc-secret=... --from-file=muxon-db-password=...
   # If keycloak.enabled, also add --from-file=keycloak-admin-password=...
+  #   --from-file=muxon-admin-password=...
   existingSecret: muxon-secrets
   secretKeys:
     passphrase: muxon-passphrase
@@ -59,6 +60,9 @@ keycloak:
   image: quay.io/keycloak/keycloak:26.4.0
   port: 8085
   adminUsername: admin
-  # Secret that contains the Keycloak admin password (plain text in file).
+  # Secret that contains the Keycloak admin password, the first login password and the OIDC
+  # client secret (plain text in files).
   adminExistingSecret: muxon-secrets
   adminSecretKey: keycloak-admin-password
+  # First login password of admin@muxon.local. Keycloak asks for a new one at that login.
+  loginSecretKey: muxon-admin-password

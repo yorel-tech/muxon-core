@@ -84,10 +84,7 @@ public class ProxmoxProviderContext implements ProviderContext {
                 "targetNode",
                 targetNodeName,
                 "targetNodeId",
-                targetNodeId,
-                "verifySsl",
-                "false" // For self-signed certificates
-                ))
+                targetNodeId))
         .build();
   }
 

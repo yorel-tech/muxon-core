@@ -15,23 +15,18 @@
  */
 package com.yorel.muxon.console;
 
+import com.yorel.muxon.common.tls.HypervisorTls;
 import com.yorel.muxon.db.model.ConsoleSessionEntity;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
-import java.security.GeneralSecurityException;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -45,12 +40,17 @@ public class ConsoleUpstreamWebSocketService {
 
   private static final int HANDSHAKE_TIMEOUT_SEC = 20;
 
-  public WebSocket connect(
-      ConsoleSessionEntity row, ConsoleProxyProperties properties, WebSocketSession browserSession)
+  private final HypervisorTlsResolver tlsResolver;
+
+  public ConsoleUpstreamWebSocketService(HypervisorTlsResolver tlsResolver) {
+    this.tlsResolver = tlsResolver;
+  }
+
+  public WebSocket connect(ConsoleSessionEntity row, WebSocketSession browserSession)
       throws ExecutionException, InterruptedException, TimeoutException {
     String url = row.getUpstreamWsUrl();
     URI uri = URI.create(url);
-    HttpClient client = httpClient(properties);
+    HttpClient client = httpClient(tlsResolver.resolve(row));
 
     WebSocket.Listener listener =
         new WebSocket.Listener() {
@@ -134,39 +134,11 @@ public class ConsoleUpstreamWebSocketService {
     return httpScheme + "://" + host + ":" + port;
   }
 
-  private static HttpClient httpClient(ConsoleProxyProperties properties) {
-    HttpClient.Builder b =
-        HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(HANDSHAKE_TIMEOUT_SEC));
-    if (properties.isTrustAllHypervisorTls()) {
-      b.sslContext(insecureSslContext());
-    }
-    return b.build();
-  }
-
-  private static SSLContext insecureSslContext() {
-    try {
-      TrustManager[] trust =
-          new TrustManager[] {
-            new X509TrustManager() {
-              @Override
-              public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-              @Override
-              public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-              @Override
-              public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-              }
-            }
-          };
-      SSLContext ctx = SSLContext.getInstance("TLS");
-      ctx.init(null, trust, new SecureRandom());
-      return ctx;
-    } catch (GeneralSecurityException e) {
-      throw new IllegalStateException("TLS setup failed", e);
-    }
+  private static HttpClient httpClient(HypervisorTls tls) {
+    return HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofSeconds(HANDSHAKE_TIMEOUT_SEC))
+        .sslContext(tls.sslContext())
+        .build();
   }
 }

@@ -206,12 +206,14 @@ components:
               $ref: '#/components/schemas/NodeCapabilities'
             credentials:
               type: object
-              description: Authentication configuration (JSON)
+              description: >
+                Connection details without secrets. Passwords, SSH keys and tokens are never
+                returned.
               additionalProperties:
                 type: string
               example:
                 username: "admin"
-                password: "secret"
+                host: "192.168.1.100"
             ipAddresses:
               type: array
               items:
