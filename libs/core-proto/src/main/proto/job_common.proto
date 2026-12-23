@@ -17,6 +17,9 @@ message JobResponse {
   int32  tasks_done    = 6;
   string created_at    = 7;  // ISO-8601 timestamp
   string error_message = 8;
+  string job_type      = 9;   // VM_CREATE | PROVIDER_SYNC | etc.
+  string started_at    = 10;  // ISO-8601 timestamp, empty until a worker starts the job
+  string completed_at  = 11;  // ISO-8601 timestamp, empty until the job ends
 }
 
 // ── Job query messages ────────────────────────────────────────────────────────
@@ -31,6 +34,7 @@ message ListJobsRequest {
   string status      = 3;  // PENDING | RUNNING | COMPLETED | FAILED | CANCELLED (optional)
   int32  page        = 4;  // 0-based page index
   int32  size        = 5;  // page size (default 20)
+  string tenant_id   = 6;  // only jobs on this tenant's resources; combines with status only
 }
 
 message ListJobsResponse {

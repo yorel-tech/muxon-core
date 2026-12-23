@@ -79,7 +79,7 @@ public class ContentLibrarySyncService {
 
     TaskCreateRequest request = new TaskCreateRequest();
     request.setOperation(JobType.CONTENT_LIBRARY_SYNC);
-    request.setEntityType(EntityType.PROVIDER);
+    request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
     request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
     request.setParameters(Map.of("libraryId", libraryId.toString()));

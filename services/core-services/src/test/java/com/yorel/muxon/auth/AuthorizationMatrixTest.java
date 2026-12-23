@@ -151,6 +151,8 @@ class AuthorizationMatrixTest {
       ADMINS
     },
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/network-capabilities", EVERYONE},
+    // tenant activity
+    {"GET", "/api/v1/tenants/{tenantId}/jobs", EVERYONE},
     // stacks
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", NOT_USER},

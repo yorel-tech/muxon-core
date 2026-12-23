@@ -80,23 +80,25 @@ public class TaskEventProcessor {
       return;
     }
 
+    // Use the time the worker reported, not the time of this poll. A short task can start and end
+    // between two polls, and would otherwise appear to take no time.
     switch (event.eventType()) {
       case TaskEventTypes.STARTED -> {
         if (job.getStatus() == JobStatus.PENDING) {
           job.setStatus(JobStatus.RUNNING);
-          job.setStartedAt(Instant.now());
+          job.setStartedAt(event.createdAt());
           log.info("Job {} started via task event", jobId);
         }
       }
       case TaskEventTypes.COMPLETED -> {
         job.setStatus(JobStatus.COMPLETED);
-        job.setCompletedAt(Instant.now());
+        job.setCompletedAt(event.createdAt());
         job.setProgressPercentage(100);
         log.info("Job {} completed via task event", jobId);
       }
       case TaskEventTypes.FAILED -> {
         job.setStatus(JobStatus.FAILED);
-        job.setCompletedAt(Instant.now());
+        job.setCompletedAt(event.createdAt());
         Object errMsg = event.payload().get("errorMessage");
         if (errMsg != null) {
           job.setErrorMessage(errMsg.toString());

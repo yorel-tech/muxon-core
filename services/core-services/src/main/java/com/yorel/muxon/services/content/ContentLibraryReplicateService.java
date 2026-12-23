@@ -151,7 +151,7 @@ public class ContentLibraryReplicateService {
 
     TaskCreateRequest request = new TaskCreateRequest();
     request.setOperation(JobType.CONTENT_LIBRARY_REPLICATE);
-    request.setEntityType(EntityType.PROVIDER);
+    request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
     request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
     request.setParameters(Map.of("libraryId", libraryId.toString()));
@@ -295,7 +295,7 @@ public class ContentLibraryReplicateService {
 
     TaskCreateRequest request = new TaskCreateRequest();
     request.setOperation(JobType.CONTENT_DATACENTER_REPLICATE);
-    request.setEntityType(EntityType.PROVIDER);
+    request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
     request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
     request.setParameters(
@@ -540,7 +540,7 @@ public class ContentLibraryReplicateService {
 
     TaskCreateRequest request = new TaskCreateRequest();
     request.setOperation(JobType.CONTENT_DATACENTER_REPLICATE);
-    request.setEntityType(EntityType.PROVIDER);
+    request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
     request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
     request.setParameters(

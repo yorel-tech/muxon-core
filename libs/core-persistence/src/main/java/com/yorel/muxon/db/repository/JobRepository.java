@@ -33,6 +33,24 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface JobRepository extends JpaRepository<JobEntity, UUID> {
 
+  /** Matches jobs whose target is a VM, content library or content item of {@code :tenantId}. */
+  String TARGET_BELONGS_TO_TENANT =
+      "(j.targetEntityId IN (SELECT v.id FROM VmEntity v WHERE v.tenantDatacenterGrantId IN "
+          + "(SELECT g.id FROM TenantDatacenterGrantEntity g WHERE g.tenant.id = :tenantId)) "
+          + "OR j.targetEntityId IN "
+          + "(SELECT l.id FROM ContentLibraryEntity l WHERE l.tenantId = :tenantId) "
+          + "OR j.targetEntityId IN (SELECT i.id FROM ContentItemEntity i WHERE i.libraryId IN "
+          + "(SELECT cl.id FROM ContentLibraryEntity cl WHERE cl.tenantId = :tenantId)))";
+
+  /** Find jobs on a tenant's resources */
+  @Query("SELECT j FROM JobEntity j WHERE " + TARGET_BELONGS_TO_TENANT)
+  Page<JobEntity> findByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);
+
+  /** Find jobs on a tenant's resources by status */
+  @Query("SELECT j FROM JobEntity j WHERE j.status = :status AND " + TARGET_BELONGS_TO_TENANT)
+  Page<JobEntity> findByTenantIdAndStatus(
+      @Param("tenantId") UUID tenantId, @Param("status") JobStatus status, Pageable pageable);
+
   /** Find jobs by target entity */
   Page<JobEntity> findByTargetEntityTypeAndTargetEntityId(
       EntityType entityType, UUID entityId, Pageable pageable);
