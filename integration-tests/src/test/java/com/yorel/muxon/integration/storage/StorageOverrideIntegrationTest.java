@@ -32,29 +32,18 @@ import com.yorel.muxon.services.storage.scheduler.StorageOverrideResolver;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.DockerClientFactory;
 
 /** Integration tests for storage overrides functionality. */
 @SpringBootTest(classes = CoreServicesApplication.class)
 @ActiveProfiles("test")
 @Transactional
-public class StorageOverrideIntegrationTest {
-
-  @BeforeAll
-  static void requireDocker() {
-    if (!DockerClientFactory.instance().isDockerAvailable()) {
-      throw new TestAbortedException(
-          "Docker is not available; skipping SpringBootTest storage integration tests");
-    }
-  }
+public class StorageOverrideIntegrationTest extends StorageIntegrationTestBase {
 
   @Autowired private StorageOverrideResolver overrideResolver;
 
@@ -76,6 +65,9 @@ public class StorageOverrideIntegrationTest {
     testStorageClass.setName("test-class");
     testStorageClass.setType("block");
     testStorageClass.setTier("performance");
+    testStorageClass.setFeatures(Map.of());
+    testStorageClass.setCapabilities(Map.of());
+    testStorageClass.setConstraints(Map.of());
     storageClassRepository.save(testStorageClass);
 
     // Create test provider storage

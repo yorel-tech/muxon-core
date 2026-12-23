@@ -37,6 +37,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -99,7 +100,7 @@ public class SystemSettingsService {
 
     if (tenantSettingsOpt.isPresent()) {
       // Merge tenant overrides with system defaults
-      return mergeSettings(systemDefaults, tenantSettingsOpt.get());
+      return mapEntityToDto(mergeSettings(systemDefaults, tenantSettingsOpt.get()), true);
     } else {
       // No tenant override, use system defaults
       return mapEntityToDto(systemDefaults, true);
@@ -122,35 +123,9 @@ public class SystemSettingsService {
     return mapEntityToDto(saved, false);
   }
 
-  /**
-   * Get general settings for a tenant If tenant settings don't exist, create based on system
-   * defaults
-   */
+  /** Get general settings for a tenant. Values the tenant has not set come from the system. */
   public GeneralSettings getGeneralSettings(UUID tenantId) {
-    Optional<SystemSettingsEntity> settingsOpt = settingsRepository.findByTenantId(tenantId);
-    if (settingsOpt.isEmpty()) {
-      // Get system defaults and create tenant settings based on them
-      Optional<SystemSettingsEntity> systemSettingsOpt =
-          settingsRepository.findByTenantId(UUID.fromString(Constants.SYSTEM_ID));
-      if (systemSettingsOpt.isPresent()) {
-        SystemSettingsEntity newEntity = new SystemSettingsEntity();
-        newEntity.setTenantId(tenantId);
-        newEntity.setCreatedAt(Instant.now());
-        newEntity.setUpdatedAt(Instant.now());
-        // Copy general settings from system defaults
-        newEntity.setName(systemSettingsOpt.get().getName());
-        newEntity.setDescription(systemSettingsOpt.get().getDescription());
-        newEntity.setContactEmail(systemSettingsOpt.get().getContactEmail());
-        newEntity.setContactPhone(systemSettingsOpt.get().getContactPhone());
-        newEntity.setDefaultTimezone(systemSettingsOpt.get().getDefaultTimezone());
-        newEntity.setDefaultLocale(systemSettingsOpt.get().getDefaultLocale());
-        SystemSettingsEntity saved = settingsRepository.save(newEntity);
-        return mapGeneralSettings(saved);
-      }
-      throw new EntityNotFoundException(
-          "System settings not found. Cannot create tenant defaults.");
-    }
-    return mapGeneralSettings(settingsOpt.get());
+    return mapGeneralSettings(getEffectiveSettings(tenantId));
   }
 
   /** Update general settings for a tenant */
@@ -176,45 +151,13 @@ public class SystemSettingsService {
     if (settings.getDefaultLocale() != null) entity.setDefaultLocale(settings.getDefaultLocale());
 
     entity.setUpdatedAt(Instant.now());
-    SystemSettingsEntity saved = settingsRepository.save(entity);
-    return mapGeneralSettings(saved);
+    settingsRepository.save(entity);
+    return getGeneralSettings(tenantId);
   }
 
-  /**
-   * Get security settings for a tenant If tenant settings don't exist, create based on system
-   * defaults
-   */
+  /** Get security settings for a tenant. Values the tenant has not set come from the system. */
   public SecuritySettings getSecuritySettings(UUID tenantId) {
-    Optional<SystemSettingsEntity> settingsOpt = settingsRepository.findByTenantId(tenantId);
-    if (settingsOpt.isEmpty()) {
-      // Get system defaults and create tenant settings based on them
-      Optional<SystemSettingsEntity> systemSettingsOpt =
-          settingsRepository.findByTenantId(UUID.fromString(Constants.SYSTEM_ID));
-      if (systemSettingsOpt.isPresent()) {
-        SystemSettingsEntity newEntity = new SystemSettingsEntity();
-        newEntity.setTenantId(tenantId);
-        newEntity.setCreatedAt(Instant.now());
-        newEntity.setUpdatedAt(Instant.now());
-        // Copy security settings from system defaults
-        newEntity.setSessionTimeoutMinutes(systemSettingsOpt.get().getSessionTimeoutMinutes());
-        newEntity.setMaxLoginAttempts(systemSettingsOpt.get().getMaxLoginAttempts());
-        newEntity.setLockoutDurationMinutes(systemSettingsOpt.get().getLockoutDurationMinutes());
-        newEntity.setPasswordMinLength(systemSettingsOpt.get().getPasswordMinLength());
-        newEntity.setPasswordRequireUppercase(
-            systemSettingsOpt.get().getPasswordRequireUppercase());
-        newEntity.setPasswordRequireLowercase(
-            systemSettingsOpt.get().getPasswordRequireLowercase());
-        newEntity.setPasswordRequireDigit(systemSettingsOpt.get().getPasswordRequireDigit());
-        newEntity.setPasswordRequireSymbol(systemSettingsOpt.get().getPasswordRequireSymbol());
-        newEntity.setPasswordExpiryDays(systemSettingsOpt.get().getPasswordExpiryDays());
-        newEntity.setApiRateLimitPerMinute(systemSettingsOpt.get().getApiRateLimitPerMinute());
-        SystemSettingsEntity saved = settingsRepository.save(newEntity);
-        return mapSecuritySettings(saved);
-      }
-      throw new EntityNotFoundException(
-          "System settings not found. Cannot create tenant defaults.");
-    }
-    return mapSecuritySettings(settingsOpt.get());
+    return mapSecuritySettings(getEffectiveSettings(tenantId));
   }
 
   /** Update security settings for a tenant */
@@ -262,17 +205,13 @@ public class SystemSettingsService {
     }
 
     entity.setUpdatedAt(Instant.now());
-    SystemSettingsEntity saved = settingsRepository.save(entity);
-    return mapSecuritySettings(saved);
+    settingsRepository.save(entity);
+    return getSecuritySettings(tenantId);
   }
 
-  /** Get notification settings for a tenant */
+  /** Get notification settings for a tenant. Values the tenant has not set come from the system. */
   public SchemasNotificationSettings getNotificationSettings(UUID tenantId) {
-    Optional<SystemSettingsEntity> settingsOpt = settingsRepository.findByTenantId(tenantId);
-    if (settingsOpt.isEmpty()) {
-      throw new EntityNotFoundException("Settings not found for tenant: " + tenantId);
-    }
-    return mapNotificationSettings(settingsOpt.get());
+    return mapNotificationSettings(getEffectiveSettings(tenantId));
   }
 
   /** Update notification settings for a tenant */
@@ -307,8 +246,8 @@ public class SystemSettingsService {
     }
 
     entity.setUpdatedAt(Instant.now());
-    SystemSettingsEntity saved = settingsRepository.save(entity);
-    return mapNotificationSettings(saved);
+    settingsRepository.save(entity);
+    return getNotificationSettings(tenantId);
   }
 
   /**
@@ -384,14 +323,20 @@ public class SystemSettingsService {
       idpEntity = new OidcIdentityProviderEntity();
       idpEntity.setId(UUID.randomUUID());
       idpEntity.setIsSystem(true);
+      idpEntity.setEnabled(false);
+      idpEntity.setName("System OIDC Provider");
       idpEntity.setCreatedAt(Instant.now());
     } else {
       idpEntity = (OidcIdentityProviderEntity) idpOpt.get();
     }
 
     // Update basic fields
-    idpEntity.setEnabled(settings.getEnabled() != null ? settings.getEnabled() : false);
-    idpEntity.setName(settings.getName() != null ? settings.getName() : "System OIDC Provider");
+    if (settings.getEnabled() != null) {
+      idpEntity.setEnabled(settings.getEnabled());
+    }
+    if (settings.getName() != null) {
+      idpEntity.setName(settings.getName());
+    }
     idpEntity.setUpdatedAt(Instant.now());
 
     // Update OIDC metadata
@@ -448,13 +393,9 @@ public class SystemSettingsService {
     }
   }
 
-  /** Get appearance settings for a tenant */
+  /** Get appearance settings for a tenant. Values the tenant has not set come from the system. */
   public AppearanceSettings getAppearanceSettings(UUID tenantId) {
-    Optional<SystemSettingsEntity> settingsOpt = settingsRepository.findByTenantId(tenantId);
-    if (settingsOpt.isEmpty()) {
-      throw new EntityNotFoundException("Settings not found for tenant: " + tenantId);
-    }
-    return mapAppearanceSettings(settingsOpt.get());
+    return mapAppearanceSettings(getEffectiveSettings(tenantId));
   }
 
   /** Update appearance settings for a tenant */
@@ -470,7 +411,7 @@ public class SystemSettingsService {
               return newEntity;
             });
 
-    if (settings.getTheme() != null) entity.setTheme(settings.getTheme().name());
+    if (settings.getTheme() != null) entity.setTheme(settings.getTheme().getValue());
     if (settings.getLogoUrl() != null) entity.setLogoUrl(settings.getLogoUrl().toString());
     if (settings.getFaviconUrl() != null) entity.setFaviconUrl(settings.getFaviconUrl().toString());
     if (settings.getPrimaryColor() != null) entity.setPrimaryColor(settings.getPrimaryColor());
@@ -482,14 +423,30 @@ public class SystemSettingsService {
     }
 
     entity.setUpdatedAt(Instant.now());
-    SystemSettingsEntity saved = settingsRepository.save(entity);
-    return mapAppearanceSettings(saved);
+    settingsRepository.save(entity);
+    return getAppearanceSettings(tenantId);
+  }
+
+  /** The tenant's own values, with the system's values where the tenant has none. */
+  private SystemSettingsEntity getEffectiveSettings(UUID tenantId) {
+    UUID systemId = UUID.fromString(Constants.SYSTEM_ID);
+    SystemSettingsEntity system =
+        settingsRepository
+            .findByTenantId(systemId)
+            .orElseThrow(() -> new EntityNotFoundException("System settings not found"));
+    if (systemId.equals(tenantId)) {
+      return system;
+    }
+    return settingsRepository
+        .findByTenantId(tenantId)
+        .map(tenant -> mergeSettings(system, tenant))
+        .orElse(system);
   }
 
   /**
    * Merge tenant settings with system defaults Tenant values take precedence over system defaults
    */
-  private SystemSettings mergeSettings(
+  private SystemSettingsEntity mergeSettings(
       SystemSettingsEntity systemDefaults, SystemSettingsEntity tenantSettings) {
     SystemSettingsEntity merged = new SystemSettingsEntity();
     merged.setId(tenantSettings.getId());
@@ -570,7 +527,7 @@ public class SystemSettingsService {
     merged.setCustomCssUrl(
         coalesce(tenantSettings.getCustomCssUrl(), systemDefaults.getCustomCssUrl()));
 
-    return mapEntityToDto(merged, true);
+    return merged;
   }
 
   /**
@@ -631,7 +588,7 @@ public class SystemSettingsService {
     // Appearance Settings
     AppearanceSettings appearance = new AppearanceSettings();
     if (entity.getTheme() != null) {
-      appearance.setTheme(AppearanceSettings.ThemeEnum.fromValue(entity.getTheme()));
+      appearance.setTheme(parseTheme(entity.getTheme()));
     }
     if (entity.getLogoUrl() != null) {
       appearance.setLogoUrl(URI.create(entity.getLogoUrl()));
@@ -746,7 +703,7 @@ public class SystemSettingsService {
     // Appearance Settings
     if (dto.getAppearance() != null) {
       if (dto.getAppearance().getTheme() != null) {
-        entity.setTheme(dto.getAppearance().getTheme().name());
+        entity.setTheme(dto.getAppearance().getTheme().getValue());
       }
       if (dto.getAppearance().getLogoUrl() != null) {
         entity.setLogoUrl(dto.getAppearance().getLogoUrl().toString());
@@ -815,7 +772,7 @@ public class SystemSettingsService {
   private AppearanceSettings mapAppearanceSettings(SystemSettingsEntity entity) {
     AppearanceSettings settings = new AppearanceSettings();
     if (entity.getTheme() != null) {
-      settings.setTheme(AppearanceSettings.ThemeEnum.fromValue(entity.getTheme()));
+      settings.setTheme(parseTheme(entity.getTheme()));
     }
     if (entity.getLogoUrl() != null) {
       settings.setLogoUrl(URI.create(entity.getLogoUrl()));
@@ -829,6 +786,11 @@ public class SystemSettingsService {
       settings.setCustomCssUrl(URI.create(entity.getCustomCssUrl()));
     }
     return settings;
+  }
+
+  /** Reads a stored theme. Older versions stored the enum's name, such as LIGHT. */
+  private static AppearanceSettings.ThemeEnum parseTheme(String theme) {
+    return AppearanceSettings.ThemeEnum.fromValue(theme.toLowerCase(Locale.ROOT));
   }
 
   /** Get system-level identity provider */

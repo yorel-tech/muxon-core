@@ -59,7 +59,10 @@ public class ProviderTestUtil {
       // Create provider and node cluster so we have a valid nodeClusterId
       Response providerResponse =
           createProvider(
-              generateUniqueProviderName(), ProviderType.LIBVIRT, "qemu:///system", Map.of());
+              generateUniqueProviderName(),
+              ProviderType.LIBVIRT,
+              "libvirt://localhost",
+              Map.of("sshPrivateKey", MINIMAL_SSH_PRIVATE_KEY));
       if (providerResponse.getStatusCode() != 201) {
         throw new RuntimeException(
             "Failed to create provider: " + providerResponse.getBody().asString());

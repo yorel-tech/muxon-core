@@ -61,6 +61,29 @@ public class CapabilityFilter {
   }
 
   /**
+   * Pools with room for the volume, whatever their capabilities. For pools an operator pinned to a
+   * storage class with a storage override.
+   */
+  public List<ProviderStorageEntity> filterByCapacity(
+      List<ProviderStorageEntity> candidates, SchedulerContext context) {
+    return candidates.stream().filter(storage -> hasRoom(storage, context)).toList();
+  }
+
+  private boolean hasRoom(ProviderStorageEntity storage, SchedulerContext context) {
+    Object freeGb = storage.getMetrics() != null ? storage.getMetrics().get("free_gb") : null;
+    long sizeGb = context.getSizeBytes() / (1024L * 1024L * 1024L);
+    if (freeGb != null && ((Number) freeGb).longValue() < sizeGb) {
+      log.debug(
+          "Storage {} does not have enough capacity: required={}GB, available={}GB",
+          storage.getName(),
+          sizeGb,
+          freeGb);
+      return false;
+    }
+    return true;
+  }
+
+  /**
    * Constraint checks for admin mapping / listing (no minimum volume size; free space not enforced
    * when size is 0).
    */
@@ -139,22 +162,7 @@ public class CapabilityFilter {
       }
     }
 
-    // Check capacity constraint
-    long sizeGb = context.getSizeBytes() / (1024L * 1024L * 1024L);
-    Object freeGbObj = metrics.get("free_gb");
-    if (freeGbObj != null) {
-      long freeGb = ((Number) freeGbObj).longValue();
-      if (freeGb < sizeGb) {
-        log.debug(
-            "Storage {} does not have enough capacity: required={}GB, available={}GB",
-            storage.getName(),
-            sizeGb,
-            freeGb);
-        return false;
-      }
-    }
-
-    return true;
+    return hasRoom(storage, context);
   }
 
   /** Check if a value matches the requirement. */

@@ -18,6 +18,7 @@ package com.yorel.muxon.tests.tenant;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 
 import com.yorel.muxon.tests.BaseIntegrationTest;
 import io.restassured.response.Response;
@@ -74,14 +75,12 @@ public class TenantSettingsTests extends BaseIntegrationTest {
             .get("/tenants/{tenantId}/settings", tenantId);
 
     assertStatusCode(response, 200);
+    // A new tenant has no settings of its own on this endpoint (see TenantSettings in the spec).
     response
         .then()
-        .body("general", notNullValue())
-        .body("security", notNullValue())
-        .body("notifications", notNullValue())
-        .body("appearance", notNullValue())
-        .body("createdAt", notNullValue())
-        .body("updatedAt", notNullValue());
+        .body("notifications", nullValue())
+        .body("lease", nullValue())
+        .body("passwordPolicy", nullValue());
   }
 
   @Test

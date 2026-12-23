@@ -202,6 +202,6 @@ public class SystemSettingsController implements SystemSettingsApi {
   @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
   public ResponseEntity<Void> disableIdp() {
     settingsService.disableIdp();
-    return ResponseEntity.ok().build();
+    return ResponseEntity.noContent().build();
   }
 }

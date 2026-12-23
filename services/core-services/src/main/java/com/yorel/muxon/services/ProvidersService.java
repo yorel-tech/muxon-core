@@ -26,6 +26,7 @@ import com.yorel.muxon.api.model.ProviderStatus;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.ProviderUpdate;
 import com.yorel.muxon.api.model.ResourceLimits;
+import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.common.tls.HypervisorTls;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.ProviderRepository;
@@ -142,7 +143,7 @@ public class ProvidersService {
     return providerRepository
         .findById(providerId)
         .map(this::mapEntityToApi)
-        .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+        .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
   }
 
   /** Get provider entity by ID. */
@@ -150,7 +151,7 @@ public class ProvidersService {
   public ProviderEntity getProviderEntity(UUID providerId) {
     return providerRepository
         .findById(providerId)
-        .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+        .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
   }
 
   /** List providers with pagination and filtering */
@@ -221,7 +222,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     // Check name uniqueness if name is being changed
     if (request.getName() != null && !request.getName().equals(entity.getName())) {
@@ -270,7 +271,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     // Check name uniqueness if name is being changed
     if (request.getName() != null && !request.getName().equals(entity.getName())) {
@@ -321,7 +322,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     // Check for active VMs
     long activeVmCount = vmRepository.countByProviderId(providerId);
@@ -347,7 +348,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     String correlationId = UUID.randomUUID().toString();
 
@@ -393,7 +394,7 @@ public class ProvidersService {
       ProviderRepository.ProviderConnectionStateProjection current =
           providerRepository
               .findConnectionStateById(providerId)
-              .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+              .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
       Map<String, String> currentMetadata =
           current.getMetadata() != null ? current.getMetadata() : Map.of();
       String currentCorrelationId = currentMetadata.get(META_CORRELATION_ID);
@@ -422,7 +423,7 @@ public class ProvidersService {
     ProviderEntity timedOut =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     timedOut.setStatus(ProviderStatus.ERROR.name());
     String timeoutMessage = buildConnectionTimeoutMessage(providerId, commandId);
@@ -523,7 +524,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     // Return cached capabilities (live discovery is done by orchestrator)
     return mapEntityCapabilitiesToApi(entity.getCapabilities());
@@ -536,7 +537,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
     return entity.getMetadata();
   }
 
@@ -548,7 +549,7 @@ public class ProvidersService {
     ProviderEntity entity =
         providerRepository
             .findById(providerId)
-            .orElseThrow(() -> new IllegalArgumentException("Provider not found: " + providerId));
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
     entity.setMetadata(metadata);
     entity.setUpdatedAt(Instant.now());

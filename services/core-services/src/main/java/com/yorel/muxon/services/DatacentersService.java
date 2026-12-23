@@ -25,6 +25,7 @@ import com.yorel.muxon.api.model.DatacenterUsage;
 import com.yorel.muxon.api.model.EntityReference;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.StorageClassValidationResult;
+import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
@@ -164,8 +165,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
     return mapEntityToApi(entity);
   }
 
@@ -175,8 +176,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
     return entity.getSettings();
   }
 
@@ -216,8 +217,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
 
     entity.setName(datacenterUpdate.getName());
     entity.setDescription(datacenterUpdate.getDescription());
@@ -249,8 +250,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
 
     if (datacenterUpdate.getName() != null) {
       entity.setName(datacenterUpdate.getName());
@@ -289,8 +290,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
 
     DatacenterSettings currentSettings = entity.getSettings();
     // Preserve provider type (cannot be modified)
@@ -314,8 +315,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
 
     DatacenterSettings currentSettings = entity.getSettings();
     DatacenterSettings mergedSettings =
@@ -350,8 +351,8 @@ public class DatacentersService {
             .findById(datacenterId)
             .orElseThrow(
                 () ->
-                    new RuntimeException(
-                        "DATACENTER_NOT_FOUND: Datacenter with ID " + datacenterId + " not found"));
+                    new EntityNotFoundException(
+                        "Datacenter with ID " + datacenterId + " not found"));
 
     entity.setCapacity(DatacenterLiveStatus.capacity(capacity, null));
     entity.setUpdatedAt(Instant.now());

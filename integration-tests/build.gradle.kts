@@ -26,4 +26,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
+    environment("MUXON_PASSPHRASE", "integration-test-passphrase")
 }

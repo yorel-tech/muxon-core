@@ -1,0 +1,9 @@
+# Used by the storage tests, which start Core's Spring context inside the test JVM.
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: none
+  flyway:
+    enabled: true
+    placeholders:
+      contentStorageDefaultPath: "/tmp/muxon/content-libraries"

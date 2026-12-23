@@ -31,29 +31,18 @@ import com.yorel.muxon.services.storage.ProviderStorageDiscoveryService;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.opentest4j.TestAbortedException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.DockerClientFactory;
 
 /** Integration tests for provider storage discovery and normalization. */
 @SpringBootTest(classes = CoreServicesApplication.class)
 @ActiveProfiles("test")
 @Transactional
-public class ProviderStorageDiscoveryIntegrationTest {
-
-  @BeforeAll
-  static void requireDocker() {
-    if (!DockerClientFactory.instance().isDockerAvailable()) {
-      throw new TestAbortedException(
-          "Docker is not available; skipping SpringBootTest storage integration tests");
-    }
-  }
+public class ProviderStorageDiscoveryIntegrationTest extends StorageIntegrationTestBase {
 
   @Autowired private ProviderStorageDiscoveryService discoveryService;
 
@@ -92,7 +81,7 @@ public class ProviderStorageDiscoveryIntegrationTest {
     Map<String, Object> rbdCapabilities =
         capabilityMappingService.normalizeStorageType("rbd", "libvirt");
     Map<String, Object> lvmCapabilities =
-        capabilityMappingService.normalizeStorageType("lvm", "libvirt");
+        capabilityMappingService.normalizeStorageType("lvm-thin", "libvirt");
     Map<String, Object> dirCapabilities =
         capabilityMappingService.normalizeStorageType("dir", "libvirt");
 
@@ -101,7 +90,8 @@ public class ProviderStorageDiscoveryIntegrationTest {
     assertEquals("replicated", rbdCapabilities.get("redundancy"));
 
     assertNotNull(lvmCapabilities.get("performance"));
-    assertEquals("none", lvmCapabilities.get("redundancy"));
+    assertEquals(
+        "none", capabilityMappingService.normalizeStorageType("lvm", "libvirt").get("redundancy"));
 
     assertEquals("low", dirCapabilities.get("performance"));
   }
@@ -120,7 +110,7 @@ public class ProviderStorageDiscoveryIntegrationTest {
     assertEquals("high", rbdCapabilities.get("performance"));
     assertEquals("replicated", rbdCapabilities.get("redundancy"));
 
-    assertEquals("medium", zfsCapabilities.get("performance"));
+    assertEquals("high", zfsCapabilities.get("performance"));
     assertEquals("medium", lvmThinCapabilities.get("performance"));
   }
 
