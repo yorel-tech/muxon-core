@@ -47,10 +47,13 @@ public class StoredSecretUpgrader implements ApplicationRunner {
       List.of("clientSecret", "privateKey");
 
   private final JdbcTemplate jdbcTemplate;
+  private final CustomizationSecretService customizationSecretService;
   private final ObjectMapper mapper = new ObjectMapper();
 
-  public StoredSecretUpgrader(JdbcTemplate jdbcTemplate) {
+  public StoredSecretUpgrader(
+      JdbcTemplate jdbcTemplate, CustomizationSecretService customizationSecretService) {
     this.jdbcTemplate = jdbcTemplate;
+    this.customizationSecretService = customizationSecretService;
   }
 
   @Override
@@ -63,7 +66,9 @@ public class StoredSecretUpgrader implements ApplicationRunner {
         upgradeJson("providers", "credentials", null, encryptPlainText)
             + upgradeJson("nodes", "credentials", null, encryptPlainText)
             + upgradeJson("identity_providers", "metadata", IDENTITY_PROVIDER_SECRETS, encryptAgain)
-            + upgradeText("system_settings", "smtp_password", encryptAgain);
+            + upgradeText("system_settings", "smtp_password", encryptAgain)
+            + upgradeRows(
+                "vms", "customization", "::jsonb", customizationSecretService::upgradeSecrets);
     if (upgraded > 0) {
       logger.info("Re-encrypted the stored secrets of {} rows", upgraded);
     }
