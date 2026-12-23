@@ -16,6 +16,7 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.NodeEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -27,6 +28,8 @@ public interface NodeRepository extends JpaRepository<NodeEntity, java.util.UUID
 
   /** Find all nodes for a given provider. */
   List<NodeEntity> findByProviderId(UUID providerId);
+
+  List<NodeEntity> findByCluster_IdIn(Collection<UUID> clusterIds);
 
   Optional<NodeEntity> findByProvider_IdAndExternalId(UUID providerId, String externalId);
 }

@@ -20,10 +20,22 @@ gen() {
   fi
 }
 
+# First-login passwords. Keycloak asks for a new one, so these are short enough to type.
+gen_login() {
+  if [ ! -f "$1" ]; then
+    openssl rand -hex 12 | tr -d '\n' > "$1"
+    echo "Created $1"
+  else
+    echo "Skipped (exists): $1"
+  fi
+}
+
 gen "${SECRETS_DIR}/muxon-passphrase"
 gen "${SECRETS_DIR}/muxon-oidc-secret"
 gen "${SECRETS_DIR}/muxon-db-password"
 gen "${SECRETS_DIR}/keycloak-admin-password"
+gen_login "${SECRETS_DIR}/muxon-admin-password"
+gen_login "${SECRETS_DIR}/muxon-tenant-admin-password"
 
 chmod 600 "${SECRETS_DIR}"/* 2>/dev/null || true
 

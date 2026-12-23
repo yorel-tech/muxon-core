@@ -33,8 +33,7 @@ public class SpiceProxyService {
     this.vncProxyService = vncProxyService;
   }
 
-  public Socket connect(ConsoleSessionEntity session, ConsoleProxyProperties properties)
-      throws IOException {
-    return vncProxyService.connect(session, properties);
+  public Socket connect(ConsoleSessionEntity session) throws IOException {
+    return vncProxyService.connect(session);
   }
 }

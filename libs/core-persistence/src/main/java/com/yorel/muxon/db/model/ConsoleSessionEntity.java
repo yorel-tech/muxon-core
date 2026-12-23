@@ -53,6 +53,10 @@ public class ConsoleSessionEntity {
   @Column(name = "user_id", nullable = false)
   private UUID userId;
 
+  /** Provider whose TLS settings apply to the hypervisor connection. */
+  @Column(name = "provider_id")
+  private UUID providerId;
+
   @Column(name = "token", nullable = false, unique = true)
   private String token;
 
@@ -143,6 +147,14 @@ public class ConsoleSessionEntity {
 
   public void setUserId(UUID userId) {
     this.userId = userId;
+  }
+
+  public UUID getProviderId() {
+    return providerId;
+  }
+
+  public void setProviderId(UUID providerId) {
+    this.providerId = providerId;
   }
 
   public String getToken() {

@@ -1,17 +1,17 @@
 # Muxon Core — Docker Compose install
 #
 # Paths in this file are relative to this compose file's directory (compose/).
+# Settings come from compose/.env, which ./install.sh writes and Compose loads by itself.
 #
 # Preferred: from muxon-core/ (or an unpacked install kit):
 #   ./install.sh
 #
 # Manual / internal stack:
-#   ./scripts/create-secrets.sh
-#   ./install.sh --render-only   # or follow INSTALL.md placeholder steps
-#   docker compose -f compose/muxon.yml --profile internal up -d
-#
-# External database / IdP only (no bundled postgres/keycloak):
+#   ./install.sh --render-only   # or follow INSTALL.md
 #   docker compose -f compose/muxon.yml up -d
+#
+# The "internal" profile adds the bundled postgres and keycloak. COMPOSE_PROFILES in
+# compose/.env selects it; leave that empty for an external database and IdP.
 #
 # Keycloak mounts the *runtime* realm (rendered). Pristine template:
 #   compose/keycloak/realm-muxon-dev.json
@@ -24,70 +24,102 @@ services:
   postgres:
     profiles: [internal]
     image: postgres:18
+    restart: unless-stopped
     environment:
       POSTGRES_USER: muxon
       POSTGRES_DB: muxon
       POSTGRES_PASSWORD_FILE: /run/secrets/muxon-db-password
     secrets:
       - muxon-db-password
-    ports:
-      - "5432:5432"
     volumes:
       # Postgres 18+ expects the volume at /var/lib/postgresql (not .../data).
       # See https://github.com/docker-library/postgres/pull/1259
       - postgres_data:/var/lib/postgresql
+      - ./postgres/init-keycloak.sql:/docker-entrypoint-initdb.d/init-keycloak.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U muxon -d muxon"]
-      interval: 10s
+      # Over TCP: the temporary server that runs the init scripts only listens on the socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U muxon -d muxon"]
+      interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
       start_period: 20s
 
   keycloak:
     profiles: [internal]
-    image: quay.io/keycloak/keycloak:26.4.0
-    # Keycloak does not support *_FILE env vars; read admin password from the secret mount.
+    image: ${KEYCLOAK_IMAGE:-quay.io/keycloak/keycloak:26.4.0}
+    restart: unless-stopped
+    # The secret files and the rendered realm are readable only by the user who ran the installer,
+    # which the image's own user (uid 1000) usually is not.
+    user: "0"
+    # Keycloak does not support *_FILE env vars; read the passwords from the secret mounts.
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
-        export KEYCLOAK_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak-admin-password)"
+        export KC_BOOTSTRAP_ADMIN_PASSWORD="$$(cat /run/secrets/keycloak-admin-password)"
+        export KC_DB_PASSWORD="$$(cat /run/secrets/muxon-db-password)"
         export MUXON_API_CLIENT_SECRET="$$(cat /run/secrets/muxon-oidc-secret)"
-        exec /opt/keycloak/bin/kc.sh start-dev --http-port=8085 --import-realm
+        exec /opt/keycloak/bin/kc.sh start --import-realm
     environment:
-      KEYCLOAK_ADMIN: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: muxon
+      KC_HEALTH_ENABLED: "true"
+      # TLS ends at the gateway. Browsers use KC_HOSTNAME; Muxon's services call
+      # http://keycloak:8085 and still get tokens that carry the public issuer.
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_PORT: "8085"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME: ${MUXON_PUBLIC_URL:?run ./install.sh or see INSTALL.md}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      # Fills the web client's redirect address during the realm import.
+      MUXON_PUBLIC_URL: ${MUXON_PUBLIC_URL}
     secrets:
       - keycloak-admin-password
+      - muxon-db-password
       - muxon-oidc-secret
-    ports:
-      - "8085:8085"
     volumes:
       - ./keycloak/realm-muxon-dev.runtime.json:/opt/keycloak/data/import/muxon-dev.json:ro
     depends_on:
       postgres:
         condition: service_healthy
-        required: false
     healthcheck:
+      # Health is served on the management port, not on KC_HTTP_PORT.
       test:
         [
           "CMD-SHELL",
-          "exec 3<>/dev/tcp/127.0.0.1/8085; echo -e 'GET /health/ready HTTP/1.1\\r\\nhost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3",
+          "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3",
         ]
-      interval: 30s
+      interval: 10s
       timeout: 10s
-      retries: 5
+      retries: 30
       start_period: 60s
 
-  core-services:
-    image: ghcr.io/yorel-tech/yorel/core-services:${MUXON_VERSION:-latest}
-    ports:
-      - "8080:8080"
+  # Runs once per start: migrates the database, registers the IdP and admins on first install, and
+  # writes one config file per service to the service_config volume.
+  bootstrap:
+    image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/muxon-initializer:${MUXON_VERSION:-latest}
+    restart: "no"
+    command:
+      - --initial-config
+      - /run/muxon/initial-config.yaml
+      - --output-folder
+      - /etc/muxon
+      - --muxon-passphrase
+      - /run/secrets/muxon-passphrase
+      - --muxon-oidc-secret
+      - /run/secrets/muxon-oidc-secret
+      - --muxon-db-password
+      - /run/secrets/muxon-db-password
     secrets:
       - muxon-passphrase
       - muxon-oidc-secret
       - muxon-db-password
     configs:
       - source: initial_config
-        target: /etc/muxon/initial-config.yaml
+        target: /run/muxon/initial-config.yaml
+    volumes:
+      - service_config:/etc/muxon
     depends_on:
       postgres:
         condition: service_healthy
@@ -95,6 +127,110 @@ services:
       keycloak:
         condition: service_healthy
         required: false
+
+  # REST API
+  core-services:
+    image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/core-services:${MUXON_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      MUXON_SKIP_BOOTSTRAP: "1"
+      SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS: static://orchestrator:9090
+      MUXON_CONSOLE_PROXYWSBASEURL: ${MUXON_CONSOLE_WS_URL:?run ./install.sh or see INSTALL.md}
+    ports:
+      # Plain HTTP, for local checks only. Remote clients use the gateway.
+      - "127.0.0.1:8080:8080"
+    secrets:
+      - muxon-passphrase
+    volumes:
+      - service_config:/etc/muxon:ro
+      - app_data:/var/lib/muxon
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Worker that carries out VM, storage and content jobs on the hypervisors
+  orchestrator:
+    image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/orchestrator:${MUXON_VERSION:-latest}
+    restart: unless-stopped
+    command:
+      - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
+    secrets:
+      - muxon-passphrase
+    volumes:
+      - service_config:/etc/muxon:ro
+      # Shared with core-services, which stores the uploaded images that jobs read.
+      - app_data:/var/lib/muxon
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9090"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Relays VM consoles between the browser and the hypervisor
+  console-proxy:
+    image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/console-proxy:${MUXON_VERSION:-latest}
+    restart: unless-stopped
+    command:
+      - --spring.config.additional-location=file:/etc/muxon/console-proxy-application.yaml
+    environment:
+      MUXON_CONSOLE_ALLOWEDORIGINS: ${MUXON_PUBLIC_URL}
+    secrets:
+      - muxon-passphrase
+    volumes:
+      - service_config:/etc/muxon:ro
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # Web console
+  web:
+    image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/web:${MUXON_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_BASE: http://core-services:8080
+      NEXT_PUBLIC_OIDC_AUTHORITY: ${MUXON_OIDC_AUTHORITY:?run ./install.sh or see INSTALL.md}
+      NEXT_PUBLIC_OIDC_CLIENT_ID: ${MUXON_WEB_CLIENT_ID:-muxon-web}
+      NEXT_PUBLIC_OIDC_REDIRECT_URI: ${MUXON_PUBLIC_URL}/auth/callback
+      NEXT_PUBLIC_OIDC_POST_LOGOUT_REDIRECT_URI: ${MUXON_PUBLIC_URL}/
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4000/api/oidc-config"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  # HTTPS entry point: one address for the console, API, sign-in and VM consoles
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      MUXON_PUBLIC_HOST: ${MUXON_PUBLIC_HOST:?run ./install.sh or see INSTALL.md}
+      MUXON_TLS: ${MUXON_TLS:-internal}
+    ports:
+      - "${MUXON_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../certs:/certs:ro
+      # Keeps the self-signed CA, so browsers that trust it stay trusted after an upgrade.
+      - gateway_data:/data
+    depends_on:
+      - web
 
 secrets:
   muxon-passphrase:
@@ -112,3 +248,6 @@ configs:
 
 volumes:
   postgres_data:
+  service_config:
+  app_data:
+  gateway_data:

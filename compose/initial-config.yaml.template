@@ -6,8 +6,10 @@
 #   secrets/muxon-oidc-secret  → /run/secrets/muxon-oidc-secret
 #   secrets/muxon-db-password  → /run/secrets/muxon-db-password
 #
-# Internal profile (Docker): hostnames postgres and keycloak.
-# External: set __ISSUER_URI__ and __DATASOURCE_URL__ to your endpoints.
+# Internal profile (Docker): the issuer is the public address of the bundled Keycloak
+# (https://<public host>/realms/muxon-dev); services reach it at __BACKCHANNEL_ISSUER_URI__.
+# External: set __ISSUER_URI__ and __DATASOURCE_URL__ to your endpoints and leave the
+# backchannel address empty.
 
 muxon:
   instanceName: "__INSTANCE_NAME__"
@@ -19,8 +21,10 @@ muxon:
       name: "default-idp"
       protocol: "OIDC"
       metadata:
-        # Internal compose: Keycloak listens on 8085 in the container.
+        # The address browsers use, which is also the issuer in every token.
         issuerUri: "__ISSUER_URI__"
+        # Same IdP as seen from the containers; empty when they can use issuerUri.
+        backchannelIssuerUri: "__BACKCHANNEL_ISSUER_URI__"
         clientId: "__CLIENT_ID__"
         clientSecret: "provide-in-secrets"
 

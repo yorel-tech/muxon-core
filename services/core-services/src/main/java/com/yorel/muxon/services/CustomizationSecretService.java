@@ -15,10 +15,9 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.customization.crypto.CustomizationSecretEncryptor;
-import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.function.UnaryOperator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -26,107 +25,62 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Spring service that wraps {@link CustomizationSecretEncryptor} to encrypt password fields in the
- * customization JSON before persisting and decrypt them before handing off to the worker.
+ * Encrypts the password fields of a customization JSON before it is stored, and decrypts them for
+ * the worker.
  *
- * <p>Password field paths operated on (relative to the root of the customization JSON):
+ * <p>Fields operated on:
  *
  * <ul>
  *   <li>{@code windows.adminPassword}
- *   <li>{@code windows.domainJoinPassword}
+ *   <li>{@code windows.joinDomain.password}
  *   <li>{@code linux.users[].password}
  * </ul>
  *
- * <p>When redacting for logs, these fields are replaced with {@code "[REDACTED]"}.
+ * <p>New values are encrypted with the instance key, like every other stored secret. Earlier
+ * versions used {@code muxon.customization.encryption-key} if it was set, and plain text if not.
+ * Both can still be read, so an installation that set the key must keep it until the stored values
+ * have been upgraded. The domain join password was always stored as plain text.
  */
 @Service
 public class CustomizationSecretService {
 
-  private static final Logger log = LoggerFactory.getLogger(CustomizationSecretService.class);
-
-  private static final List<String[]> SECRET_PATHS =
-      List.of(
-          new String[] {"windows", "adminPassword"},
-          new String[] {"windows", "domainJoinPassword"});
   private static final String REDACTED = "[REDACTED]";
 
-  private final CustomizationSecretEncryptor encryptor;
+  /** Reads values from earlier versions; null if no separate key was configured. */
+  private final CustomizationSecretEncryptor legacyEncryptor;
+
   private final ObjectMapper objectMapper;
 
   public CustomizationSecretService(
-      @Value("${muxon.customization.encryption-key:}") String base64Key,
+      @Value("${muxon.customization.encryption-key:}") String legacyBase64Key,
       ObjectMapper objectMapper) {
     this.objectMapper = objectMapper;
-    if (base64Key == null || base64Key.isBlank()) {
-      log.warn(
-          "muxon.customization.encryption-key is not set — customization secrets will NOT be encrypted at rest");
-      this.encryptor = null;
-    } else {
-      this.encryptor = new CustomizationSecretEncryptor(base64Key);
-    }
+    this.legacyEncryptor =
+        legacyBase64Key == null || legacyBase64Key.isBlank()
+            ? null
+            : new CustomizationSecretEncryptor(legacyBase64Key);
   }
 
-  /**
-   * Encrypt all secret fields in the customization JSON string. Returns the mutated JSON with
-   * encrypted values. If encryption is not configured the original JSON is returned unchanged.
-   */
+  /** Returns the customization JSON with every secret field encrypted. */
   public String encryptSecrets(String customizationJson) {
-    if (encryptor == null || customizationJson == null) return customizationJson;
-    try {
-      ObjectNode root = (ObjectNode) objectMapper.readTree(customizationJson);
-      for (String[] path : SECRET_PATHS) {
-        encryptField(root, path);
-      }
-      // Encrypt per-user passwords inside linux.users[]
-      JsonNode linuxNode = root.get("linux");
-      if (linuxNode instanceof ObjectNode linux) {
-        JsonNode usersNode = linux.get("users");
-        if (usersNode != null && usersNode.isArray()) {
-          for (JsonNode userNode : usersNode) {
-            if (userNode instanceof ObjectNode user && user.has("password")) {
-              String plain = user.get("password").asText(null);
-              if (plain != null && !plain.isBlank()) {
-                user.put("password", encryptor.encrypt(plain));
-              }
-            }
-          }
-        }
-      }
-      return objectMapper.writeValueAsString(root);
-    } catch (Exception e) {
-      throw new IllegalStateException("Failed to encrypt customization secrets", e);
-    }
+    return replaceSecrets(
+        customizationJson, EncryptionUtil::encrypt, EncryptionUtil::encrypt, "encrypt");
   }
 
-  /**
-   * Decrypt all secret fields in the customization JSON string. Returns the mutated JSON with
-   * decrypted (plaintext) values — for use by the worker only.
-   */
+  /** Returns the customization JSON with plain text secrets, for use by the worker only. */
   public String decryptSecrets(String customizationJson) {
-    if (encryptor == null || customizationJson == null) return customizationJson;
-    try {
-      ObjectNode root = (ObjectNode) objectMapper.readTree(customizationJson);
-      for (String[] path : SECRET_PATHS) {
-        decryptField(root, path);
-      }
-      JsonNode linuxNode = root.get("linux");
-      if (linuxNode instanceof ObjectNode linux) {
-        JsonNode usersNode = linux.get("users");
-        if (usersNode != null && usersNode.isArray()) {
-          for (JsonNode userNode : usersNode) {
-            if (userNode instanceof ObjectNode user && user.has("password")) {
-              String encrypted = user.get("password").asText(null);
-              if (encrypted != null && !encrypted.isBlank()) {
-                user.put("password", encryptor.decrypt(encrypted));
-              }
-            }
-          }
-        }
-      }
-      return objectMapper.writeValueAsString(root);
-    } catch (Exception e) {
-      throw new IllegalStateException("Failed to decrypt customization secrets", e);
-    }
+    return replaceSecrets(
+        customizationJson, this::decrypt, CustomizationSecretService::decryptJoin, "decrypt");
+  }
+
+  /** Returns stored customization JSON with secrets from earlier versions encrypted again. */
+  public String upgradeSecrets(String customizationJson) {
+    return replaceSecrets(
+        customizationJson,
+        value ->
+            EncryptionUtil.isCurrentFormat(value) ? value : EncryptionUtil.encrypt(decrypt(value)),
+        value -> EncryptionUtil.isCurrentFormat(value) ? value : EncryptionUtil.encrypt(value),
+        "upgrade");
   }
 
   /**
@@ -134,61 +88,63 @@ public class CustomizationSecretService {
    * "[REDACTED]"}. Never throws — falls back to a static placeholder on error.
    */
   public String redactForLog(String customizationJson) {
-    if (customizationJson == null) return null;
     try {
-      ObjectNode root = (ObjectNode) objectMapper.readTree(customizationJson);
-      for (String[] path : SECRET_PATHS) {
-        redactField(root, path);
-      }
-      JsonNode linuxNode = root.get("linux");
-      if (linuxNode instanceof ObjectNode linux) {
-        JsonNode usersNode = linux.get("users");
-        if (usersNode != null && usersNode.isArray()) {
-          for (JsonNode userNode : usersNode) {
-            if (userNode instanceof ObjectNode user && user.has("password")) {
-              user.put("password", REDACTED);
-            }
-          }
-        }
-      }
-      return objectMapper.writeValueAsString(root);
-    } catch (Exception e) {
+      return replaceSecrets(customizationJson, value -> REDACTED, value -> REDACTED, "redact");
+    } catch (RuntimeException e) {
       return "<customization json redaction failed>";
     }
   }
 
-  // --- helpers ---
+  private String decrypt(String value) {
+    if (EncryptionUtil.isCurrentFormat(value)) {
+      return EncryptionUtil.decrypt(value);
+    }
+    return legacyEncryptor == null ? value : legacyEncryptor.decrypt(value);
+  }
 
-  private void encryptField(ObjectNode root, String[] path) {
-    JsonNode parent = path.length > 1 ? root.get(path[0]) : root;
-    if (!(parent instanceof ObjectNode p)) return;
-    String leaf = path[path.length - 1];
-    if (p.has(leaf)) {
-      String plain = p.get(leaf).asText(null);
-      if (plain != null && !plain.isBlank()) {
-        p.put(leaf, encryptor.encrypt(plain));
+  private static String decryptJoin(String value) {
+    return EncryptionUtil.isCurrentFormat(value) ? EncryptionUtil.decrypt(value) : value;
+  }
+
+  /**
+   * Returns the same string if no secret changed.
+   *
+   * @param joinOperation applied to the domain join password, whose earlier format differs
+   */
+  private String replaceSecrets(
+      String json,
+      UnaryOperator<String> operation,
+      UnaryOperator<String> joinOperation,
+      String verb) {
+    if (json == null) return null;
+    try {
+      JsonNode root = objectMapper.readTree(json);
+      JsonNode windows = root.get("windows");
+      boolean changed = replaceField(windows, "adminPassword", operation);
+      if (windows != null) {
+        changed |= replaceField(windows.get("joinDomain"), "password", joinOperation);
       }
+      JsonNode linux = root.get("linux");
+      JsonNode users = linux == null ? null : linux.get("users");
+      if (users != null && users.isArray()) {
+        for (JsonNode user : users) {
+          changed |= replaceField(user, "password", operation);
+        }
+      }
+      return changed ? objectMapper.writeValueAsString(root) : json;
+    } catch (RuntimeException e) {
+      throw new IllegalStateException("Failed to " + verb + " customization secrets", e);
     }
   }
 
-  private void decryptField(ObjectNode root, String[] path) {
-    JsonNode parent = path.length > 1 ? root.get(path[0]) : root;
-    if (!(parent instanceof ObjectNode p)) return;
-    String leaf = path[path.length - 1];
-    if (p.has(leaf)) {
-      String encrypted = p.get(leaf).asText(null);
-      if (encrypted != null && !encrypted.isBlank()) {
-        p.put(leaf, encryptor.decrypt(encrypted));
-      }
-    }
-  }
-
-  private void redactField(ObjectNode root, String[] path) {
-    JsonNode parent = path.length > 1 ? root.get(path[0]) : root;
-    if (!(parent instanceof ObjectNode p)) return;
-    String leaf = path[path.length - 1];
-    if (p.has(leaf) && !p.get(leaf).isNull()) {
-      p.put(leaf, REDACTED);
-    }
+  private static boolean replaceField(
+      JsonNode parent, String field, UnaryOperator<String> operation) {
+    if (!(parent instanceof ObjectNode object)) return false;
+    JsonNode node = object.get(field);
+    String value = node == null || node.isNull() ? null : node.asText();
+    if (value == null || value.isBlank()) return false;
+    String replacement = operation.apply(value);
+    object.put(field, replacement);
+    return !replacement.equals(value);
   }
 }

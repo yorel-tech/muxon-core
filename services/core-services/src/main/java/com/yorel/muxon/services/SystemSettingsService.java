@@ -401,15 +401,21 @@ public class SystemSettingsService {
     }
 
     if (settings.getIssuerUrl() != null) {
-      metadata.setIssuerUri(settings.getIssuerUrl().toString());
+      String issuerUri = settings.getIssuerUrl().toString();
+      if (!issuerUri.equals(metadata.getIssuerUri())) {
+        // Both were derived from the previous provider; discovery finds the new one's keys.
+        metadata.setBackchannelIssuerUri(null);
+        metadata.setJwkSetUri(null);
+      }
+      metadata.setIssuerUri(issuerUri);
     }
     if (settings.getClientId() != null) {
       metadata.setClientId(settings.getClientId());
     }
-    // Only update client secret if not masked
+    // Only update client secret if not masked. Readers decrypt it, so it is stored encrypted.
     if (settings.getClientSecret() != null
         && !Constants.MASKED_SECRET.equals(settings.getClientSecret())) {
-      metadata.setClientSecret(settings.getClientSecret());
+      metadata.setClientSecret(EncryptionUtil.encrypt(settings.getClientSecret()));
     }
     if (settings.getScopes() != null) {
       metadata.setScope(settings.getScopes());

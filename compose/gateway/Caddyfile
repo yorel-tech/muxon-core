@@ -1,0 +1,29 @@
+# HTTPS entry point for the Compose install: one address for the console, the API, sign-in and
+# VM consoles. Values come from compose/.env, which ./install.sh writes.
+{
+	admin off
+	auto_https disable_redirects
+	# Browsers send no server name when the address is an IP.
+	default_sni {$MUXON_PUBLIC_HOST}
+}
+
+https://{$MUXON_PUBLIC_HOST}:443 {
+	# "internal" issues a self-signed certificate. ./install.sh --tls-cert/--tls-key replaces it.
+	tls {$MUXON_TLS:internal}
+
+	# VM console WebSocket
+	handle /ws/console* {
+		reverse_proxy console-proxy:8082
+	}
+
+	# Bundled Keycloak (internal profile): sign-in pages and the user administration console
+	@keycloak path /realms/* /resources/* /admin /admin/*
+	handle @keycloak {
+		reverse_proxy keycloak:8085
+	}
+
+	# Web console, which also forwards /api/v1 to core-services
+	handle {
+		reverse_proxy web:4000
+	}
+}

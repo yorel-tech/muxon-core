@@ -68,7 +68,7 @@ unqualified-search-registries = ["docker.io", "registry.access.redhat.com", "reg
 
 The Compose file is `compose/dev-stack.yml`.
 
-The dev realm import (`compose/keycloak/realm-muxon-dev.json`) defines a confidential OIDC client **`muxon-api`** whose secret is the placeholder **`${MUXON_API_CLIENT_SECRET}`**. Keycloak substitutes that from the **`MUXON_API_CLIENT_SECRET`** environment variable on the Keycloak process when the realm is imported.
+The dev realm import (`compose/keycloak/realm-muxon-dev-seeded.json`) defines a confidential OIDC client **`muxon-api`** whose secret is the placeholder **`${MUXON_API_CLIENT_SECRET}`**. Keycloak substitutes that from the **`MUXON_API_CLIENT_SECRET`** environment variable on the Keycloak process when the realm is imported.
 
 The base `compose/dev-stack.yml` does not set that variable. If you skip the Compose override in the next subsection, open the admin console after import and copy the **actual** client secret for `muxon-api` into `muxon-oidc-secret` (see step **1) Run `muxon-initializer`** below).
 
@@ -115,13 +115,13 @@ podman-compose -f "$PWD/compose/dev-stack.yml" down
 
 - **Postgres**: `localhost:5432`
 - **Keycloak**: `http://localhost:8085`
-- **Keycloak realm**: `muxon-dev` (imported from `compose/keycloak/realm-muxon-dev.json`)
+- **Keycloak realm**: `muxon-dev` (imported from `compose/keycloak/realm-muxon-dev-seeded.json`)
 
 ---
 
 ## Do I need `compose/dev-stack.override.yml`?
 
-**Usually no.** `compose/dev-stack.yml` already mounts and imports `compose/keycloak/realm-muxon-dev.json`.
+**Usually no.** `compose/dev-stack.yml` already mounts and imports `compose/keycloak/realm-muxon-dev-seeded.json`.
 
 Use `compose/dev-stack.override.yml` only if you specifically want what it changes:
 
