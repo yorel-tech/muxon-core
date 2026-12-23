@@ -15,7 +15,8 @@ This complements:
 
 | Piece | Role |
 |-------|------|
-| `ghcr.io/yorel-tech/yorel/core-services:<tag>` | Muxon Core (bootstrap + API) |
+| `gateway` (Caddy) | HTTPS entry point; the only port open to the network |
+| `ghcr.io/yorel-tech/yorel/<service>:<tag>` | `web`, `core-services`, `orchestrator`, `console-proxy`, and the one-shot `muxon-initializer` |
 | `postgres:18` | Bundled DB (`--profile internal`) |
 | `quay.io/keycloak/keycloak:26.4.0` | Bundled IdP (`--profile internal`) |
 | Secret files under `secrets/` | Passphrase, OIDC secret, DB password, Keycloak admin |
@@ -57,6 +58,8 @@ muxon-compose-install-<version>/
   install.sh
   VERSION
   compose/muxon.yml
+  compose/gateway/Caddyfile
+  compose/postgres/init-keycloak.sql
   compose/initial-config.yaml.template
   compose/keycloak/realm-muxon-dev.json
   scripts/create-secrets.sh
@@ -90,15 +93,13 @@ Compose pulls:
 ghcr.io/yorel-tech/yorel/core-services:${MUXON_VERSION}
 ```
 
-`main` may not exist. List tags:
+Weekly builds publish `main`, `main-<muxon-core commit>` and `main.<run number>`. Releases publish their version and `latest`. List tags:
 
 ```bash
 # quote the URL so the shell does not eat '?'
 gh api "orgs/yorel-tech/packages/container/yorel%2Fcore-services/versions?per_page=20" \
   --jq '.[].metadata.container.tags'
 ```
-
-Example tags seen in practice: `latest`, `main.6` (not necessarily `main`).
 
 Confirm pull:
 
@@ -114,19 +115,23 @@ docker pull ghcr.io/yorel-tech/yorel/core-services:latest
 cd muxon-compose-install-<version>   # or muxon-core/
 
 ./install.sh --non-interactive \
+  --public-host localhost \
   --admin-user admin@example.com \
-  --version latest
+  --version main
 ```
+
+To try images you built yourself, set `MUXON_IMAGE_PREFIX`, for example `MUXON_IMAGE_PREFIX=localhost:5000/yorel ./install.sh ...`. `KEYCLOAK_IMAGE` does the same for Keycloak where quay.io is unreachable.
 
 What the script does (same order as `INSTALL.md`):
 
 1. Check Docker / Compose / openssl / curl (Docker only required when not `--render-only`)
 2. Create `secrets/` via `scripts/create-secrets.sh` (skips existing unless `--regenerate-secrets`)
 3. Render `initial-config.yaml` and `realm-muxon-dev.runtime.json` from inputs + `muxon-oidc-secret`
-4. `docker compose -f compose/muxon.yml --profile internal up -d` with `MUXON_VERSION`
-5. Poll `http://127.0.0.1:8080/actuator/health`
+4. Write `compose/.env`, which Compose loads by itself
+5. `docker compose -f compose/muxon.yml up -d`
+6. Wait until every service is healthy and the API answers through the gateway
 
-Useful flags: `--render-only`, `--profile external`, `--regenerate-secrets`, `--help`.
+Useful flags: `--public-host`, `--https-port`, `--tls-cert`/`--tls-key`, `--render-only`, `--profile external`, `--regenerate-secrets`, `--help`.
 
 ---
 
@@ -152,24 +157,24 @@ Useful flags: `--render-only`, `--profile external`, `--regenerate-secrets`, `--
 ```bash
 docker compose -f compose/muxon.yml --profile internal down
 docker volume rm muxon_postgres_data
-docker compose -f compose/muxon.yml --profile internal up -d
+docker compose -f compose/muxon.yml up -d
 ```
 
 ### “Skipped: optional dependency”
 
-`depends_on: required: false` lets the same compose file run without bundled Postgres/Keycloak (`--profile` omitted). With `--profile internal`, those services still start; the “Skipped” line means Compose did not treat that wait as fatal (e.g. Keycloak never becomes “healthy”).
+`depends_on: required: false` lets the same compose file run without bundled Postgres/Keycloak (empty `COMPOSE_PROFILES`).
 
-### Keycloak slow / unhealthy
+### Upgrading an install made before the gateway existed
 
-Keycloak often starts in ~20s and imports the realm, but the Compose healthcheck (`/health/ready`) may never go healthy in `start-dev`. Compose then waits a long time, skips the optional Keycloak dependency, and starts `core-services` anyway. Deprecation warnings for `KEYCLOAK_ADMIN` / `KEYCLOAK_ADMIN_PASSWORD` are rename hints only (`KC_BOOTSTRAP_ADMIN_*`).
+Older kits ran Keycloak on a throwaway database and tied sign-in to `http://keycloak:8085`. There is no migration for those: run `docker compose -f compose/muxon.yml --profile internal down -v` (this deletes the data) and install again.
 
 ### Check status and logs
 
 ```bash
-docker compose -f compose/muxon.yml --profile internal ps -a
-docker compose -f compose/muxon.yml --profile internal logs postgres
-docker compose -f compose/muxon.yml --profile internal logs keycloak
-docker compose -f compose/muxon.yml --profile internal logs core-services
+docker compose -f compose/muxon.yml ps -a
+docker compose -f compose/muxon.yml logs postgres
+docker compose -f compose/muxon.yml logs keycloak
+docker compose -f compose/muxon.yml logs core-services
 ```
 
 ---
@@ -188,8 +193,8 @@ that is a **code** issue in older images: `permissions` is a Postgres `TEXT[]`, 
 Until you rebuild and push (or retag a local image), GHCR `latest` may still fail. After publishing a fixed image:
 
 ```bash
-docker compose -f compose/muxon.yml --profile internal pull core-services
-docker compose -f compose/muxon.yml --profile internal up -d --force-recreate core-services
+docker compose -f compose/muxon.yml pull core-services
+docker compose -f compose/muxon.yml up -d --force-recreate core-services
 ```
 
 ---
@@ -204,7 +209,7 @@ cd muxon-core-build
 REGISTRY=ghcr.io/yorel-tech VERSION=<tag> VARIANT=oss ./scripts/publish-images-to-ghcr.sh
 ```
 
-Or trigger CI: `gh workflow run build-images.yml`, then use the tags that workflow pushes (`main.<n>`, sometimes `latest` / `main`).
+Or trigger CI: `gh workflow run build-images.yml`, then use the tags that workflow pushes (`main`, `main.<n>`).
 
 OSS releases also attach the Compose install kit via `package-compose-install` in `.github/workflows/oss-release.yml`. Weekly `build-images.yml` does **not** attach that kit.
 
@@ -223,7 +228,7 @@ gh api "orgs/yorel-tech/packages/container/yorel%2Fcore-services/versions?per_pa
 docker pull ghcr.io/yorel-tech/yorel/core-services:latest
 
 # Install
-./install.sh --non-interactive --admin-user admin@example.com --version latest
+./install.sh --non-interactive --public-host localhost --admin-user admin@example.com --version main
 
 # Health
 curl -sS http://127.0.0.1:8080/actuator/health
