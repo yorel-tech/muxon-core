@@ -209,34 +209,4 @@ public class StorageClassValidationService {
     List<String> classes = datacenter.getSettings().getStorageClasses();
     return classes != null ? classes : Collections.emptyList();
   }
-
-  public boolean checkStorageAllocation(
-      UUID tenantId, UUID datacenterId, Map<String, Long> requestedStorageGb) {
-
-    Map<String, Long> limits = getStorageClassLimits(tenantId, datacenterId);
-    if (limits.isEmpty()) {
-      return true;
-    }
-
-    Map<String, Long> currentUsage = getCurrentStorageUsage(tenantId, datacenterId);
-
-    for (Map.Entry<String, Long> request : requestedStorageGb.entrySet()) {
-      String storageClass = request.getKey();
-      Long requestedGb = request.getValue();
-
-      Long limit = limits.get(storageClass);
-      if (limit != null) {
-        Long used = currentUsage.getOrDefault(storageClass, 0L);
-        if (used + requestedGb > limit) {
-          return false;
-        }
-      }
-    }
-
-    return true;
-  }
-
-  private Map<String, Long> getCurrentStorageUsage(UUID tenantId, UUID datacenterId) {
-    return Collections.emptyMap();
-  }
 }

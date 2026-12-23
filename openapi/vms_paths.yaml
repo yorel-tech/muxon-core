@@ -28,6 +28,14 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './commons.yaml#/components/responses/Forbidden'
+        '422':
+          description: >
+            The VM would exceed a limit on the tenant's datacenter grant (code QUOTA_EXCEEDED).
+            `details` has one entry per exceeded limit.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
         '429':
           $ref: './commons.yaml#/components/responses/TooManyRequests'
 

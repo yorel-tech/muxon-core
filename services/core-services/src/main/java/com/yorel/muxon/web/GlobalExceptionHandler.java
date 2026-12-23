@@ -21,6 +21,7 @@ import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
+import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import com.yorel.muxon.web.exceptions.ResourceNotFoundException;
 import java.util.HashMap;
 import java.util.Map;
@@ -205,6 +206,21 @@ public class GlobalExceptionHandler {
             ex.getMessage(),
             System.currentTimeMillis(),
             Map.of("field", ex.getField()));
+
+    return ResponseEntity.unprocessableEntity().body(error);
+  }
+
+  /** Tenant limit exceeded. Returns HTTP 422 with one detail entry per exceeded limit. */
+  @ExceptionHandler(QuotaExceededException.class)
+  public ResponseEntity<ErrorResponse> handleQuotaExceeded(
+      QuotaExceededException ex, WebRequest request) {
+
+    logError("Quota exceeded", ex, request);
+    auditService.logAction("quota:exceeded", null, ex.getViolations());
+
+    ErrorResponse error =
+        new ErrorResponse(
+            "QUOTA_EXCEEDED", ex.getMessage(), System.currentTimeMillis(), ex.getViolations());
 
     return ResponseEntity.unprocessableEntity().body(error);
   }
