@@ -84,6 +84,12 @@ public final class AuthorizationMarkers {
     return r.isValid() && r.single().kind() == Kind.PUBLIC;
   }
 
+  /** True if the handler or its controller is annotated {@link AllowsTenantRoles}. */
+  public static boolean allowsTenantRoles(HandlerMethod handlerMethod) {
+    return find(handlerMethod.getMethod(), AllowsTenantRoles.class) != null
+        || find(handlerMethod.getBeanType(), AllowsTenantRoles.class) != null;
+  }
+
   private static List<Marker> markersOn(AnnotatedElement element) {
     List<Marker> out = new ArrayList<>();
     RequiresPermission single = find(element, RequiresPermission.class);

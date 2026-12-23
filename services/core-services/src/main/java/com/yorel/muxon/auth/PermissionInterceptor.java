@@ -33,7 +33,8 @@ import org.springframework.web.servlet.HandlerInterceptor;
  *   <li>{@link PublicEndpoint}: allowed.
  *   <li>{@link AuthenticatedOnly}: requires an authenticated principal.
  *   <li>{@link RequiresPermission} / {@link RequiresAnyPermission}: requires the action, checked in
- *       the tenant of a {@code /api/v1/tenants/{tenantId}/...} path, otherwise at system scope.
+ *       the tenant of a {@code /api/v1/tenants/{tenantId}/...} path, otherwise for the whole
+ *       platform. {@link AllowsTenantRoles} accepts a role held in any tenant instead.
  *   <li>No marker, or more than one: denied with HTTP 403 (deny by default).
  * </ul>
  */
@@ -88,8 +89,10 @@ public class PermissionInterceptor implements HandlerInterceptor {
     }
 
     String tenantId = extractTenantIdFromPath(request.getRequestURI());
+    boolean anyTenant = AuthorizationMarkers.allowsTenantRoles(handlerMethod);
     for (String action : marker.actions()) {
-      if (permissionRegistry.isAvailable(action) && isActionAllowed(user, action, tenantId)) {
+      if (permissionRegistry.isAvailable(action)
+          && isActionAllowed(user, action, tenantId, anyTenant)) {
         return true;
       }
     }
@@ -98,9 +101,13 @@ public class PermissionInterceptor implements HandlerInterceptor {
     return false;
   }
 
-  private boolean isActionAllowed(UserPrincipal user, String action, String tenantId) {
+  private boolean isActionAllowed(
+      UserPrincipal user, String action, String tenantId, boolean anyTenant) {
     if (tenantId != null) {
       return authorizationService.isAllowedForTenant(user, action, tenantId);
+    }
+    if (anyTenant) {
+      return authorizationService.isAllowedInAnyTenant(user, action);
     }
     return authorizationService.isAllowed(user, action, Scope.SYSTEM, null);
   }
