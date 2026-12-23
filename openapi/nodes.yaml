@@ -46,6 +46,10 @@ components:
               type: integer
             available:
               type: integer
+            usedPercent:
+              type: number
+              format: double
+              description: Share of CPU in use, 0-100. Kept because whole CPUs round small clusters down to zero.
         memory:
           type: object
           properties:
@@ -60,6 +64,10 @@ components:
               type: integer
             availableGb:
               type: integer
+        measuredAt:
+          type: string
+          format: date-time
+          description: When the values were read from the provider
 
     NodeCapabilities:
       type: object
