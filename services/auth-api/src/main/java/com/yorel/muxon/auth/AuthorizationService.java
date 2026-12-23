@@ -41,9 +41,12 @@ public interface AuthorizationService {
 
   /**
    * All available actions the user's roles grant within the specified tenant. Policies outside the
-   * roles are not consulted, so this is for showing or hiding controls, not for enforcement.
+   * roles are not consulted, so this is for showing or hiding controls, not for enforcement. An
+   * edition that does not implement it reports none.
    */
-  Set<String> getActionsForTenant(UserPrincipal user, String tenantId);
+  default Set<String> getActionsForTenant(UserPrincipal user, String tenantId) {
+    return Set.of();
+  }
 
   /**
    * True if this user may take a tenant role for themselves only with an expiry date. Editions that
