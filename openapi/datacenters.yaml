@@ -34,27 +34,86 @@ components:
         availableCpus:
           type: integer
           minimum: 0
-          description: Available CPUs (calculated)
+          description: Available CPUs. Total minus used; omitted until there is a provider reading and ignored on write.
         availableMemoryGb:
           type: integer
           minimum: 0
-          description: Available memory in GB (calculated)
+          description: Available memory in GB. Total minus used; omitted until there is a provider reading and ignored on write.
         availableStorageGb:
           type: integer
           minimum: 0
-          description: Available storage in GB (calculated)
+          description: Available storage in GB. Total minus used; omitted until there is a provider reading and ignored on write.
         usedCpus:
           type: integer
           minimum: 0
-          description: Used CPUs (calculated)
+          description: Used CPUs. Calculated from the latest provider reading; omitted until there is one and ignored on write.
         usedMemoryGb:
           type: integer
           minimum: 0
-          description: Used memory in GB (calculated)
+          description: Used memory in GB. Calculated from the latest provider reading; omitted until there is one and ignored on write.
         usedStorageGb:
           type: integer
           minimum: 0
-          description: Used storage in GB (calculated)
+          description: Used storage in GB. Calculated from the latest provider reading; omitted until there is one and ignored on write.
+
+    DatacenterUsage:
+      type: object
+      readOnly: true
+      description: >
+        Latest usage read from the hypervisors behind the datacenter. Totals are what the online
+        nodes report, which can differ from the totals an admin entered in `capacity`. Omitted
+        until the first reading.
+      properties:
+        totalCpus:
+          type: integer
+        usedCpus:
+          type: integer
+        cpuUsedPercent:
+          type: number
+          format: double
+        totalMemoryGb:
+          type: integer
+        usedMemoryGb:
+          type: integer
+        memoryUsedPercent:
+          type: number
+          format: double
+        totalStorageGb:
+          type: integer
+        usedStorageGb:
+          type: integer
+        storageUsedPercent:
+          type: number
+          format: double
+        measuredAt:
+          type: string
+          format: date-time
+          description: When the values were read from the provider
+
+    DatacenterHealthStatus:
+      type: string
+      description: >
+        - HEALTHY: every node outside maintenance is online
+        - DEGRADED: some nodes are online and some are not
+        - DOWN: every node outside maintenance is down
+        - MAINTENANCE: every node is in maintenance
+        - UNKNOWN: there are no nodes, or no recent reading from the provider
+      enum: [HEALTHY, DEGRADED, DOWN, MAINTENANCE, UNKNOWN]
+
+    DatacenterHealth:
+      type: object
+      readOnly: true
+      properties:
+        status:
+          $ref: '#/components/schemas/DatacenterHealthStatus'
+        nodeCount:
+          type: integer
+        readyNodeCount:
+          type: integer
+        lastSeenAt:
+          type: string
+          format: date-time
+          description: Last time any node was seen online
 
     DatacenterSettings:
       type: object
@@ -285,6 +344,10 @@ components:
           properties:
             capacity:
               $ref: '#/components/schemas/DatacenterCapacity'
+            usage:
+              $ref: '#/components/schemas/DatacenterUsage'
+            health:
+              $ref: '#/components/schemas/DatacenterHealth'
             settings:
               $ref: '#/components/schemas/DatacenterSettings'
             nodeCluster:
