@@ -53,6 +53,8 @@ components:
           $ref: "#/components/schemas/NetworkCapabilities"
         stack:
           $ref: "#/components/schemas/StackCapabilities"
+        user:
+          $ref: "#/components/schemas/UserCapabilities"
         contentLibrary:
           $ref: "#/components/schemas/ContentLibraryCapabilities"
         storage:
@@ -91,6 +93,35 @@ components:
         write:
           type: boolean
           description: Create libraries and upload, change or delete items (content_library:write).
+
+    UserCapabilities:
+      type: object
+      properties:
+        view: { type: boolean, description: "Read users and their roles (user:read)." }
+        manage: { type: boolean, description: "Add and remove users and change their roles (user:manage)." }
+
+    TemporaryRole:
+      type: object
+      properties:
+        roleName: { type: string, example: "workload:operator" }
+        roleDescription: { type: string, example: "Workload Operator" }
+        expiresAt: { type: string, format: date-time }
+        secondsLeft: { type: integer, format: int64, description: "Time left when the response was made." }
+        canExtend: { type: boolean, description: "Whether the caller may give themselves more time." }
+
+    RoleChange:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        change: { type: string, enum: [create, update, delete] }
+        changedAt: { type: string, format: date-time }
+        actorName: { type: string, nullable: true, description: "Who made the change. Null when that user was deleted." }
+        subjectName: { type: string, nullable: true, description: "Who holds the role." }
+        ownRole: { type: boolean, description: "The actor changed their own role." }
+        roleDescription: { type: string, nullable: true }
+        previousRoleDescription: { type: string, nullable: true, description: "For an update." }
+        expiresAt: { type: string, format: date-time, nullable: true, description: "Null when the role has no end." }
+        previousExpiresAt: { type: string, format: date-time, nullable: true, description: "For an update." }
 
     ContainerCapabilities:
       type: object
@@ -226,3 +257,57 @@ paths:
         '401':
           $ref: './commons.yaml#/components/responses/Unauthorized'
 
+  /me/temporary-roles:
+    get:
+      operationId: getMyTemporaryRoles
+      tags: [TenantAccess]
+      summary: List the caller's own roles in a tenant that have an end, the first to end first
+      parameters:
+        - name: tenantId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/TemporaryRole"
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+
+  /tenants/{tenantId}/role-changes:
+    parameters:
+      - name: tenantId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listRoleChanges
+      tags: [TenantAccess]
+      summary: List the latest changes to who has a role in the tenant, newest first
+      parameters:
+        - name: size
+          in: query
+          required: false
+          schema: { type: integer, default: 10, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RoleChange"
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'

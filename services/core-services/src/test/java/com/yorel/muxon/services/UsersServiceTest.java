@@ -47,6 +47,7 @@ import com.yorel.muxon.db.repository.RoleBindingRepository;
 import com.yorel.muxon.services.model.OidcUserInfo;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -182,6 +183,25 @@ class UsersServiceTest {
         IllegalArgumentException.class,
         () -> service.updateTenantUserRole(tenantId, user.getId(), update));
     verify(bindings, never()).save(any());
+  }
+
+  @Test
+  void extendingOwnRoleRecordsThePreviousEnd() {
+    UUID tenantId = UUID.randomUUID();
+    Instant previousEnd = Instant.now().plusSeconds(300);
+    RoleBindingEntity binding = systemBinding();
+    binding.setScopeType(RoleScopeType.TENANT);
+    binding.setScopeId(tenantId);
+    binding.setExpiresAt(previousEnd);
+    RoleBindingBulkCreate request =
+        request(binding.getRoleName(), RoleBindingCreateItem.ScopeTypeEnum.TENANT);
+    OffsetDateTime newEnd = previousEnd.atOffset(ZoneOffset.UTC).plusHours(1);
+    request.getBindings().get(0).scopeId(tenantId).expiresAt(newEnd);
+
+    service.addTenantUsers(tenantId, request);
+
+    assertEquals(newEnd.toInstant(), binding.getExpiresAt());
+    verify(audit).updated(binding, binding.getRoleName(), previousEnd);
   }
 
   @Test

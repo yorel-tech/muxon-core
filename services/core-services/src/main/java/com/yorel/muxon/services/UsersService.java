@@ -46,8 +46,10 @@ import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -301,6 +303,7 @@ public class UsersService {
                 () -> new RuntimeException("No system role binding found for user: " + userId));
 
     String previousRole = systemBinding.getRoleName();
+    Instant previousExpiry = systemBinding.getExpiresAt();
     systemBinding.setRoleName(request.getRoleName());
     if (request.getExpiresAt() != null) {
       systemBinding.setExpiresAt(request.getExpiresAt().toInstant());
@@ -309,7 +312,7 @@ public class UsersService {
     }
 
     RoleBindingEntity saved = roleBindingRepository.save(systemBinding);
-    roleBindingAudit.updated(saved, previousRole);
+    roleBindingAudit.updated(saved, previousRole, previousExpiry);
     evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
@@ -345,11 +348,12 @@ public class UsersService {
                     user.getExternalId(), RoleScopeType.TENANT, expiresAt));
 
     String previousRole = tenantBinding.getRoleName();
+    Instant previousExpiry = tenantBinding.getExpiresAt();
     tenantBinding.setRoleName(request.getRoleName());
     tenantBinding.setExpiresAt(expiresAt);
 
     RoleBindingEntity saved = roleBindingRepository.save(tenantBinding);
-    roleBindingAudit.updated(saved, previousRole);
+    roleBindingAudit.updated(saved, previousRole, previousExpiry);
     evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
@@ -359,6 +363,7 @@ public class UsersService {
     UUID createdBy = resolveCurrentUserIdOrNull();
     List<String> externalIds = new ArrayList<>();
     Set<UUID> createdIds = new HashSet<>();
+    Map<UUID, Instant> previousExpiries = new HashMap<>();
     for (RoleBindingCreateItem item : request.getBindings()) {
       validateBindingCreateItem(item);
       RoleBindingSubjectType subjectType =
@@ -396,6 +401,8 @@ public class UsersService {
         entity.setScopeId(scopeId);
         entity.setCreatedBy(createdBy);
         entity.setCreatedAt(Instant.now());
+      } else {
+        previousExpiries.putIfAbsent(entity.getId(), entity.getExpiresAt());
       }
       entity.setExpiresAt(item.getExpiresAt() != null ? item.getExpiresAt().toInstant() : null);
       entities.add(entity);
@@ -405,7 +412,8 @@ public class UsersService {
       if (createdIds.contains(binding.getId())) {
         roleBindingAudit.created(binding);
       } else {
-        roleBindingAudit.updated(binding, binding.getRoleName());
+        roleBindingAudit.updated(
+            binding, binding.getRoleName(), previousExpiries.get(binding.getId()));
       }
     }
     externalIds.forEach(this::evictCachesForExternalId);

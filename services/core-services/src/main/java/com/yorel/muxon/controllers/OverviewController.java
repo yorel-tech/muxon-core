@@ -38,7 +38,8 @@ public class OverviewController implements OverviewApi {
   }
 
   @Override
-  @RequiresPermission(Permission.Actions.TENANT_READ)
+  // The tenant dashboard shows it to every member. tenant:read is a system permission.
+  @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<TenantOverview> getTenantOverview(UUID tenantId) {
     return ResponseEntity.ok(overviewService.getTenantOverview(tenantId));
   }

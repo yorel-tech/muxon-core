@@ -203,6 +203,12 @@ public class RoleRegistry {
             "view", actions.contains("content_library:read"),
             "write", actions.contains("content_library:write")));
 
+    out.put(
+        "user",
+        Map.of(
+            "view", actions.contains("user:read"),
+            "manage", actions.contains("user:manage")));
+
     // Reserved for future: core currently has no container-specific permissions.
     out.put(
         "container",

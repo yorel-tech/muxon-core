@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.RoleBindingEntity;
 import com.yorel.muxon.db.model.TenantEntity;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.springframework.security.core.Authentication;
@@ -49,9 +50,11 @@ public class RoleBindingAudit {
     log("role_binding:create", binding, details(binding));
   }
 
-  public void updated(RoleBindingEntity binding, String previousRoleName) {
+  public void updated(
+      RoleBindingEntity binding, String previousRoleName, Instant previousExpiresAt) {
     Map<String, Object> details = details(binding);
     details.put("previousRoleName", previousRoleName);
+    details.put("previousExpiresAt", text(previousExpiresAt));
     log("role_binding:update", binding, details);
   }
 
