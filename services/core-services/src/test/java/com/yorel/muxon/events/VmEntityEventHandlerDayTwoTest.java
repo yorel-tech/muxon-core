@@ -115,6 +115,17 @@ class VmEntityEventHandlerDayTwoTest {
     verify(snapshots).delete(snapshot);
   }
 
+  @Test
+  void aFailedDeleteDoesNotMakeAFailedSnapshotUsable() {
+    handler.onSnapshotCreateFailed(snapshotEvent(Map.of()));
+    handler.onSnapshotDeleteFailed(snapshotEvent(Map.of()));
+    assertEquals(VmSnapshotStatus.ERROR, snapshot.getStatus());
+
+    handler.onSnapshotCreated(snapshotEvent(Map.of()));
+    handler.onSnapshotDeleteFailed(snapshotEvent(Map.of()));
+    assertEquals(VmSnapshotStatus.AVAILABLE, snapshot.getStatus());
+  }
+
   private EntityEventMessage snapshotEvent(Map<String, Object> extra) {
     var payload = new java.util.HashMap<>(extra);
     payload.put("snapshot_id", snapshot.getId().toString());

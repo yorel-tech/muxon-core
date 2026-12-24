@@ -55,6 +55,10 @@ public class VmSnapshotEntity {
   @Column(name = "status", nullable = false)
   private VmSnapshotStatus status;
 
+  /** Set once the hypervisor has finished taking the snapshot. */
+  @Column(name = "complete", nullable = false)
+  private boolean complete;
+
   /** The VM's spec when the snapshot was taken, which a revert records again. */
   @JdbcTypeCode(SqlTypes.JSON)
   @Column(name = "vm_spec", nullable = false, columnDefinition = "jsonb")
@@ -124,6 +128,14 @@ public class VmSnapshotEntity {
 
   public void setStatus(VmSnapshotStatus status) {
     this.status = status;
+  }
+
+  public boolean isComplete() {
+    return complete;
+  }
+
+  public void setComplete(boolean complete) {
+    this.complete = complete;
   }
 
   public String getVmSpec() {

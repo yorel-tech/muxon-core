@@ -408,6 +408,7 @@ tables:
       description: { type: varchar(255), nullable: true }
       include_memory: { type: boolean, nullable: false }
       status: { type: varchar(16), nullable: false }
+      complete: { type: boolean, nullable: false }
       vm_spec: { type: jsonb, nullable: false }
       attached_iso_item_ids: { type: 'uuid[]', nullable: true }
       install: { type: jsonb, nullable: true }

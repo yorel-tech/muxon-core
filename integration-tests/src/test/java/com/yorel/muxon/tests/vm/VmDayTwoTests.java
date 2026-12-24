@@ -140,6 +140,8 @@ public class VmDayTwoTests extends BaseIntegrationTest {
     Response deleted = request().when().delete(vmPath(vmId) + "/snapshots/" + snapshotId);
     assertStatusCode(deleted, 202);
     awaitNoJobs(vmId);
+    // The delete fails too, which must not make a snapshot that was never taken usable.
+    get(vmId, "/snapshots").then().body("items.status", contains("ERROR"));
     delete(vmId);
     awaitNoJobs(vmId);
   }

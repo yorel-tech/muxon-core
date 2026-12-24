@@ -257,7 +257,14 @@ public class VmEntityEventHandler {
 
   @Transactional
   public void onSnapshotCreated(EntityEventMessage event) {
-    setSnapshotStatus(event, VmSnapshotStatus.AVAILABLE);
+    snapshotRepository
+        .findById(snapshotId(event))
+        .ifPresent(
+            snapshot -> {
+              snapshot.setComplete(true);
+              snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
+              snapshotRepository.save(snapshot);
+            });
   }
 
   @Transactional
@@ -272,7 +279,14 @@ public class VmEntityEventHandler {
 
   @Transactional
   public void onSnapshotDeleteFailed(EntityEventMessage event) {
-    setSnapshotStatus(event, VmSnapshotStatus.AVAILABLE);
+    snapshotRepository
+        .findById(snapshotId(event))
+        .ifPresent(
+            snapshot -> {
+              snapshot.setStatus(
+                  snapshot.isComplete() ? VmSnapshotStatus.AVAILABLE : VmSnapshotStatus.ERROR);
+              snapshotRepository.save(snapshot);
+            });
   }
 
   /** The VM is again what it was when the snapshot was taken. */

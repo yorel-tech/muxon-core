@@ -13,6 +13,8 @@ CREATE TABLE vm_snapshots (
     description VARCHAR(255),
     include_memory BOOLEAN NOT NULL DEFAULT false,
     status VARCHAR(16) NOT NULL,
+    -- Whether the hypervisor finished taking it. A failed delete leaves a finished one usable.
+    complete BOOLEAN NOT NULL DEFAULT false,
     -- What the VM was when the snapshot was taken, so that a revert can record it again.
     vm_spec JSONB NOT NULL,
     attached_iso_item_ids UUID[],
