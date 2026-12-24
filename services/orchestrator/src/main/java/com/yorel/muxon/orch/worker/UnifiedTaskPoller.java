@@ -30,16 +30,13 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 /**
- * OSS unified task poller - polls all entity types and routes to core-worker executors.
+ * Polls the command queues and routes commands to the core-worker executors, in both editions.
  *
- * <p>Disabled when {@code muxon.enterprise.enabled=true}; in that case, enterprise worker-service
- * handles polling with horizontal scaling support.
+ * <p>Runs unless {@code muxon.worker.enabled=false}, which is for an instance that only serves gRPC
+ * while other orchestrator instances carry out the commands.
  */
 @Service
-@ConditionalOnProperty(
-    name = "muxon.enterprise.enabled",
-    havingValue = "false",
-    matchIfMissing = true)
+@ConditionalOnProperty(name = "muxon.worker.enabled", havingValue = "true", matchIfMissing = true)
 public class UnifiedTaskPoller {
 
   private static final Logger log = LoggerFactory.getLogger(UnifiedTaskPoller.class);

@@ -44,8 +44,6 @@ logging:
 muxon:
   instanceName: "local"
   instanceId: 19
-  enterprise:
-    enabled: false
   system: null
   tenants: null
   plugins:
@@ -66,6 +64,8 @@ muxon:
   queue:
     backend: "db"
   worker:
+    # Carries out VM and other commands. Set to false only if another orchestrator instance does so.
+    enabled: true
     poll-delay-ms: 5000
     poll-batch-size: 10
     stall-threshold-minutes: 10
