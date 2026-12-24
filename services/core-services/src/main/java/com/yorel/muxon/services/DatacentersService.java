@@ -31,9 +31,13 @@ import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.db.repository.FloatingIpRepository;
+import com.yorel.muxon.db.repository.NetworkEdgeNodeRepository;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -48,6 +52,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DatacentersService {
@@ -59,6 +64,16 @@ public class DatacentersService {
   @Autowired private ProviderRepository providerRepository;
 
   @Autowired private NodeRepository nodeRepository;
+
+  @Autowired private TenantDatacenterGrantRepository grantRepository;
+
+  @Autowired private GrantRemovalService grantRemovalService;
+
+  @Autowired private SubnetRepository subnetRepository;
+
+  @Autowired private FloatingIpRepository floatingIpRepository;
+
+  @Autowired private NetworkEdgeNodeRepository networkEdgeNodeRepository;
 
   /** Must be longer than the orchestrator's {@code muxon.provider.usage-refresh-interval-ms}. */
   @Value("${muxon.provider.usage-stale-after:5m}")
@@ -155,8 +170,38 @@ public class DatacentersService {
     return mapEntityToApi(saved);
   }
 
+  /** Deletes a datacenter and the tenants' access to it, unless something in it is in use. */
+  @Transactional
   public void deleteDatacenter(UUID datacenterId) {
-    datacenterRepository.deleteById(datacenterId);
+    DatacenterEntity datacenter =
+        datacenterRepository
+            .findById(datacenterId)
+            .orElseThrow(
+                () -> new EntityNotFoundException("Datacenter not found: " + datacenterId));
+    grantRepository
+        .findByDatacenter_Id(datacenterId)
+        .forEach(grant -> grantRemovalService.remove(grant.getId()));
+
+    List<String> inUse = new ArrayList<>();
+    if (subnetRepository.existsByDatacenterId(datacenterId)) {
+      inUse.add("subnets");
+    }
+    if (floatingIpRepository.existsByDatacenterId(datacenterId)) {
+      inUse.add("floating IPs");
+    }
+    if (publicIpPoolRepository.existsByDatacenterId(datacenterId)) {
+      inUse.add("public IP pools");
+    }
+    if (networkEdgeNodeRepository.existsByDatacenterId(datacenterId)) {
+      inUse.add("edge nodes");
+    }
+    if (!inUse.isEmpty()) {
+      throw new IllegalStateException(
+          String.format(
+              "Datacenter %s still has %s. Delete them first.",
+              datacenter.getName(), String.join(", ", inUse)));
+    }
+    datacenterRepository.delete(datacenter);
   }
 
   public Datacenter getDatacenter(UUID datacenterId) {

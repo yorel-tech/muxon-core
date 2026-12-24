@@ -28,6 +28,8 @@ public interface PublicIpPoolRepository extends JpaRepository<PublicIpPoolEntity
 
   List<PublicIpPoolEntity> findByDatacenterId(UUID datacenterId);
 
+  boolean existsByDatacenterId(UUID datacenterId);
+
   @Query(
       "SELECT p FROM PublicIpPoolEntity p WHERE p.datacenter.id = :datacenterId AND p.status = 'ACTIVE' AND p.allocatedIps < p.totalIps")
   List<PublicIpPoolEntity> findAvailableByDatacenterId(@Param("datacenterId") UUID datacenterId);
