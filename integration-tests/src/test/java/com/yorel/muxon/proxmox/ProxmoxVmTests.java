@@ -307,15 +307,20 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
             .body(Map.of("datacenterId", datacenterId, "storageClassName", storageClass))
             .post(libraryPath + "/publish");
     assertStatusCode(published, 201);
-    String distribution = libraryPath + "/distributions/" + published.jsonPath().getString("id");
-    assertAccepted(as(accessToken).post(distribution + "/replicate"));
+    String distributions = libraryPath + "/distributions";
+    String distributionId = published.jsonPath().getString("id");
+    assertAccepted(as(accessToken).post(distributions + "/" + distributionId + "/replicate"));
     waitFor(
         "Template copied to Proxmox",
         () -> {
-          JsonPath state = as(accessToken).get(distribution).jsonPath();
-          String status = state.getString("replicateStatus");
+          Response response = as(accessToken).get(distributions);
+          assertStatusCode(response, 200);
+          JsonPath state = response.jsonPath();
+          String entry = "items.find { it.id == '" + distributionId + "' }.";
+          String status = state.getString(entry + "replicateStatus");
           assertFalse(
-              "failed".equals(status), () -> "Copy failed: " + state.getString("errorMessage"));
+              "failed".equals(status),
+              () -> "Copy failed: " + state.getString(entry + "errorMessage"));
           return "available".equals(status);
         });
     return itemId;

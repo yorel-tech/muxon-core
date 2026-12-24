@@ -41,7 +41,11 @@ tasks.register<Test>("proxmoxTest") {
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    useJUnitPlatform { includeTags("proxmox") }
+    useJUnitPlatform {
+        includeTags("proxmox")
+        // IntegrationTestSuite has no test with this tag, and an empty suite fails.
+        excludeEngines("junit-platform-suite")
+    }
     // The server is not an input Gradle knows about.
     outputs.upToDateWhen { false }
 }
