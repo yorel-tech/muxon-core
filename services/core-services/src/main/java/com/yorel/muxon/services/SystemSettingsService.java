@@ -55,6 +55,8 @@ public class SystemSettingsService {
 
   @Autowired private IdentityProviderRepository idpRepository;
 
+  @Autowired private SmtpMailer smtpMailer;
+
   /**
    * Get system settings (tenant_id = SYSTEM_ID) If system settings don't exist, create with default
    * values
@@ -844,11 +846,22 @@ public class SystemSettingsService {
     return value1 != null ? value1 : value2;
   }
 
-  /** Send test email */
+  /**
+   * Sends a test email with the saved SMTP settings. Works while email is still turned off, so an
+   * administrator can check the settings first.
+   */
   public void sendTestEmail(UUID tenantId, TestEmailRequest request) {
-    // Implementation would use JavaMailSender or similar
-    // For now, just log the request
-    System.out.println("Sending test email to: " + request.getTo() + "from tenant: " + tenantId);
+    smtpMailer.send(
+        getEffectiveSettings(tenantId),
+        request.getTo(),
+        blankToDefault(request.getSubject(), "Muxon test email"),
+        blankToDefault(
+            request.getBody(),
+            "This is a test email from Muxon. Your email settings are working."));
+  }
+
+  private static String blankToDefault(String value, String defaultValue) {
+    return value == null || value.isBlank() ? defaultValue : value;
   }
 
   /** Validate IdP configuration */
