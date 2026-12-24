@@ -55,6 +55,7 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
   private static final String ATTR_UPSTREAM = "upstreamFuture";
   private static final String ATTR_UPSTREAM_WS = "upstreamPveWebSocket";
   private static final String ATTR_SESSION_ROW_ID = "consoleSessionDbId";
+  private static final String ATTR_TOKEN = "consoleSessionToken";
 
   private final ConsoleSessionRepository consoleSessionRepository;
   private final VncProxyService vncProxyService;
@@ -96,12 +97,14 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
 
     row.setLastActivityAt(now);
     consoleSessionRepository.save(row);
+    // Set before connecting, so that a failed connection also closes the session.
+    session.getAttributes().put(ATTR_SESSION_ROW_ID, row.getId());
+    session.getAttributes().put(ATTR_TOKEN, token);
 
     if (row.getUpstreamWsUrl() != null && !row.getUpstreamWsUrl().isBlank()) {
       try {
         WebSocket upstreamWs = upstreamWebSocketService.connect(row, session);
         session.getAttributes().put(ATTR_UPSTREAM_WS, upstreamWs);
-        session.getAttributes().put(ATTR_SESSION_ROW_ID, row.getId());
         log.info(
             "Console WebSocket established (upstream WS) for vm {} user {}",
             row.getVmId(),
@@ -135,7 +138,6 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
     }
 
     session.getAttributes().put(ATTR_SOCKET, socket);
-    session.getAttributes().put(ATTR_SESSION_ROW_ID, row.getId());
 
     Future<?> upstream = relayExecutor.submit(() -> pumpHypervisorToBrowser(session, socket));
     session.getAttributes().put(ATTR_UPSTREAM, upstream);
@@ -238,9 +240,12 @@ public class ConsoleWebSocketHandler extends BinaryWebSocketHandler {
       }
     }
     Object id = wsSession.getAttributes().remove(ATTR_SESSION_ROW_ID);
+    Object token = wsSession.getAttributes().remove(ATTR_TOKEN);
     if (id instanceof java.util.UUID uuid) {
+      // A newer open of the same console reuses the row with a new token; leave that one alone.
       consoleSessionRepository
           .findById(uuid)
+          .filter(row -> row.getToken().equals(token))
           .ifPresent(
               row -> {
                 row.setStatus(ConsoleSessionStatus.CLOSED);

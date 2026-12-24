@@ -626,47 +626,23 @@ public class VmsService {
       throw new AccessDeniedException("VM tenant mismatch");
     }
 
+    // The hypervisor ticket behind a session works once and only for a few seconds, so every open
+    // resolves a new one. The user's session row for this VM is then overwritten.
     Instant now = Instant.now();
-    Optional<ConsoleSessionEntity> existingForVmUser =
-        consoleSessionRepository.findByVmIdAndUserId(vm.getId(), userId);
-    if (existingForVmUser.isPresent()) {
-      ConsoleSessionEntity session = existingForVmUser.get();
-      if (!tenantId.equals(session.getTenantId())) {
-        throw new AccessDeniedException("VM tenant mismatch");
-      }
-      if (session.getStatus() == ConsoleSessionStatus.ACTIVE
-          && session.getExpiresAt().isAfter(now)) {
-        UUID sessionId = session.getId();
-        TransactionTemplate touchTx = new TransactionTemplate(transactionManager);
-        touchTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        touchTx.executeWithoutResult(
-            status ->
-                consoleSessionRepository
-                    .findById(sessionId)
-                    .filter(
-                        row ->
-                            row.getStatus() == ConsoleSessionStatus.ACTIVE
-                                && row.getExpiresAt().isAfter(now)
-                                && tenantId.equals(row.getTenantId()))
-                    .ifPresent(
-                        row -> {
-                          row.setLastActivityAt(Instant.now());
-                          consoleSessionRepository.save(row);
-                        }));
-        log.info(
-            "VM console API: returning existing session vmId={} tenantId={} userId={} sessionId={} expiresAt={}",
-            vmId,
-            tenantId,
-            userId,
-            sessionId,
-            session.getExpiresAt());
-        return buildVmConsoleResponseFromSession(session);
-      }
-    }
-
     long active =
         consoleSessionRepository.countByUserIdAndStatusAndExpiresAtAfter(
             userId, ConsoleSessionStatus.ACTIVE, now);
+    boolean replacesActive =
+        consoleSessionRepository
+            .findByVmIdAndUserId(vm.getId(), userId)
+            .filter(
+                row ->
+                    row.getStatus() == ConsoleSessionStatus.ACTIVE
+                        && row.getExpiresAt().isAfter(now))
+            .isPresent();
+    if (replacesActive) {
+      active--;
+    }
     if (active >= muxonConsoleProperties.getMaxSessionsPerUser()) {
       throw new IllegalStateException(
           "Maximum number of active console sessions reached; close an existing session and retry");
@@ -837,16 +813,6 @@ public class VmsService {
         tls,
         token.length(),
         expiresAt);
-    return response;
-  }
-
-  private VmConsoleResponse buildVmConsoleResponseFromSession(ConsoleSessionEntity session) {
-    VmConsoleResponse response = new VmConsoleResponse();
-    response.setUrl(URI.create(buildConsoleProxyWsUrl(session.getToken())));
-    response.setToken(session.getToken());
-    response.setExpiresAt(session.getExpiresAt().atOffset(ZoneOffset.UTC));
-    response.setConsoleType(mapApiConsoleTypeFromPersistence(session.getConsoleType()));
-    response.setRemotePassword(session.getHypervisorPassword());
     return response;
   }
 
@@ -1712,15 +1678,6 @@ public class VmsService {
       case VNC -> ConsoleSessionConsoleType.VNC;
       case SPICE -> ConsoleSessionConsoleType.SPICE;
       case SERIAL -> ConsoleSessionConsoleType.SERIAL;
-    };
-  }
-
-  private static com.yorel.muxon.api.model.VmConsoleResponse.ConsoleTypeEnum
-      mapApiConsoleTypeFromPersistence(ConsoleSessionConsoleType type) {
-    return switch (type) {
-      case VNC -> com.yorel.muxon.api.model.VmConsoleResponse.ConsoleTypeEnum.VNC;
-      case SPICE -> com.yorel.muxon.api.model.VmConsoleResponse.ConsoleTypeEnum.SPICE;
-      case SERIAL -> com.yorel.muxon.api.model.VmConsoleResponse.ConsoleTypeEnum.SERIAL;
     };
   }
 
