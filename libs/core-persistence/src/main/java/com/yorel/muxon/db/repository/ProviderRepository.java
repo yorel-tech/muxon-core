@@ -17,10 +17,12 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.ProviderEntity;
+import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -39,6 +41,11 @@ public interface ProviderRepository extends JpaRepository<ProviderEntity, UUID> 
 
   /** Find provider by name (case-insensitive) */
   Optional<ProviderEntity> findByNameIgnoreCase(String name);
+
+  /** Find a provider and lock its row until the transaction ends. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT p FROM ProviderEntity p WHERE p.id = :id")
+  Optional<ProviderEntity> findByIdForUpdate(@Param("id") UUID id);
 
   /** Check if a provider with the same name exists (excluding current provider) */
   boolean existsByNameIgnoreCaseAndIdNot(String name, UUID id);

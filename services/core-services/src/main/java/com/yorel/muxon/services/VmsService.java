@@ -432,8 +432,7 @@ public class VmsService {
    * the VM names. Where the grant limits storage by class, every disk must have a class, or it
    * would count toward none of those limits.
    */
-  private void requireAllowedStorageClasses(
-      UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
+  void requireAllowedStorageClasses(UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
     StorageSpec storage = spec.getStorage();
     String defaultClass = storage == null ? null : storage.getVmStorageClass();
     List<DiskSpec> disks =
