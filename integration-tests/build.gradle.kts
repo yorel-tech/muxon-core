@@ -11,6 +11,7 @@ dependencies {
     testImplementation(project(":libs:core-persistence"))
     testImplementation(project(":services:core-services"))
     testImplementation(project(":services:auth-api"))
+    testImplementation(project(":providers:proxmox"))
     testImplementation(libs.spring.boot.starter.web)
     testImplementation(libs.spring.boot.starter.security)
     testCompileOnly(libs.swagger.annotations)
@@ -28,7 +29,23 @@ dependencies {
 }
 
 tasks.test {
-    useJUnitPlatform()
+    // Needs a Proxmox server; see proxmoxTest.
+    useJUnitPlatform { excludeTags("proxmox") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+}
+
+// Creates VMs on the Proxmox server given by the MUXON_ITS_PROXMOX_* variables.
+tasks.register<Test>("proxmoxTest") {
+    description = "Runs the tests that create VMs on a real Proxmox server."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("proxmox")
+        // IntegrationTestSuite has no test with this tag, and an empty suite fails.
+        excludeEngines("junit-platform-suite")
+    }
+    // The server is not an input Gradle knows about.
+    outputs.upToDateWhen { false }
 }

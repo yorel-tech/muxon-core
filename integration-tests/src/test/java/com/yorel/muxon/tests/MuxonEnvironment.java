@@ -74,6 +74,10 @@ public class MuxonEnvironment {
   private static final String INITIAL_CONFIG_PATH = "src/test/resources/initial-config.yaml";
   private static final String CONTAINER_CONFIG_PATH = "/etc/muxon/initial-config.yaml";
 
+  // Where Core keeps uploaded images. The orchestrator reads them from there to copy them to the
+  // hypervisor, so both containers mount one directory.
+  private static final String CONTENT_STORE_PATH = "/var/lib/muxon/content-libraries";
+
   // Image names
   private static final String CORE_SERVICES_IMAGE = "muxon-core-services:test";
 
@@ -96,6 +100,7 @@ public class MuxonEnvironment {
   private GenericContainer<?> keycloak;
   private GenericContainer<?> coreServices;
   private GenericContainer<?> orchestrator;
+  private Path contentStore;
 
   private MuxonEnvironment() {
     // Private constructor for singleton
@@ -145,6 +150,7 @@ public class MuxonEnvironment {
   private void initializeInfrastructure() throws Exception {
     // Create a shared network for all containers (pod-like behavior)
     network = Network.newNetwork();
+    contentStore = Files.createTempDirectory("muxon-its-content");
 
     startPostgres();
     startKeycloak();
@@ -253,6 +259,10 @@ public class MuxonEnvironment {
                 dbPasswordFile.toString(),
                 DB_PASSWORD_FILE_PATH,
                 org.testcontainers.containers.BindMode.READ_ONLY)
+            .withFileSystemBind(
+                contentStore.toString(),
+                CONTENT_STORE_PATH,
+                org.testcontainers.containers.BindMode.READ_WRITE)
             .waitingFor(
                 Wait.forLogMessage(".*Started CoreServicesApplication.*", 1)
                     .withStartupTimeout(java.time.Duration.ofMinutes(5)));
@@ -300,6 +310,10 @@ public class MuxonEnvironment {
                 MountableFile.forHostPath(config, 0644), ORCHESTRATOR_CONFIG_PATH)
             .withCopyFileToContainer(
                 MountableFile.forHostPath(passphrase, 0644), PASSPHRASE_FILE_PATH)
+            .withFileSystemBind(
+                contentStore.toString(),
+                CONTENT_STORE_PATH,
+                org.testcontainers.containers.BindMode.READ_WRITE)
             .withCommand("--spring.config.additional-location=file:" + ORCHESTRATOR_CONFIG_PATH)
             .waitingFor(
                 Wait.forLogMessage(".*Started OrchestratorApp.*", 1)

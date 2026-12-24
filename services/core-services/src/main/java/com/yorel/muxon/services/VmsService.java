@@ -84,8 +84,10 @@ import com.yorel.muxon.grpc.workflow.v1.ResumeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.providers.VmConsoleType;
+import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
+import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
@@ -144,6 +146,7 @@ public class VmsService {
   @Autowired private ComputeProfileService computeProfileService;
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   @Autowired private TenantQuotaService tenantQuotaService;
+  @Autowired private StorageClassValidationService storageClassValidationService;
   @Autowired private CommandQueue commandQueue; // kept for console-resolve polling flow
   @Autowired private JobRepository jobRepository;
 
@@ -283,6 +286,8 @@ public class VmsService {
       finalSpec = mergeTemplateIntoVmSpec(tpl, finalSpec);
     }
     requireComputeSize(finalSpec);
+    requireDiskCount(finalSpec);
+    requireAllowedStorageClasses(tenantId, grant, finalSpec);
     vm.setSpec(vmSpecToJson(finalSpec));
     vm.setStatus(com.yorel.muxon.api.enums.VmStatus.PENDING);
     vm.setPowerState(com.yorel.muxon.api.enums.VmPowerState.UNKNOWN);
@@ -420,6 +425,52 @@ public class VmsService {
         throw unprocessable("Security groups must belong to the VPC of the network card's subnet");
       }
     }
+  }
+
+  /**
+   * Checks the VM's storage classes against its grant. The tenant must be able to use every class
+   * the VM names. Where the grant limits storage by class, every disk must have a class, or it
+   * would count toward none of those limits.
+   */
+  private void requireAllowedStorageClasses(
+      UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
+    StorageSpec storage = spec.getStorage();
+    String defaultClass = storage == null ? null : storage.getVmStorageClass();
+    List<DiskSpec> disks =
+        storage == null || storage.getDisks() == null ? List.of() : storage.getDisks();
+
+    Object classLimits =
+        grant.getLimits() == null ? null : grant.getLimits().get("storageClassLimitsGb");
+    boolean limitsByClass = classLimits instanceof Map<?, ?> map && !map.isEmpty();
+    // A VM sent without disks still gets one from the provider.
+    if (limitsByClass
+        && (disks.isEmpty()
+            || (isBlank(defaultClass)
+                && disks.stream().anyMatch(disk -> isBlank(disk.getStorageClass()))))) {
+      throw unprocessable(
+          "This tenant has storage limits by class. Give the VM at least one disk, and set a"
+              + " storage class on every disk or a default storage class for the VM.");
+    }
+
+    Set<String> requested = new LinkedHashSet<>();
+    requested.add(defaultClass);
+    disks.forEach(disk -> requested.add(disk.getStorageClass()));
+    requested.removeIf(VmsService::isBlank);
+    if (requested.isEmpty()) {
+      return;
+    }
+    requested.removeAll(
+        storageClassValidationService.getEffectiveStorageClasses(
+            tenantId, grant.getDatacenter().getId()));
+    if (!requested.isEmpty()) {
+      throw unprocessable(
+          "Storage classes not available to this tenant in the datacenter: "
+              + String.join(", ", requested));
+    }
+  }
+
+  private static boolean isBlank(String value) {
+    return value == null || value.isBlank();
   }
 
   private static ResponseStatusException unprocessable(String message) {
@@ -1250,6 +1301,15 @@ public class VmsService {
     }
   }
 
+  private static void requireDiskCount(VmSpec spec) {
+    if (spec.getStorage() != null
+        && spec.getStorage().getDisks() != null
+        && spec.getStorage().getDisks().size() > VmDiskSize.MAX_DISKS) {
+      throw new IllegalArgumentException(
+          "spec.storage.disks can list at most " + VmDiskSize.MAX_DISKS + " disks");
+    }
+  }
+
   private VmSpec mergeTemplateIntoVmSpec(ContentItemEntity templateItem, VmSpec requestSpec) {
     if (templateItem.getTemplateSpec() == null) {
       throw new IllegalStateException("Template content item is missing template_spec in database");
@@ -1322,6 +1382,10 @@ public class VmsService {
         d.setStorageClass(reqDisks.get(i).getStorageClass());
       }
       disks.add(d);
+    }
+    // Disks beyond the template's are new, empty ones.
+    if (reqDisks != null && reqDisks.size() > tplDisks.size()) {
+      disks.addAll(reqDisks.subList(tplDisks.size(), reqDisks.size()));
     }
     storage.setDisks(disks);
     if (requestSpec != null && requestSpec.getStorage() != null) {

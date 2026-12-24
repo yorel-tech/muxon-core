@@ -16,19 +16,38 @@
 package com.yorel.muxon.providers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class VmDiskSizeTest {
 
   @Test
-  void readsTheFirstDiskOrFallsBack() {
+  void readsEveryDiskAndFillsInMissingSizes() {
     assertEquals(
-        51200,
-        VmDiskSize.firstDiskMb(
-            "{\"storage\":{\"disks\":[{\"sizeMb\":51200},{\"sizeMb\":1024}]}}", 7));
-    assertEquals(7, VmDiskSize.firstDiskMb("{\"storage\":{\"disks\":[]}}", 7));
-    assertEquals(7, VmDiskSize.firstDiskMb("{\"storage\":{\"disks\":[{}]}}", 7));
-    assertEquals(7, VmDiskSize.firstDiskMb(null, 7));
+        List.of(51200L, 7L, 1024L),
+        VmDiskSize.diskSizesMb(
+            "{\"storage\":{\"disks\":[{\"sizeMb\":51200},{},{\"sizeMb\":1024}]}}", 7));
+  }
+
+  @Test
+  void vmWithoutListedDisksHasOne() {
+    assertEquals(List.of(7L), VmDiskSize.diskSizesMb("{\"storage\":{\"disks\":[]}}", 7));
+    assertEquals(List.of(7L), VmDiskSize.diskSizesMb(null, 7));
+  }
+
+  @Test
+  void refusesMoreDisksThanAVmCanHave() {
+    assertEquals(31, VmDiskSize.diskSizesMb(specWithDisks(31), 7).size());
+    assertThrows(
+        IllegalArgumentException.class, () -> VmDiskSize.diskSizesMb(specWithDisks(32), 7));
+  }
+
+  private static String specWithDisks(int count) {
+    return "{\"storage\":{\"disks\":["
+        + String.join(",", Collections.nCopies(count, "{\"sizeMb\":1024}"))
+        + "]}}";
   }
 }

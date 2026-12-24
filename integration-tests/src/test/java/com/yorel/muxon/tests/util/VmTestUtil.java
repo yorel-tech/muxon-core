@@ -212,13 +212,13 @@ public class VmTestUtil {
     // Storage configuration
     DiskSpec rootDisk = new DiskSpec();
     rootDisk.setSizeMb(20 * 1024); // 20 GB
-    rootDisk.setStorageClass("ssd");
+    rootDisk.setStorageClass("fast-ssd");
 
     StorageSpec storage = new StorageSpec();
     List<DiskSpec> disks = new ArrayList<>();
     disks.add(rootDisk);
     storage.setDisks(disks);
-    storage.setVmStorageClass("ssd");
+    storage.setVmStorageClass("fast-ssd");
     spec.setStorage(storage);
 
     // Network configuration
@@ -258,18 +258,18 @@ public class VmTestUtil {
     // Storage configuration
     DiskSpec rootDisk = new DiskSpec();
     rootDisk.setSizeMb(100 * 1024); // 100 GB
-    rootDisk.setStorageClass("nvme");
+    rootDisk.setStorageClass("ultra-iops");
 
     DiskSpec dataDisk = new DiskSpec();
     dataDisk.setSizeMb(500 * 1024); // 500 GB
-    dataDisk.setStorageClass("nvme");
+    dataDisk.setStorageClass("ultra-iops");
 
     StorageSpec storage = new StorageSpec();
     List<DiskSpec> disks = new ArrayList<>();
     disks.add(rootDisk);
     disks.add(dataDisk);
     storage.setDisks(disks);
-    storage.setVmStorageClass("nvme");
+    storage.setVmStorageClass("ultra-iops");
     spec.setStorage(storage);
 
     // Network configuration
@@ -307,13 +307,13 @@ public class VmTestUtil {
     // Storage configuration
     DiskSpec rootDisk = new DiskSpec();
     rootDisk.setSizeMb(60 * 1024); // 60 GB
-    rootDisk.setStorageClass("ssd");
+    rootDisk.setStorageClass("fast-ssd");
 
     StorageSpec storage = new StorageSpec();
     List<DiskSpec> disks = new ArrayList<>();
     disks.add(rootDisk);
     storage.setDisks(disks);
-    storage.setVmStorageClass("ssd");
+    storage.setVmStorageClass("fast-ssd");
     spec.setStorage(storage);
 
     // Network configuration
