@@ -62,10 +62,40 @@ class InstallMonitorTest {
   }
 
   @Test
+  void waitsForAnAddressAfterTheAgentFirstAnswers() {
+    when(provider.queryGuestAgent("101"))
+        .thenReturn(answer(List.of()), answer(List.of("fe80::1")), answer(List.of("10.0.0.5")));
+
+    monitor().installing(Duration.ofMinutes(5)).start();
+
+    assertPhase("COMPLETE");
+    verify(events)
+        .publishEntityEvent(
+            eq(EntityType.VM),
+            eq(vmId),
+            eq(EntityEventQueue.EntityEventTypes.VM_CUSTOMIZATION_COMPLETE),
+            any(),
+            argThat(payload -> List.of("10.0.0.5").equals(payload.get("ip_addresses"))));
+  }
+
+  @Test
+  void confirmsAnInstallThatNeverGetsAnAddress() {
+    when(provider.queryGuestAgent("101")).thenReturn(answer(List.of()));
+
+    monitor().installing(Duration.ofMinutes(5), Duration.ZERO).start();
+
+    assertPhase("COMPLETE");
+  }
+
+  @Test
   void reportsAnInstallWithoutAnAgentAsUnconfirmed() {
     monitor().installing(Duration.ZERO).start();
 
     assertPhase("UNCONFIRMED");
+  }
+
+  private static CompletableFuture<GuestAgentInfo> answer(List<String> addresses) {
+    return CompletableFuture.completedFuture(new GuestAgentInfo(addresses, "pve1", null, true));
   }
 
   private void assertPhase(String phase) {
