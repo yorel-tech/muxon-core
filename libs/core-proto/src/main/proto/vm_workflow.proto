@@ -23,6 +23,10 @@ service VMWorkflowService {
   rpc DetachIso(DetachIsoVMRequest)              returns (JobResponse);
   rpc PublishVMTemplate(PublishVMTemplateRequest) returns (JobResponse);
   rpc ResolveConsole(ResolveConsoleRequest)       returns (JobResponse);
+  rpc ResizeVM(ResizeVMRequest)                   returns (JobResponse);
+  rpc CreateVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
+  rpc DeleteVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
+  rpc RevertVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
 }
 
 // ── Request messages ──────────────────────────────────────────────────────────
@@ -122,4 +126,22 @@ message ResolveConsoleRequest {
   string correlation_id             = 5;
   // VM provider UUID (same as provider table); required for console resolve without DB grant traversal in orchestrator.
   string provider_id                = 6;
+}
+
+message ResizeVMRequest {
+  string vm_id                      = 1;
+  string external_id                = 2;
+  string grant_id                   = 3;
+  int32 cpus                        = 4;  // 0 leaves the CPU count as it is
+  int32 memory_mb                   = 5;  // 0 leaves the memory as it is
+  map<int32, int64> disk_sizes_mb   = 6;  // new sizes by disk slot
+  string correlation_id             = 7;
+}
+
+message VMSnapshotRequest {
+  string vm_id          = 1;
+  string external_id    = 2;
+  string grant_id       = 3;
+  string snapshot_id    = 4;
+  string correlation_id = 5;
 }
