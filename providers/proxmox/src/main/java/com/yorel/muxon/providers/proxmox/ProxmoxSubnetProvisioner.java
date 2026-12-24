@@ -31,9 +31,11 @@ import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.Sleeper;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.ObjectMapper;
 
@@ -48,6 +50,14 @@ import tools.jackson.databind.ObjectMapper;
  * mutated by this class.
  */
 public final class ProxmoxSubnetProvisioner {
+
+  /** First VXLAN tag that Muxon uses. Smaller tags stay free for networks of the operator. */
+  static final int FIRST_TAG = 1_000_000;
+
+  /** Number of VXLAN tags that Muxon uses. Proxmox accepts tags up to 16777215. */
+  static final int TAG_COUNT = 15_000_000;
+
+  private static final int MAX_TAG_ATTEMPTS = 5;
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -86,7 +96,11 @@ public final class ProxmoxSubnetProvisioner {
   /**
    * Creates or converges the SDN segment for {@code spec} and returns the versioned provider
    * handle. Retries converge on the same handle (adopt-on-retry); success is reported only after
-   * the VNet is visible on every eligible node.
+   * every eligible node reports the VNet as available.
+   *
+   * <p>Only simple zones get a Proxmox subnet object: there the hosts own the gateway address.
+   * Other zones do not use the object, and Proxmox allows each CIDR only once per zone, so two VPCs
+   * with the same range could not share the zone.
    */
   public String provisionSubnet(SubnetSpec spec) {
     FabricNetworkConfig.Sdn config = requireSdnConfig(spec);
@@ -96,10 +110,12 @@ public final class ProxmoxSubnetProvisioner {
         ProxmoxSubnetOwnership.aliasFor(spec.providerId(), spec.vpcId(), spec.subnetId());
 
     long generation = coordinator.nextGeneration();
-    SdnSubnetSpec desired = desiredSubnet(spec, config, vnet);
     ensureVnetOwned(config, zoneId, vnet, alias, spec.providerId(), spec.subnetId());
-    String subnetSectionId = ensureSubnetConverged(desired);
-    applyAndVerifyVisible(generation, vnet, eligibleNodes(spec));
+    String subnetSectionId =
+        "simple".equalsIgnoreCase(config.zoneType())
+            ? ensureSubnetConverged(desiredSubnet(spec, config, vnet))
+            : null;
+    applyAndVerifyVisible(generation, zoneId, vnet, eligibleNodes(spec));
     return SubnetProviderHandleCodec.encode(
         spec.providerId(), "SDN", zoneId, vnet, subnetSectionId, vnet, null, spec.subnetId());
   }
@@ -117,10 +133,10 @@ public final class ProxmoxSubnetProvisioner {
           ProviderErrorCategory.UNSUPPORTED,
           "Proxmox SDN provisioner cannot delete a '" + handle.mode() + "' segment");
     }
-    if (handle.zone() == null || handle.vnet() == null || handle.subnet() == null) {
+    if (handle.zone() == null || handle.vnet() == null) {
       throw new NetworkProviderException(
           ProviderErrorCategory.INVALID_CONFIGURATION,
-          "provider handle names no SDN segment (zone/vnet/subnet); "
+          "provider handle names no SDN segment (zone/vnet); "
               + "remove any provider objects manually and reconcile the subnet");
     }
     if (handle.subnetId() == null) {
@@ -136,9 +152,17 @@ public final class ProxmoxSubnetProvisioner {
       ProxmoxSubnetOwnership.requireOwned(
           handle.vnet(), vnetRow.alias(), handle.providerId(), handle.subnetId());
     }
-    List<SdnSubnet> remaining = subnetsOnVnet(handle.vnet());
+    if (vnetRow == null) {
+      // An earlier attempt may have stopped between the delete and the apply.
+      if (discovery.sdnZoneTypes().containsKey(handle.zone())
+          && !nodesShowing(handle.zone(), handle.vnet()).isEmpty()) {
+        applyAndVerifyGone(generation, handle.zone(), handle.vnet());
+      }
+      return;
+    }
+    List<SdnSubnet> remaining = sdn.listSubnets(handle.vnet());
     List<String> foreign =
-        remaining.stream().map(SdnSubnet::id).filter(id -> !handle.subnet().equals(id)).toList();
+        remaining.stream().map(SdnSubnet::id).filter(id -> !id.equals(handle.subnet())).toList();
     if (!foreign.isEmpty()) {
       throw new NetworkProviderException(
           ProviderErrorCategory.CONFLICT,
@@ -148,15 +172,11 @@ public final class ProxmoxSubnetProvisioner {
               + foreign
               + "; remove them first");
     }
-    boolean ourRowPresent = remaining.stream().anyMatch(row -> handle.subnet().equals(row.id()));
-    if (vnetRow == null && !ourRowPresent) {
-      return;
-    }
-    if (ourRowPresent) {
-      sdn.deleteSubnet(handle.subnet());
+    if (!remaining.isEmpty()) {
+      sdn.deleteSubnet(handle.vnet(), handle.subnet());
     }
     sdn.deleteVnet(handle.vnet());
-    applyAndVerifyGone(generation, handle.vnet());
+    applyAndVerifyGone(generation, handle.zone(), handle.vnet());
   }
 
   // ---- create path ----
@@ -256,7 +276,7 @@ public final class ProxmoxSubnetProvisioner {
     }
     SdnVnet existing = sdn.getVnet(vnet);
     if (existing == null) {
-      sdn.createVnet(new SdnVnetSpec(vnet, zoneId, null, alias));
+      createVnet(config, vnet, alias, subnetId);
       // A concurrent writer may have won the create race: never adopt without proof.
       existing = sdn.getVnet(vnet);
       if (existing == null) {
@@ -272,16 +292,65 @@ public final class ProxmoxSubnetProvisioner {
     }
   }
 
+  /**
+   * Creates the VNet with the tag its zone needs. The VNet keeps the tag, so a retry finds it
+   * there.
+   */
+  private void createVnet(
+      FabricNetworkConfig.Sdn config, String vnet, String alias, UUID subnetId) {
+    if ("simple".equalsIgnoreCase(config.zoneType())) {
+      sdn.createVnet(new SdnVnetSpec(vnet, config.zoneId(), null, alias));
+      return;
+    }
+    if (!"vxlan".equalsIgnoreCase(config.zoneType())) {
+      throw new NetworkProviderException(
+          ProviderErrorCategory.UNSUPPORTED,
+          "SDN zone '"
+              + config.zoneId()
+              + "' of type "
+              + config.zoneType()
+              + " needs a VLAN tag for each network, which Muxon cannot choose; use a vxlan zone, or"
+              + " realization mode BRIDGE_VLAN with a VLAN pool");
+    }
+    for (int attempt = 1; ; attempt++) {
+      Set<Integer> used = new HashSet<>();
+      sdn.listVnets().forEach(row -> used.add(row.tag()));
+      try {
+        sdn.createVnet(new SdnVnetSpec(vnet, config.zoneId(), freeTag(subnetId, used), alias));
+        return;
+      } catch (ProxmoxApiException e) {
+        // Someone else took the tag after it was listed. Proxmox checks all zones.
+        if (!e.isTagInUse() || attempt == MAX_TAG_ATTEMPTS) {
+          throw e;
+        }
+      }
+    }
+  }
+
+  /** The first free tag, starting at a place that depends on the subnet to avoid races. */
+  static int freeTag(UUID subnetId, Set<Integer> used) {
+    int start = Math.floorMod(subnetId.hashCode(), TAG_COUNT);
+    for (int offset = 0; offset < TAG_COUNT; offset++) {
+      int tag = FIRST_TAG + (start + offset) % TAG_COUNT;
+      if (!used.contains(tag)) {
+        return tag;
+      }
+    }
+    throw new NetworkProviderException(
+        ProviderErrorCategory.CONFLICT, "no free VXLAN tag is left in the cluster");
+  }
+
   private SdnSubnetSpec desiredSubnet(
       SubnetSpec spec, FabricNetworkConfig.Sdn config, String vnet) {
     List<String> dhcpRanges =
         "PROXMOX_DHCP".equalsIgnoreCase(config.addressService())
             ? ProxmoxDhcpRanges.forSubnet(spec.cidr(), spec.gatewayIp())
             : List.of();
-    List<String> dns =
-        spec.dnsServers() == null || spec.dnsServers().isEmpty()
+    // Proxmox takes the DNS server only as a DHCP option, and only one.
+    String dns =
+        dhcpRanges.isEmpty() || spec.dnsServers() == null || spec.dnsServers().isEmpty()
             ? null
-            : List.copyOf(spec.dnsServers());
+            : spec.dnsServers().get(0);
     // North-south traffic is owned by the Muxon edge: the SDN subnet never SNATs itself.
     return new SdnSubnetSpec(spec.cidr(), vnet, spec.gatewayIp(), dhcpRanges, dns, false);
   }
@@ -292,10 +361,12 @@ public final class ProxmoxSubnetProvisioner {
       sdn.createSubnet(desired);
       existing = findSubnetRow(desired.vnet(), desired.subnet());
       if (existing == null) {
-        throw new ProxmoxApiException(
-            ProxmoxApiException.Kind.SERVER_ERROR,
-            -1,
-            "Proxmox SDN subnet create reported success but subnet is absent on re-list");
+        // The create tolerates "already defined", which also covers another VNet of the zone.
+        throw new NetworkProviderException(
+            ProviderErrorCategory.CONFLICT,
+            "another VNet in the SDN zone already uses "
+                + desired.subnet()
+                + "; a simple zone can hold each range only once");
       }
       return existing.id();
     }
@@ -317,9 +388,9 @@ public final class ProxmoxSubnetProvisioner {
         && !desired.dhcpRanges().equals(listed.dhcpRanges())) {
       return false;
     }
-    if (desired.dnsServers() != null
-        && listed.dnsServers() != null
-        && !desired.dnsServers().equals(listed.dnsServers())) {
+    if (desired.dnsServer() != null
+        && listed.dnsServer() != null
+        && !desired.dnsServer().equals(listed.dnsServer())) {
       return false;
     }
     if (desired.snat() != null && listed.snat() != null && !desired.snat().equals(listed.snat())) {
@@ -329,22 +400,12 @@ public final class ProxmoxSubnetProvisioner {
   }
 
   private SdnSubnet findSubnetRow(String vnet, String cidr) {
-    for (SdnSubnet row : sdn.listSubnets()) {
-      if (vnet.equals(row.vnet()) && cidr.equals(row.subnet())) {
+    for (SdnSubnet row : sdn.listSubnets(vnet)) {
+      if (cidr.equals(row.subnet())) {
         return row;
       }
     }
     return null;
-  }
-
-  private List<SdnSubnet> subnetsOnVnet(String vnet) {
-    List<SdnSubnet> rows = new ArrayList<>();
-    for (SdnSubnet row : sdn.listSubnets()) {
-      if (vnet.equals(row.vnet())) {
-        rows.add(row);
-      }
-    }
-    return List.copyOf(rows);
   }
 
   // ---- apply + convergence ----
@@ -353,6 +414,10 @@ public final class ProxmoxSubnetProvisioner {
     if (spec.eligibleNodeNames() != null && !spec.eligibleNodeNames().isEmpty()) {
       return List.copyOf(spec.eligibleNodeNames());
     }
+    return onlineNodes();
+  }
+
+  private List<String> onlineNodes() {
     return discovery.listClusterNodes().stream()
         .filter(ProxmoxClusterState.ClusterNode::online)
         .map(ProxmoxClusterState.ClusterNode::name)
@@ -360,14 +425,15 @@ public final class ProxmoxSubnetProvisioner {
         .toList();
   }
 
-  private void applyAndVerifyVisible(long generation, String vnet, List<String> nodes) {
+  private void applyAndVerifyVisible(
+      long generation, String zone, String vnet, List<String> nodes) {
     try {
       coordinator.awaitApplied(
           generation,
           () -> {
             String upid = sdn.applySdn();
             poller.awaitOrThrow(ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
-            awaitVisible(vnet, nodes);
+            awaitVisible(zone, vnet, nodes);
             return null;
           });
     } catch (RuntimeException e) {
@@ -377,14 +443,14 @@ public final class ProxmoxSubnetProvisioner {
     }
   }
 
-  private void applyAndVerifyGone(long generation, String vnet) {
+  private void applyAndVerifyGone(long generation, String zone, String vnet) {
     try {
       coordinator.awaitApplied(
           generation,
           () -> {
             String upid = sdn.applySdn();
             poller.awaitOrThrow(ProxmoxSdnApplyCoordinator.nodeFromUpid(upid), upid, applyTimeout);
-            awaitGone(vnet);
+            awaitGone(zone, vnet);
             return null;
           });
     } catch (RuntimeException e) {
@@ -394,13 +460,15 @@ public final class ProxmoxSubnetProvisioner {
     }
   }
 
-  private void awaitVisible(String vnet, List<String> nodes) {
+  /** The apply task only warns when a node fails to reload, so each node is asked. */
+  private void awaitVisible(String zone, String vnet, List<String> nodes) {
     Instant deadline = Instant.now().plus(convergeTimeout);
     while (true) {
       List<String> missing = new ArrayList<>();
       for (String node : nodes) {
-        if (!nodeShowsVnet(node, vnet)) {
-          missing.add(node);
+        String problem = problemOnNode(node, zone, vnet);
+        if (problem != null) {
+          missing.add(node + " (" + problem + ")");
         }
       }
       if (missing.isEmpty()) {
@@ -410,34 +478,50 @@ public final class ProxmoxSubnetProvisioner {
         throw new ProxmoxApiException(
             ProxmoxApiException.Kind.TIMEOUT,
             -1,
-            "VNet '"
-                + vnet
-                + "' not visible on nodes "
-                + missing
-                + " after apply; refusing to report ACTIVE before visibility");
+            "VNet '" + vnet + "' is not available after the apply on nodes " + missing);
       }
       sleep();
     }
   }
 
-  private void awaitGone(String vnet) {
+  /** The cluster list drops the VNet before the apply, so only the nodes show that it is gone. */
+  private void awaitGone(String zone, String vnet) {
     Instant deadline = Instant.now().plus(convergeTimeout);
-    while (sdn.getVnet(vnet) != null) {
+    while (true) {
+      List<String> remaining = nodesShowing(zone, vnet);
+      if (remaining.isEmpty()) {
+        return;
+      }
       if (!Instant.now().isBefore(deadline)) {
         throw new ProxmoxApiException(
             ProxmoxApiException.Kind.TIMEOUT,
             -1,
-            "VNet '" + vnet + "' still listed after delete+apply; reconcile before retrying");
+            "VNet '" + vnet + "' is still present after delete and apply on nodes " + remaining);
       }
       sleep();
     }
   }
 
-  private boolean nodeShowsVnet(String node, String vnet) {
+  private List<String> nodesShowing(String zone, String vnet) {
+    return onlineNodes().stream()
+        .filter(
+            node ->
+                discovery.listNodeVnets(node, zone).stream()
+                    .anyMatch(row -> vnet.equals(row.vnet())))
+        .toList();
+  }
+
+  /** Returns null when the VNet works on the node, or else the reason that the node gives. */
+  private String problemOnNode(String node, String zone, String vnet) {
     try {
-      return discovery.listNodeNetworks(node).stream().anyMatch(row -> vnet.equals(row.iface()));
+      for (ProxmoxNetworkDiscovery.NodeVnet row : discovery.listNodeVnets(node, zone)) {
+        if (vnet.equals(row.vnet())) {
+          return row.available() ? null : row.status() + ": " + row.message();
+        }
+      }
+      return "not present";
     } catch (ProxmoxApiException e) {
-      return false;
+      return e.getMessage();
     }
   }
 

@@ -161,7 +161,15 @@ public final class FabricNetworkConfigCodec {
               + ", below minimum "
               + MIN_TENANT_MTU);
     }
-    String addressService = optionalAddressService(root, "PROXMOX_DHCP");
+    boolean simple = "simple".equals(normalizedZone);
+    String addressService = optionalAddressService(root, simple ? "PROXMOX_DHCP" : "NONE");
+    if (!simple && "PROXMOX_DHCP".equals(addressService)) {
+      throw new FabricConfigException(
+          "addressService",
+          "Proxmox serves DHCP only in simple SDN zones, not in "
+              + normalizedZone
+              + " zones; use EXTERNAL or NONE");
+    }
     boolean manageZone = root.path("manageZone").asBoolean(false);
     return new FabricNetworkConfig.Sdn(
         zoneId, normalizedZone, underlay, mtu, addressService, manageZone);

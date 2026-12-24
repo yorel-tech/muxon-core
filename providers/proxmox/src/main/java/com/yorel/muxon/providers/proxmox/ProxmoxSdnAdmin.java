@@ -52,21 +52,21 @@ public final class ProxmoxSdnAdmin {
   /**
    * Desired state for an SDN subnet.
    *
-   * @param dhcpRanges entries in {@code start-end} form; sent as repeated {@code dhcp-range} params
-   * @param dnsServers resolver addresses advertised for the subnet; sent as {@code dns}
+   * @param dhcpRanges entries from {@link ProxmoxDhcpRanges}; sent as repeated {@code dhcp-range}
+   * @param dnsServer resolver advertised by DHCP; Proxmox accepts one, as {@code dhcp-dns-server}
    */
   public record SdnSubnetSpec(
       String subnet,
       String vnet,
       String gateway,
       List<String> dhcpRanges,
-      List<String> dnsServers,
+      String dnsServer,
       Boolean snat) {}
 
   /**
-   * A listed SDN subnet row. {@code id} is the raw PVE section id (used for delete paths); {@code
-   * subnet} is the CIDR parsed back out of that id, or null when the id has an unexpected shape.
-   * Option fields are null when the list endpoint omits them (unknown, not empty).
+   * A listed SDN subnet row. {@code id} is the PVE section id ({@code <zone>-<network>-<mask>},
+   * used for update and delete paths); {@code subnet} is the CIDR. Option fields are null when the
+   * list endpoint omits them (unknown, not empty).
    */
   public record SdnSubnet(
       String id,
@@ -74,7 +74,7 @@ public final class ProxmoxSdnAdmin {
       String vnet,
       String gateway,
       List<String> dhcpRanges,
-      List<String> dnsServers,
+      String dnsServer,
       Boolean snat) {}
 
   /** A listed SDN VNet row; {@code alias} carries the Muxon ownership comment, if any. */
@@ -158,17 +158,15 @@ public final class ProxmoxSdnAdmin {
     requireNonBlank(spec.vnet(), "subnet vnet");
     Map<String, List<String>> params = new LinkedHashMap<>();
     putSingle(params, "subnet", spec.subnet());
-    putSingle(params, "vnet", spec.vnet());
+    putSingle(params, "type", "subnet");
     putSingle(params, "gateway", spec.gateway());
     if (spec.dhcpRanges() != null && !spec.dhcpRanges().isEmpty()) {
       params.put("dhcp-range", List.copyOf(spec.dhcpRanges()));
     }
-    if (spec.dnsServers() != null && !spec.dnsServers().isEmpty()) {
-      params.put("dns", List.of(String.join(",", spec.dnsServers())));
-    }
+    putSingle(params, "dhcp-dns-server", spec.dnsServer());
     putSingle(params, "snat", spec.snat() == null ? null : (spec.snat() ? "1" : "0"));
     try {
-      client.postFormMulti("/cluster/sdn/subnets", params);
+      client.postFormMulti(subnetsPath(spec.vnet()), params);
     } catch (ProxmoxApiException e) {
       if (!e.isAlreadyExists()) {
         throw e;
@@ -199,20 +197,19 @@ public final class ProxmoxSdnAdmin {
     return created;
   }
 
-  /** Lists SDN subnets as typed rows, parsing CIDRs out of PVE section ids. */
-  public List<SdnSubnet> listSubnets() {
+  /** Lists the SDN subnets of an existing VNet, including those that are not applied yet. */
+  public List<SdnSubnet> listSubnets(String vnet) {
+    requireNonBlank(vnet, "vnet");
     List<SdnSubnet> subnets = new ArrayList<>();
-    for (JsonNode row : listRows("/cluster/sdn/subnets")) {
-      String id = row.path("subnet").asText(null);
-      String vnet = row.path("vnet").asText(null);
+    for (JsonNode row : listRows(subnetsPath(vnet))) {
       subnets.add(
           new SdnSubnet(
-              id,
-              parseCidrFromId(id, vnet),
+              row.path("subnet").asText(null),
+              blankToNull(row.path("cidr").asText(null)),
               vnet,
               blankToNull(row.path("gateway").asText(null)),
-              stringList(row, "dhcp-range"),
-              csvList(row, "dns"),
+              dhcpRanges(row),
+              blankToNull(row.path("dhcp-dns-server").asText(null)),
               booleanFrom01(blankToNull(row.path("snat").asText(null)))));
     }
     return List.copyOf(subnets);
@@ -272,16 +269,16 @@ public final class ProxmoxSdnAdmin {
    */
   public void updateSubnet(String subnetId, SdnSubnetSpec spec) {
     requireNonBlank(subnetId, "subnet id");
+    requireNonBlank(spec.vnet(), "subnet vnet");
     Map<String, List<String>> params = new LinkedHashMap<>();
     putSingle(params, "gateway", spec.gateway());
     if (spec.dhcpRanges() != null && !spec.dhcpRanges().isEmpty()) {
       params.put("dhcp-range", List.copyOf(spec.dhcpRanges()));
     }
-    if (spec.dnsServers() != null && !spec.dnsServers().isEmpty()) {
-      params.put("dns", List.of(String.join(",", spec.dnsServers())));
-    }
+    putSingle(params, "dhcp-dns-server", spec.dnsServer());
     putSingle(params, "snat", spec.snat() == null ? null : (spec.snat() ? "1" : "0"));
-    client.putFormMulti("/cluster/sdn/subnets/" + ProxmoxApiClient.encodeSegment(subnetId), params);
+    client.putFormMulti(
+        subnetsPath(spec.vnet()) + "/" + ProxmoxApiClient.encodeSegment(subnetId), params);
   }
 
   /**
@@ -293,7 +290,7 @@ public final class ProxmoxSdnAdmin {
     try {
       client.delete("/cluster/sdn/vnets/" + ProxmoxApiClient.encodeSegment(vnet));
     } catch (ProxmoxApiException e) {
-      if (e.kind() != ProxmoxApiException.Kind.NOT_FOUND) {
+      if (!e.isAbsent()) {
         throw e;
       }
     }
@@ -303,12 +300,13 @@ public final class ProxmoxSdnAdmin {
    * Deletes an SDN subnet by its PVE section id (as returned by {@link #ensureSubnet}). Absent
    * subnets succeed (idempotent retry).
    */
-  public void deleteSubnet(String subnetId) {
+  public void deleteSubnet(String vnet, String subnetId) {
+    requireNonBlank(vnet, "vnet");
     requireNonBlank(subnetId, "subnet id");
     try {
-      client.delete("/cluster/sdn/subnets/" + ProxmoxApiClient.encodeSegment(subnetId));
+      client.delete(subnetsPath(vnet) + "/" + ProxmoxApiClient.encodeSegment(subnetId));
     } catch (ProxmoxApiException e) {
-      if (e.kind() != ProxmoxApiException.Kind.NOT_FOUND) {
+      if (!e.isAbsent()) {
         throw e;
       }
     }
@@ -329,32 +327,17 @@ public final class ProxmoxSdnAdmin {
   }
 
   private String findSubnetId(String vnet, String cidr) {
-    for (SdnSubnet subnet : listSubnets()) {
-      if (vnet.equals(subnet.vnet()) && cidr.equals(subnet.subnet())) {
+    for (SdnSubnet subnet : listSubnets(vnet)) {
+      if (cidr.equals(subnet.subnet())) {
         return subnet.id();
       }
     }
     return null;
   }
 
-  /**
-   * PVE names SDN subnet sections {@code <vnet>-<cidr with / as ->}; strips the known vnet prefix
-   * (exact, so dashes inside vnet names are safe) and restores the mask separator.
-   */
-  static String parseCidrFromId(String id, String vnet) {
-    if (id == null || vnet == null || vnet.isBlank()) {
-      return null;
-    }
-    String prefix = vnet + "-";
-    if (!id.startsWith(prefix)) {
-      return null;
-    }
-    String dashed = id.substring(prefix.length());
-    int maskAt = dashed.lastIndexOf('-');
-    if (maskAt <= 0 || maskAt == dashed.length() - 1) {
-      return null;
-    }
-    return dashed.substring(0, maskAt) + "/" + dashed.substring(maskAt + 1);
+  /** Proxmox keeps the subnets of each VNet below that VNet. */
+  private static String subnetsPath(String vnet) {
+    return "/cluster/sdn/vnets/" + ProxmoxApiClient.encodeSegment(vnet) + "/subnets";
   }
 
   private List<JsonNode> listRows(String path) {
@@ -382,39 +365,18 @@ public final class ProxmoxSdnAdmin {
     return value == null || value.isBlank() ? null : value;
   }
 
-  private static List<String> stringList(JsonNode row, String field) {
-    JsonNode node = row.path(field);
-    if (node.isMissingNode() || node.isNull()) {
+  private static List<String> dhcpRanges(JsonNode row) {
+    JsonNode node = row.path("dhcp-range");
+    if (!node.isArray()) {
       return null;
     }
-    if (node.isArray()) {
-      List<String> values = new ArrayList<>();
-      node.forEach(
-          item -> {
-            if (item.isTextual() && !item.asText().isBlank()) {
-              values.add(item.asText());
-            }
-          });
-      return values.isEmpty() ? null : List.copyOf(values);
-    }
-    if (node.isTextual() && !node.asText().isBlank()) {
-      return List.of(node.asText());
-    }
-    return null;
-  }
-
-  private static List<String> csvList(JsonNode row, String field) {
-    JsonNode node = row.path(field);
-    if (!node.isTextual() || node.asText().isBlank()) {
-      return null;
-    }
-    List<String> values = new ArrayList<>();
-    for (String part : node.asText().split(",")) {
-      if (!part.isBlank()) {
-        values.add(part.trim());
-      }
-    }
-    return values.isEmpty() ? null : List.copyOf(values);
+    List<String> ranges = new ArrayList<>();
+    node.forEach(
+        range ->
+            ranges.add(
+                ProxmoxDhcpRanges.entry(
+                    range.path("start-address").asText(""), range.path("end-address").asText(""))));
+    return List.copyOf(ranges);
   }
 
   private static Boolean booleanFrom01(String value) {

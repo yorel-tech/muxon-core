@@ -94,11 +94,11 @@ class ProxmoxSdnAdminTest {
 
   @Test
   void ensureSubnetMatchesByVnetAndCidrAndPostsRepeatedDhcpRanges() {
-    server.enqueueGet("/api2/json/cluster/sdn/subnets", "[]");
-    server.enqueue("POST", "/api2/json/cluster/sdn/subnets", 200, "{\"data\":null}");
+    server.enqueueGet("/api2/json/cluster/sdn/vnets/vnet-10/subnets", "[]");
+    server.enqueue("POST", "/api2/json/cluster/sdn/vnets/vnet-10/subnets", 200, "{\"data\":null}");
     server.enqueueGet(
-        "/api2/json/cluster/sdn/subnets",
-        "[{\"subnet\":\"vnet-10-10.0.0.0-24\",\"vnet\":\"vnet-10\",\"gateway\":\"10.0.0.1\"}]");
+        "/api2/json/cluster/sdn/vnets/vnet-10/subnets",
+        "[{\"subnet\":\"zone1-10.0.0.0-24\",\"cidr\":\"10.0.0.0/24\",\"vnet\":\"vnet-10\",\"gateway\":\"10.0.0.1\"}]");
 
     String id =
         admin()
@@ -107,31 +107,34 @@ class ProxmoxSdnAdminTest {
                     "10.0.0.0/24",
                     "vnet-10",
                     "10.0.0.1",
-                    List.of("10.0.0.100-10.0.0.150", "10.0.0.200-10.0.0.210"),
-                    List.of("10.0.0.1"),
+                    List.of(
+                        ProxmoxDhcpRanges.entry("10.0.0.100", "10.0.0.150"),
+                        ProxmoxDhcpRanges.entry("10.0.0.200", "10.0.0.210")),
+                    "10.0.0.1",
                     true));
 
-    assertEquals("vnet-10-10.0.0.0-24", id);
-    String body = server.lastRequest("POST", "/api2/json/cluster/sdn/subnets").body();
+    assertEquals("zone1-10.0.0.0-24", id);
+    String body = server.lastRequest("POST", "/api2/json/cluster/sdn/vnets/vnet-10/subnets").body();
     assertTrue(body.contains("subnet=10.0.0.0%2F24"));
     assertEquals(2, body.split("dhcp-range=", -1).length - 1);
-    assertTrue(body.contains("dns=10.0.0.1"));
+    assertTrue(body.contains("type=subnet"));
+    assertTrue(body.contains("dhcp-dns-server=10.0.0.1"));
     assertTrue(body.contains("snat=1"));
   }
 
   @Test
   void ensureSubnetReturnsExistingIdWithoutPosting() {
     server.enqueueGet(
-        "/api2/json/cluster/sdn/subnets",
-        "[{\"subnet\":\"vnet-10-10.0.0.0-24\",\"vnet\":\"vnet-10\",\"gateway\":\"10.0.0.1\"}]");
+        "/api2/json/cluster/sdn/vnets/vnet-10/subnets",
+        "[{\"subnet\":\"zone1-10.0.0.0-24\",\"cidr\":\"10.0.0.0/24\",\"vnet\":\"vnet-10\",\"gateway\":\"10.0.0.1\"}]");
 
     String id =
         admin()
             .ensureSubnet(
                 new SdnSubnetSpec("10.0.0.0/24", "vnet-10", "10.0.0.1", null, null, null));
 
-    assertEquals("vnet-10-10.0.0.0-24", id);
-    assertEquals(0, server.countRequests("POST", "/api2/json/cluster/sdn/subnets"));
+    assertEquals("zone1-10.0.0.0-24", id);
+    assertEquals(0, server.countRequests("POST", "/api2/json/cluster/sdn/vnets/vnet-10/subnets"));
   }
 
   @Test
@@ -153,11 +156,43 @@ class ProxmoxSdnAdminTest {
   void deletesTargetExactPaths() {
     server.enqueue("DELETE", "/api2/json/cluster/sdn/vnets/vnet-10", 200, "{\"data\":null}");
     server.enqueue(
-        "DELETE", "/api2/json/cluster/sdn/subnets/vnet-10-10.0.0.0-24", 200, "{\"data\":null}");
+        "DELETE",
+        "/api2/json/cluster/sdn/vnets/vnet-10/subnets/zone1-10.0.0.0-24",
+        200,
+        "{\"data\":null}");
 
     admin().deleteVnet("vnet-10");
-    admin().deleteSubnet("vnet-10-10.0.0.0-24");
+    admin().deleteSubnet("vnet-10", "zone1-10.0.0.0-24");
 
     assertEquals(1, server.countRequests("DELETE", "/api2/json/cluster/sdn/vnets/vnet-10"));
+  }
+
+  @Test
+  void deletingAnAbsentVnetSucceeds() {
+    server.enqueue(
+        "DELETE",
+        "/api2/json/cluster/sdn/vnets/vnet-10",
+        500,
+        "{\"message\":\"sdn vnet 'vnet-10' does not exist\\n\",\"data\":null}");
+
+    admin().deleteVnet("vnet-10");
+  }
+
+  @Test
+  void aWrongParameterIsNotRetried() {
+    server.enqueue(
+        "POST",
+        "/api2/json/cluster/sdn/vnets",
+        500,
+        "{\"message\":\"create sdn vnet object failed: 400 Parameter verification failed.\\n"
+            + "tag: missing vxlan tag\\n\",\"data\":null}");
+
+    ProxmoxApiException failure =
+        assertThrows(
+            ProxmoxApiException.class,
+            () -> admin().createVnet(new SdnVnetSpec("vnet-10", "zone1", null, null)));
+
+    assertEquals(ProxmoxApiException.Kind.INVALID_REQUEST, failure.kind());
+    assertFalse(failure.retryable());
   }
 }

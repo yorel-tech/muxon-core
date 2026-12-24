@@ -63,10 +63,18 @@ public final class ProxmoxApiException extends RuntimeException {
           case 403 -> Kind.FORBIDDEN;
           case 404 -> Kind.NOT_FOUND;
           case 409 -> Kind.CONFLICT;
-          default -> status >= 500 ? Kind.SERVER_ERROR : Kind.INVALID_REQUEST;
+          default ->
+              status >= 500 && !isParameterError(redactedDetail)
+                  ? Kind.SERVER_ERROR
+                  : Kind.INVALID_REQUEST;
         };
     return new ProxmoxApiException(
         kind, status, "Proxmox API " + status + " for " + path + ": " + redactedDetail);
+  }
+
+  /** Proxmox reports a wrong parameter as 500 when it finds it while it holds the SDN lock. */
+  private static boolean isParameterError(String detail) {
+    return detail != null && detail.contains("Parameter verification failed");
   }
 
   public static ProxmoxApiException network(String redactedDetail, Throwable cause) {
@@ -97,5 +105,17 @@ public final class ProxmoxApiException extends RuntimeException {
     String message = getMessage();
     return message != null
         && (message.contains("already exists") || message.contains("already defined"));
+  }
+
+  /** Whether the object is absent. The SDN endpoints answer 500 with a text, not 404. */
+  public boolean isAbsent() {
+    String message = getMessage();
+    return kind == Kind.NOT_FOUND || (message != null && message.contains("does not exist"));
+  }
+
+  /** Whether another VNet already uses the VXLAN tag, for example after a concurrent create. */
+  public boolean isTagInUse() {
+    String message = getMessage();
+    return message != null && message.contains("already exist in vnet");
   }
 }

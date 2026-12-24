@@ -170,6 +170,37 @@ class ProxmoxFabricReadinessTest {
   }
 
   @Test
+  void anMtuThatProxmoxDoesNotReportIs1500() {
+    ProxmoxNodeNetwork bridge =
+        new ProxmoxNodeNetwork(
+            "vmbr0", "bridge", true, List.of("nic0"), true, List.of(), null, null, null);
+    ProxmoxNodeNetwork nic =
+        new ProxmoxNodeNetwork("nic0", "eth", true, List.of(), false, List.of(), null, null, null);
+    Map<String, List<ProxmoxNodeNetwork>> networks = Map.of("pve1", List.of(nic, bridge));
+
+    assertTrue(vxlanReadiness(networks, 1500, "NONE").usable());
+    assertTrue(
+        vxlanReadiness(networks, 9000, "NONE").errors().stream()
+            .anyMatch(e -> e.contains("1500") && e.contains("9000")));
+  }
+
+  @Test
+  void proxmoxDhcpNeedsASimpleZone() {
+    assertTrue(
+        vxlanReadiness(twoNodes(), null, "PROXMOX_DHCP").errors().stream()
+            .anyMatch(e -> e.contains("only in simple SDN zones")));
+  }
+
+  private ProxmoxReadinessReport vxlanReadiness(
+      Map<String, List<ProxmoxNodeNetwork>> networks, Integer mtu, String addressService) {
+    return ProxmoxFabricReadiness.evaluate(
+        sdn("vxlan", mtu, addressService),
+        List.of(),
+        inspection(networks, Map.of("zone1", "vxlan"), true, PermissionVerdict.GRANTED),
+        null);
+  }
+
+  @Test
   void sdnZoneMismatchAndEvpnRejected() {
     ProxmoxReadinessReport mismatch =
         ProxmoxFabricReadiness.evaluate(

@@ -27,29 +27,34 @@ class ProxmoxDhcpRangesTest {
   @Test
   void leadingGatewayYieldsSingleRange() {
     assertEquals(
-        List.of("10.20.0.2-10.20.0.254"), ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", "10.20.0.1"));
+        List.of(ProxmoxDhcpRanges.entry("10.20.0.2", "10.20.0.254")),
+        ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", "10.20.0.1"));
   }
 
   @Test
   void midRangeGatewaySplitsThePool() {
     assertEquals(
-        List.of("10.20.0.1-10.20.0.99", "10.20.0.101-10.20.0.254"),
+        List.of(
+            ProxmoxDhcpRanges.entry("10.20.0.1", "10.20.0.99"),
+            ProxmoxDhcpRanges.entry("10.20.0.101", "10.20.0.254")),
         ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", "10.20.0.100"));
   }
 
   @Test
   void trailingGatewayYieldsSingleRange() {
     assertEquals(
-        List.of("192.168.5.1-192.168.5.253"),
+        List.of(ProxmoxDhcpRanges.entry("192.168.5.1", "192.168.5.253")),
         ProxmoxDhcpRanges.forSubnet("192.168.5.0/24", "192.168.5.254"));
   }
 
   @Test
   void outsideGatewayLeavesFullRange() {
     assertEquals(
-        List.of("10.20.0.1-10.20.0.254"), ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", "10.99.0.1"));
+        List.of(ProxmoxDhcpRanges.entry("10.20.0.1", "10.20.0.254")),
+        ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", "10.99.0.1"));
     assertEquals(
-        List.of("10.20.0.1-10.20.0.254"), ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", null));
+        List.of(ProxmoxDhcpRanges.entry("10.20.0.1", "10.20.0.254")),
+        ProxmoxDhcpRanges.forSubnet("10.20.0.0/24", null));
   }
 
   @Test
@@ -64,5 +69,12 @@ class ProxmoxDhcpRangesTest {
     assertTrue(ProxmoxDhcpRanges.forSubnet("not-a-cidr", "10.20.0.1").isEmpty());
     assertTrue(ProxmoxDhcpRanges.forSubnet("10.20.0.0/33", "10.20.0.1").isEmpty());
     assertTrue(ProxmoxDhcpRanges.forSubnet("2001:db8::/64", "2001:db8::1").isEmpty());
+  }
+
+  @Test
+  void entriesHaveTheFormatOfProxmox() {
+    assertEquals(
+        "start-address=10.20.0.2,end-address=10.20.0.9",
+        ProxmoxDhcpRanges.entry("10.20.0.2", "10.20.0.9"));
   }
 }

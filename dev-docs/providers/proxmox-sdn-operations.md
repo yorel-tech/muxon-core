@@ -11,7 +11,8 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
 |---|---|---|
 | SDN zone, underlay bridge, fabric MTU | Operator | Never created, mutated, or deleted by provisioning (the `manageZone` flag exists for a future managed-zone mode and is currently ignored for mutations) |
 | VNet `mx` + 6-char id | Muxon | Created, converged, updated, deleted per subnet |
-| SDN subnet section | Muxon | Created, converged, updated, deleted per subnet |
+| VXLAN tag of a VNet | Muxon | Chosen when the VNet is created, from 1000000 to 15999999, and kept in the VNet |
+| SDN subnet section | Muxon | Simple zones only: created, converged, updated, deleted per subnet |
 | Anything without a Muxon alias | Operator/foreign | Never adopted, updated, or deleted — collisions fail terminally |
 
 ## Operator zone prerequisites
@@ -19,13 +20,19 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
 1. Create the zone before any fabric network references it — provisioning fails closed with
    `SDN zone '<id>' does not exist` otherwise. Set the fabric network `external_id` to the
    zone id.
-2. Use type `simple`, `vlan`, or `vxlan`. `evpn` is rejected with an Enterprise-only
+2. Use type `simple` or `vxlan`. A `vlan` zone needs a VLAN tag for each VNet, which Muxon
+   cannot choose, so subnets in it fail; use `BRIDGE_VLAN` with a VLAN pool instead. `evpn` is rejected with an Enterprise-only
    diagnostic, both from config validation and from live cluster inspection.
 3. The zone's declared type must match the fabric config `zoneType`; a mismatch fails
    closed naming both sides.
 4. Keep the zone MTU at or above the tenant MTU plus encapsulation overhead (50 bytes for
    VXLAN). Readiness evaluates the MTU matrix; provisioning never changes zone MTU.
-5. Grant the Muxon token `SDN.Allocate` (plus the read probes) — see
+5. Set `addressService` to `EXTERNAL` or `NONE` for a `vxlan` zone (default `NONE`). Proxmox
+   serves DHCP only in simple zones.
+6. Create and delete subnets when a short network reload is acceptable: each change applies the
+   SDN configuration of the cluster, which reloads the network on every node. The apply also
+   covers pending SDN changes of others.
+7. Grant the Muxon token `SDN.Allocate` (plus the read probes) — see
    `proxmox-api-token-roles.md`.
 
 ## Muxon-owned naming and comments
@@ -37,13 +44,15 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
   is adopted only on an exact provider+subnet match; a missing or foreign alias fails with
   `CONFLICT` telling the operator to rename or remove the object.
 - Provider handle (`subnet.provider_handle`): versioned JSON with `mode: SDN`, `zone`,
-  `vnet`, the PVE subnet section id, `bridge` (= vnet, since the VNet appears as a bridge
+  `vnet`, the PVE subnet section id (simple zones only), `bridge` (= vnet, since the VNet appears as a bridge
   on nodes), and a SHA-256 digest binding every field plus the Muxon subnet id. Tampered
   or cross-provider handles are rejected before any cluster call.
 
 ## Per-subnet wiring
 
-- SDN subnet section: Muxon CIDR, gateway, DNS servers, DHCP ranges derived from the CIDR
+- VXLAN zones: only the VNet and its tag. Proxmox does not use a subnet section there, and it
+  allows each CIDR only once per zone, so two VPCs with the same range could not share the zone.
+- Simple zones, SDN subnet section: Muxon CIDR, gateway, the first DNS server, DHCP ranges derived from the CIDR
   minus gateway (only for `PROXMOX_DHCP`; other address services send no ranges), and
   `snat` disabled — north-south traffic is owned by the Muxon edge, so the SDN subnet
   never NATs itself.
@@ -51,19 +60,19 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
   objects are not rewritten.
 - Cluster apply (`PUT /cluster/sdn`) is serialized per provider; concurrent provisions
   coalesce onto one apply. Success is reported only after the task succeeds **and** the
-  VNet is visible on every eligible node (explicit list, else all online cluster nodes).
+  VNet is `available` on every eligible node (explicit list, else all online cluster nodes).
 
 ## Cleanup that preserves shared zones
 
 Deletion order per segment: verify VNet ownership → refuse while foreign subnets share
-the VNet → delete the SDN subnet → delete the VNet → apply → verify the VNet is gone
-from cluster listing. Absent objects succeed silently, so failed deletes are safe to
+the VNet → delete the SDN subnet, if any → delete the VNet → apply → verify the VNet is gone
+from every online node. Absent objects succeed silently, so failed deletes are safe to
 retry. Zones are never touched; a VNet carrying foreign subnets is left in place with a
 `CONFLICT` diagnostic naming the blockers.
 
 Manual recovery mirrors the same order (see the runbook for exact commands): remove the
-SDN subnet section first, then the Muxon-owned VNet, then confirm both are gone from
-`pvesh get /cluster/sdn/subnets` and `pvesh get /cluster/sdn/vnets`. Never delete a zone
+SDN subnet section first, then the Muxon-owned VNet, then apply with `pvesh set /cluster/sdn`
+and confirm that the VNet is gone from `pvesh get /cluster/sdn/vnets` and from each node. Never delete a zone
 to clean up tenant segments.
 
 ## Integration gate

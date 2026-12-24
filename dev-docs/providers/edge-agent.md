@@ -215,7 +215,7 @@ The control plane attaches one NIC per SDN network. For bridge/VLAN subnets it u
 
 ## Limits
 
-- **SDN simple zones are rejected.** There the Proxmox hosts own the subnet gateway address, so traffic never reaches the edge node. Use a vlan or vxlan zone.
+- **SDN simple zones are rejected.** There the Proxmox hosts own the subnet gateway address, so traffic never reaches the edge node. Use a vxlan zone, or `BRIDGE_VLAN`.
 - **One routing table per VPC.** Subnets may differ only in internet gateway versus NAT gateway for the same destination. Any other difference fails with a message that names the destination.
 - **A route is needed.** As in the route table API, traffic leaves the VPC only with a route to the internet or NAT gateway, also for floating IPs and load balancers.
 - **`INTERNAL` load balancers stay `PENDING`**, because Muxon does not assign private frontend addresses yet.
