@@ -17,6 +17,8 @@ package com.yorel.muxon.edge;
 
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import com.yorel.muxon.providers.network.Ipv4;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,19 +34,19 @@ public final class EdgeAgentService {
   private final GenerationStore store;
   private final NftablesApplicator nftables;
   private final DataplaneApplicator dataplane;
-  private final IpvsApplicator ipvs;
+  private final EdgeLinks links;
 
-  public EdgeAgentService(
+  EdgeAgentService(
       EdgeIdentityGate identities,
       GenerationStore store,
       NftablesApplicator nftables,
       DataplaneApplicator dataplane,
-      IpvsApplicator ipvs) {
+      EdgeLinks links) {
     this.identities = identities;
     this.store = store;
     this.nftables = nftables;
     this.dataplane = dataplane;
-    this.ipvs = ipvs;
+    this.links = links;
   }
 
   public String health(String commonName) {
@@ -55,11 +57,23 @@ public final class EdgeAgentService {
   public void validate(String commonName, EdgeDesiredState state) {
     identities.requireTrusted(commonName);
     requireShape(state);
-    String script = NftablesRenderer.render(List.of(state));
-    nftables.check(script);
+    nftables.check(script(store.preview(state)));
   }
 
-  public EdgeApplyResult apply(String commonName, EdgeDesiredState state) {
+  /** Reinstalls every saved VPC after the agent or its machine restarted. */
+  public synchronized void restore() {
+    List<EdgeDesiredState> active = store.active();
+    if (active.isEmpty()) {
+      return;
+    }
+    for (EdgeDesiredState state : active) {
+      links.prepare(state);
+      dataplane.apply(DataplaneRenderer.render(state, store.table(state.vpcId())));
+    }
+    nftables.apply(script(active));
+  }
+
+  public synchronized EdgeApplyResult apply(String commonName, EdgeDesiredState state) {
     identities.requireTrusted(commonName);
     requireShape(state);
     long current = store.generation(state.vpcId());
@@ -87,7 +101,7 @@ public final class EdgeAgentService {
     return store.generation(vpcId);
   }
 
-  public EdgeApplyResult rollback(String commonName, UUID vpcId) {
+  public synchronized EdgeApplyResult rollback(String commonName, UUID vpcId) {
     identities.requireTrusted(commonName);
     EdgeDesiredState restored = store.previous(vpcId);
     if (restored == null) {
@@ -101,11 +115,17 @@ public final class EdgeAgentService {
   }
 
   private void install(List<EdgeDesiredState> snapshot, EdgeDesiredState changed) {
-    String script = NftablesRenderer.render(snapshot);
+    String script = script(snapshot);
     nftables.check(script);
-    dataplane.apply(DataplaneRenderer.render(changed));
+    int table = store.table(changed.vpcId());
+    links.prepare(changed);
+    dataplane.apply(DataplaneRenderer.render(changed, table));
     nftables.apply(script);
-    ipvs.apply(IpvsRenderer.render(snapshot));
+    dataplane.apply(DataplaneRenderer.cleanup(store.current(changed.vpcId()), changed, table));
+  }
+
+  private String script(List<EdgeDesiredState> states) {
+    return NftablesRenderer.render(states, store::table);
   }
 
   private static void requireShape(EdgeDesiredState state) {
@@ -124,6 +144,47 @@ public final class EdgeAgentService {
       if (subnet.subnetId() == null || subnet.cidr() == null || subnet.gatewayIp() == null) {
         throw new EdgeAgentException(
             EdgeAgentException.Reason.INVALID, "subnet attachment is incomplete");
+      }
+    }
+    requireIpv4(state);
+  }
+
+  /** Every address becomes part of a firewall script or a command, so only plain IPv4 may pass. */
+  private static void requireIpv4(EdgeDesiredState state) {
+    List<String> addresses = new ArrayList<>();
+    List<String> cidrs = new ArrayList<>();
+    for (EdgeDesiredState.EdgeSubnetAttachment subnet : state.subnets()) {
+      cidrs.add(subnet.cidr());
+      addresses.add(subnet.gatewayIp());
+    }
+    state.routes().forEach(route -> cidrs.add(route.destinationCidr()));
+    for (EdgeDesiredState.EdgeFloatingIp floating : state.floatingIps()) {
+      addresses.add(floating.publicIp());
+      addresses.add(floating.privateIp());
+    }
+    for (EdgeDesiredState.EdgeNatGateway nat : state.natGateways()) {
+      addresses.add(nat.floatingIp());
+      cidrs.addAll(nat.sourceCidrs());
+    }
+    for (EdgeDesiredState.EdgeLoadBalancer lb : state.loadBalancers()) {
+      addresses.add(lb.frontendIp());
+      lb.listeners()
+          .forEach(
+              listener -> listener.targets().forEach(target -> addresses.add(target.ipAddress())));
+    }
+    if (state.uplink() != null && state.uplink().nextHop() != null) {
+      addresses.add(state.uplink().nextHop());
+    }
+    for (String address : addresses) {
+      if (!Ipv4.isAddress(address)) {
+        throw new EdgeAgentException(
+            EdgeAgentException.Reason.INVALID, "not an IPv4 address: " + address);
+      }
+    }
+    for (String cidr : cidrs) {
+      if (!Ipv4.isCidr(cidr)) {
+        throw new EdgeAgentException(
+            EdgeAgentException.Reason.INVALID, "not an IPv4 CIDR: " + cidr);
       }
     }
   }

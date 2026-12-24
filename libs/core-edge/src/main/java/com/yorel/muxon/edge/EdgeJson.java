@@ -20,13 +20,13 @@ import com.yorel.muxon.providers.network.EdgeDesiredState;
 import tools.jackson.databind.ObjectMapper;
 
 /** JSON body used inside the edge gRPC messages. */
-final class EdgeJson {
+public final class EdgeJson {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private EdgeJson() {}
 
-  static EdgeDesiredState state(String json) {
+  public static EdgeDesiredState state(String json) {
     try {
       return MAPPER.readValue(json, EdgeDesiredState.class);
     } catch (RuntimeException e) {
@@ -35,15 +35,15 @@ final class EdgeJson {
     }
   }
 
-  static String stateJson(EdgeDesiredState state) {
+  public static String stateJson(EdgeDesiredState state) {
     return MAPPER.writeValueAsString(state);
   }
 
-  static String result(EdgeApplyResult result) {
+  public static String result(EdgeApplyResult result) {
     return MAPPER.writeValueAsString(result);
   }
 
-  static EdgeApplyResult result(String json) {
+  public static EdgeApplyResult result(String json) {
     return MAPPER.readValue(json, EdgeApplyResult.class);
   }
 }

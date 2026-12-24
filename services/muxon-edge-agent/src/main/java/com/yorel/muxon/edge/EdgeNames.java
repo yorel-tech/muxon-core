@@ -37,20 +37,13 @@ public final class EdgeNames {
   }
 
   /**
-   * Policy-routing table id in {@code 1000..30999}. Different VPC ids map to different tables
-   * except for a deliberate hash collision, which the renderer disambiguates.
+   * Routing table id in {@code 1000..30999}. Different VPC ids map to different tables except for a
+   * hash collision, which {@link GenerationStore#table} resolves.
    */
   public static int tableId(UUID vpcId) {
     byte[] digest = sha256(vpcId);
     int value = ((digest[0] & 0xFF) << 8) | (digest[1] & 0xFF);
     return 1000 + (value % 30000);
-  }
-
-  /** Rule preference, distinct from the table id space used by other VPCs. */
-  public static int rulePref(UUID subnetId) {
-    byte[] digest = sha256(subnetId);
-    int value = ((digest[2] & 0xFF) << 8) | (digest[3] & 0xFF);
-    return 32000 + (value % 20000);
   }
 
   static String suffix(UUID id) {

@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.ProviderType;
@@ -52,6 +53,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -139,7 +141,9 @@ class SubnetServiceTest {
     inject("subnetRbacRepository", rbacRepository);
     inject("vmRepository", vmRepository);
     inject("fabricNetworksService", fabrics);
-    inject("commandQueue", commandQueue);
+    inject(
+        "commandSender",
+        new AfterCommitCommandSender(commandQueue, mock(PlatformTransactionManager.class)));
   }
 
   @AfterEach

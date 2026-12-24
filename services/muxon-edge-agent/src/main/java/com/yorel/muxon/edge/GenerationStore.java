@@ -16,21 +16,71 @@
 package com.yorel.muxon.edge;
 
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Per-VPC generation memory. The active generation is monotonic; the previous one is retained so
  * rollback can restore it. Callers commit only after the dataplane apply succeeds.
+ *
+ * <p>With a file, every commit is written to disk so a restarted agent can reinstall its state.
  */
 public final class GenerationStore {
 
-  private record Slot(EdgeDesiredState current, EdgeDesiredState previous) {}
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  /** {@code table} never changes while the VPC is known to this agent. */
+  public record Slot(EdgeDesiredState current, EdgeDesiredState previous, int table) {}
+
+  private record Contents(List<Slot> slots) {}
 
   private final Map<UUID, Slot> slots = new LinkedHashMap<>();
+  private final Path file;
+
+  public GenerationStore() {
+    this(null);
+  }
+
+  public GenerationStore(Path file) {
+    this.file = file;
+    if (file != null && Files.exists(file)) {
+      try {
+        for (Slot slot : MAPPER.readValue(Files.readString(file), Contents.class).slots()) {
+          slots.put(slot.current().vpcId(), slot);
+        }
+      } catch (IOException | RuntimeException e) {
+        throw new EdgeAgentException(
+            EdgeAgentException.Reason.INVALID, "unable to read edge state " + file);
+      }
+    }
+  }
+
+  /** The VPC's routing table: the one it already has, or a free one derived from its id. */
+  public synchronized int table(UUID vpcId) {
+    Slot slot = slots.get(vpcId);
+    if (slot != null) {
+      return slot.table();
+    }
+    Set<Integer> taken = new HashSet<>();
+    for (Slot other : slots.values()) {
+      taken.add(other.table());
+    }
+    int table = EdgeNames.tableId(vpcId);
+    while (taken.contains(table)) {
+      table++;
+    }
+    return table;
+  }
 
   public synchronized long generation(UUID vpcId) {
     Slot slot = slots.get(vpcId);
@@ -76,7 +126,7 @@ public final class GenerationStore {
   public synchronized void commit(EdgeDesiredState next) {
     Slot existing = slots.get(next.vpcId());
     EdgeDesiredState previous = existing == null ? null : existing.current();
-    slots.put(next.vpcId(), new Slot(next, previous));
+    put(new Slot(next, previous, table(next.vpcId())));
   }
 
   /** Swaps current and previous. Caller has already re-applied {@code previous}. */
@@ -86,6 +136,24 @@ public final class GenerationStore {
       throw new EdgeAgentException(
           EdgeAgentException.Reason.INVALID, "no previous generation for " + vpcId);
     }
-    slots.put(vpcId, new Slot(slot.previous(), slot.current()));
+    put(new Slot(slot.previous(), slot.current(), slot.table()));
+  }
+
+  private void put(Slot slot) {
+    Map<UUID, Slot> updated = new LinkedHashMap<>(slots);
+    updated.put(slot.current().vpcId(), slot);
+    if (file != null) {
+      try {
+        Path staged = file.resolveSibling(file.getFileName() + ".new");
+        Files.writeString(
+            staged, MAPPER.writeValueAsString(new Contents(List.copyOf(updated.values()))));
+        Files.move(
+            staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (IOException e) {
+        throw new EdgeAgentException(
+            EdgeAgentException.Reason.APPLY_FAILED, "unable to save edge state: " + e.getMessage());
+      }
+    }
+    slots.put(slot.current().vpcId(), slot);
   }
 }

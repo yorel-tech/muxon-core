@@ -17,53 +17,62 @@ package com.yorel.muxon.services;
 
 import com.yorel.muxon.providers.network.EdgeReconcileQueue;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
-import com.yorel.muxon.spi.queue.CommandMessage;
-import com.yorel.muxon.spi.queue.CommandQueue;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** Coalesces VPC mutations into one edge-reconcile command per transaction. */
+/** Coalesces the VPC mutations of one transaction into one edge-reconcile command per VPC. */
 @Service
 public class EdgeReconcileTrigger implements EdgeReconcileTriggers {
 
-  @Autowired private CommandQueue commandQueue;
+  private final AfterCommitCommandSender sender;
 
-  private final EdgeReconcileQueue pending = new EdgeReconcileQueue();
+  public EdgeReconcileTrigger(AfterCommitCommandSender sender) {
+    this.sender = sender;
+  }
 
   @Override
   public void afterChange(UUID vpcId) {
-    if (vpcId == null || !pending.offer(vpcId)) {
-      return;
+    if (vpcId != null && firstInTransaction(vpcId)) {
+      sender.send(EdgeReconcileQueue.command(vpcId));
     }
-    CommandMessage command = EdgeReconcileQueue.command(vpcId);
-    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+  }
+
+  /**
+   * The memory lasts for one transaction only. If it were shared, a change that commits while
+   * another transaction is sending its command could be left out of both.
+   */
+  @SuppressWarnings("unchecked")
+  private boolean firstInTransaction(UUID vpcId) {
+    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+      return true;
+    }
+    Set<UUID> known = (Set<UUID>) TransactionSynchronizationManager.getResource(this);
+    if (known == null) {
+      Set<UUID> created = new HashSet<>();
+      known = created;
+      TransactionSynchronizationManager.bindResource(this, created);
       TransactionSynchronizationManager.registerSynchronization(
           new TransactionSynchronization() {
             @Override
-            public void afterCommit() {
-              try {
-                commandQueue.sendCommand(command);
-              } finally {
-                pending.complete(vpcId);
-              }
+            public void suspend() {
+              TransactionSynchronizationManager.unbindResource(EdgeReconcileTrigger.this);
+            }
+
+            @Override
+            public void resume() {
+              TransactionSynchronizationManager.bindResource(EdgeReconcileTrigger.this, created);
             }
 
             @Override
             public void afterCompletion(int status) {
-              if (status != TransactionSynchronization.STATUS_COMMITTED) {
-                pending.complete(vpcId);
-              }
+              TransactionSynchronizationManager.unbindResourceIfPossible(EdgeReconcileTrigger.this);
             }
           });
-    } else {
-      try {
-        commandQueue.sendCommand(command);
-      } finally {
-        pending.complete(vpcId);
-      }
     }
+    return known.add(vpcId);
   }
 }

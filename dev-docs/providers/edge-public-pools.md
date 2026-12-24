@@ -1,17 +1,19 @@
 # Public pools and upstream return routes
 
+`muxonpub` is the name that the public uplink NIC must have on the appliance. Set the mode in the edge node record with `advertisementMode`, and the upstream router with `upstreamNextHop`.
+
 Muxon advertises public addresses from an edge appliance in one of two ways. Both are operator-owned: Muxon does not configure the upstream router and does not write `/etc/network/interfaces`.
 
 ## ON_LINK
 
-The public pool is in a subnet that is directly attached to the edge uplink `muxonpub`. Muxon installs each floating address as a `/32` on that interface. Neighbor discovery answers for those addresses. Use this when the home-lab switch or Proxmox bridge places the pool on the same L2 segment as the edge.
+The public pool is in a subnet that is directly attached to the edge uplink `muxonpub`. Muxon installs each floating address as a `/32` on that interface. Neighbor discovery answers for those addresses. Use this when the home-lab switch or Proxmox bridge places the pool on the same L2 segment as the edge. Set `upstreamNextHop` here too, unless everything the VPCs need to reach is on that segment.
 
 ## STATIC_ROUTE
 
 The upstream router owns the pool and forwards it toward the edge. Muxon does not put the public addresses on-link. Default and public routes use the configured next hop:
 
 ```
-ip route replace 0.0.0.0/0 via <upstream-next-hop> dev muxonpub table <vpc-table>
+ip route replace 0.0.0.0/0 via <upstream-next-hop> dev muxonpub onlink table <vpc-table>
 ```
 
 `BGP` is an Enterprise advertisement mode and is rejected.

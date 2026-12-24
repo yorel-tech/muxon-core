@@ -16,9 +16,12 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.PublicIpPoolEntity;
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -31,6 +34,11 @@ public interface PublicIpPoolRepository extends JpaRepository<PublicIpPoolEntity
   @Query(
       "SELECT p FROM PublicIpPoolEntity p WHERE p.datacenter.id = :datacenterId AND p.status = 'ACTIVE' AND p.allocatedIps < p.totalIps")
   List<PublicIpPoolEntity> findAvailableByDatacenterId(@Param("datacenterId") UUID datacenterId);
+
+  /** Holds the pool so two requests cannot pick the same address. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT p FROM PublicIpPoolEntity p WHERE p.id = :id")
+  Optional<PublicIpPoolEntity> findForUpdate(@Param("id") UUID id);
 
   boolean existsByDatacenterIdAndCidr(UUID datacenterId, String cidr);
 }

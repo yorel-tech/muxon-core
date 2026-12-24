@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# "+" runs these as root; the agent itself only has CAP_NET_ADMIN.
+ExecStartPre=+/usr/sbin/modprobe -a vrf 8021q
 User=muxon-edge
 Group=muxon-edge
 EnvironmentFile=-/etc/muxon-edge/agent.env
@@ -13,7 +15,8 @@ ExecStart=/opt/muxon-edge-agent/bin/muxon-edge-agent \
   --keystore /etc/muxon-edge/server.p12 \
   --truststore /etc/muxon-edge/clients.p12 \
   --password ${EDGE_STORE_PASS} \
-  --identity edge-1
+  --state-dir /var/lib/muxon-edge \
+  --identity muxon-control-plane
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=true

@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":libs:core-auth"))
     implementation(project(":libs:core-commons"))
     implementation(project(":libs:core-customization"))
+    implementation(project(":libs:core-edge"))
     implementation(project(":libs:core-persistence"))
     implementation(project(":libs:core-provider"))
     implementation(project(":providers:proxmox"))

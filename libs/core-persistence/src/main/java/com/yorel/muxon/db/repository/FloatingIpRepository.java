@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -33,4 +35,14 @@ public interface FloatingIpRepository extends JpaRepository<FloatingIpEntity, UU
   List<FloatingIpEntity> findByTenantIdAndStatus(UUID tenantId, FloatingIpStatus status);
 
   Optional<FloatingIpEntity> findByAssociatedVmId(UUID vmId);
+
+  List<FloatingIpEntity> findByPublicIpPoolId(UUID publicIpPoolId);
+
+  /** Floating IPs whose VM is in the VPC and in the floating IP's own datacenter. */
+  @Query(
+      "SELECT f FROM FloatingIpEntity f, VmEntity v, SubnetEntity s "
+          + "WHERE f.associatedVmId = v.id AND v.subnetId = s.id AND s.vpc.id = :vpcId "
+          + "AND s.datacenter.id = :datacenterId AND f.datacenter.id = :datacenterId")
+  List<FloatingIpEntity> findAssociatedInVpc(
+      @Param("vpcId") UUID vpcId, @Param("datacenterId") UUID datacenterId);
 }

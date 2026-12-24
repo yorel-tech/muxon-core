@@ -19,11 +19,15 @@ import com.yorel.muxon.edge.DataplaneRenderer.DataplaneCommand;
 import com.yorel.muxon.edge.DataplaneRenderer.OnFailure;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeFloatingIp;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeLoadBalancer;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeNatGateway;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeRoute;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
+import com.yorel.muxon.providers.network.Ipv4;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Policy routes and public-uplink addresses for one VPC generation. */
 public final class EdgeRouteRenderer {
@@ -40,17 +44,38 @@ public final class EdgeRouteRenderer {
     for (EdgeRoute route : state.routes()) {
       commands.addAll(route(state, route, table));
     }
-    for (EdgeFloatingIp floating : state.floatingIps()) {
-      if (onLink(state)) {
-        commands.add(address(floating.publicIp()));
-      }
-    }
-    for (EdgeNatGateway nat : state.natGateways()) {
-      if (onLink(state) && nat.floatingIp() != null) {
-        commands.add(address(nat.floatingIp()));
-      }
+    for (String address : publicAddresses(state)) {
+      commands.add(address(address));
     }
     return List.copyOf(commands);
+  }
+
+  /** Addresses the edge answers for on the uplink. Empty when the upstream router owns them. */
+  static Set<String> publicAddresses(EdgeDesiredState state) {
+    Set<String> addresses = new TreeSet<>();
+    if (state.uplink() != null && "STATIC_ROUTE".equals(state.uplink().mode())) {
+      return addresses;
+    }
+    return ownedAddresses(state);
+  }
+
+  /** Every public address this VPC uses, on-link or routed. */
+  static Set<String> ownedAddresses(EdgeDesiredState state) {
+    Set<String> addresses = new TreeSet<>();
+    for (EdgeFloatingIp floating : state.floatingIps()) {
+      addresses.add(floating.publicIp());
+    }
+    for (EdgeNatGateway nat : state.natGateways()) {
+      if (nat.floatingIp() != null) {
+        addresses.add(nat.floatingIp());
+      }
+    }
+    for (EdgeLoadBalancer lb : state.loadBalancers()) {
+      if (lb.frontendIp() != null) {
+        addresses.add(lb.frontendIp());
+      }
+    }
+    return addresses;
   }
 
   private static DataplaneCommand address(String ip) {
@@ -67,9 +92,7 @@ public final class EdgeRouteRenderer {
                   route.destinationCidr(),
                   List.of("dev", deviceForSubnet(state, route.targetRef())),
                   tableId));
-      case "INTERNET_GATEWAY" -> List.of(uplink(route, tableId));
-      case "NAT_GATEWAY" ->
-          List.of(replace(route.destinationCidr(), List.of("dev", PUBLIC_IFACE), tableId));
+      case "INTERNET_GATEWAY", "NAT_GATEWAY" -> List.of(uplink(state, route, tableId));
       case "INSTANCE" ->
           List.of(
               replace(
@@ -86,26 +109,31 @@ public final class EdgeRouteRenderer {
     };
   }
 
-  private static DataplaneCommand uplink(EdgeRoute route, String tableId) {
-    String ref = route.targetRef() == null ? "" : route.targetRef();
-    if ("ON_LINK".equals(ref)) {
+  private static DataplaneCommand uplink(EdgeDesiredState state, EdgeRoute route, String tableId) {
+    String hop = nextHop(state, route);
+    if (hop == null) {
       return replace(route.destinationCidr(), List.of("dev", PUBLIC_IFACE), tableId);
     }
-    if (ref.startsWith("STATIC_ROUTE:")) {
-      String hop = ref.substring("STATIC_ROUTE:".length());
-      return replace(route.destinationCidr(), List.of("via", hop, "dev", PUBLIC_IFACE), tableId);
+    return replace(
+        route.destinationCidr(), List.of("via", hop, "dev", PUBLIC_IFACE, "onlink"), tableId);
+  }
+
+  private static String nextHop(EdgeDesiredState state, EdgeRoute route) {
+    if (state.uplink() != null && state.uplink().nextHop() != null) {
+      return state.uplink().nextHop();
+    }
+    if ("NAT_GATEWAY".equals(route.targetType())) {
+      return null;
+    }
+    String ref = route.targetRef() == null ? "" : route.targetRef();
+    if ("ON_LINK".equals(ref)) {
+      return null;
+    }
+    if (ref.startsWith("STATIC_ROUTE:") || ref.startsWith("ON_LINK:")) {
+      return ref.substring(ref.indexOf(':') + 1);
     }
     throw new EdgeAgentException(
         EdgeAgentException.Reason.INVALID, "advertisement mode must be ON_LINK or STATIC_ROUTE");
-  }
-
-  private static boolean onLink(EdgeDesiredState state) {
-    for (EdgeRoute route : state.routes()) {
-      if ("INTERNET_GATEWAY".equals(route.targetType()) && "ON_LINK".equals(route.targetRef())) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private static String deviceForSubnet(EdgeDesiredState state, String subnetId) {
@@ -120,40 +148,12 @@ public final class EdgeRouteRenderer {
 
   private static String deviceForAddress(EdgeDesiredState state, String address) {
     for (EdgeSubnetAttachment subnet : state.subnets()) {
-      if (contains(subnet.cidr(), address)) {
+      if (Ipv4.contains(subnet.cidr(), address)) {
         return NftablesRenderer.deviceName(subnet);
       }
     }
     throw new EdgeAgentException(
         EdgeAgentException.Reason.INVALID, "INSTANCE next hop is outside every subnet");
-  }
-
-  static boolean contains(String cidr, String address) {
-    if (cidr == null || address == null || !cidr.contains("/")) {
-      return false;
-    }
-    String[] parts = cidr.split("/");
-    int prefix = Integer.parseInt(parts[1]);
-    long network = ipv4(parts[0]);
-    long host = ipv4(address);
-    if (prefix == 0) {
-      return true;
-    }
-    long mask = prefix == 32 ? 0xFFFFFFFFL : (0xFFFFFFFFL << (32 - prefix)) & 0xFFFFFFFFL;
-    return (network & mask) == (host & mask);
-  }
-
-  private static long ipv4(String address) {
-    String[] octets = address.split("\\.");
-    if (octets.length != 4) {
-      throw new EdgeAgentException(EdgeAgentException.Reason.INVALID, "invalid IPv4 " + address);
-    }
-    long value = 0;
-    for (String octet : octets) {
-      int piece = Integer.parseInt(octet);
-      value = (value << 8) | piece;
-    }
-    return value;
   }
 
   private static DataplaneCommand replace(String cidr, List<String> via, String tableId) {

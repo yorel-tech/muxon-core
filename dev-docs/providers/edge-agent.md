@@ -12,6 +12,19 @@ Service `muxon.edge.v1.EdgeAgent` (`libs/core-proto/src/main/proto/edge_agent.pr
 - `Observe` — returns the active generation for a VPC (`0` when none has been applied).
 - `Rollback` — reinstalls the previous generation.
 
+## How the state gets there
+
+1. A change to a route, gateway, floating IP, load balancer, subnet, or VM address queues one `EDGE_STATE_RECONCILE_COMMAND` for the VPC after the database transaction commits.
+2. The orchestrator claims it and runs `EdgeStateReconciler`. It reads the VPC, attaches missing tenant NICs to the edge machine, and sends the complete state.
+3. When the agent has accepted the state, the internet gateway, NAT gateways, and load balancers become `ACTIVE`. Until then they are `PENDING`.
+4. When nothing in the VPC needs the edge node any more, the agent gets an empty state, and the tenant NICs are removed.
+
+`edge_vpc_state` holds what each edge node was last told. Nothing is sent when the content is the same and the agent reports the expected generation. A replaced machine reports generation `0` and gets the state again.
+
+A failed run is retried up to five times. After that, resources that never worked become `ERROR`; resources that already work stay `ACTIVE`. Every VPC that uses an edge node is also reconciled every five minutes (`muxon.edge.reconcile-interval-ms`), so an outage repairs itself. Without an active edge node in the datacenter, the resources stay `PENDING`.
+
+The result of each run is in `network_operation` with `resource_type = VPC`.
+
 Client certificates must chain to the agent's trust store. The certificate common name must be one of the configured `--identity` values. Any other name is rejected before nftables or `ip` runs.
 
 ## Install
@@ -39,7 +52,7 @@ keytool -certreq -alias server -keystore /etc/muxon-edge/server.p12 \
   -storepass "$EDGE_STORE_PASS" -file /tmp/server.csr
 keytool -gencert -rfc -alias ca -keystore /etc/muxon-edge/ca.p12 \
   -storepass "$EDGE_STORE_PASS" -infile /tmp/server.csr \
-  -outfile /tmp/server.crt -ext san=ip:127.0.0.1
+  -outfile /tmp/server.crt -ext san=dns:edge-1.example.net
 keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/server.p12 \
   -storepass "$EDGE_STORE_PASS" -file /etc/muxon-edge/ca.crt
 keytool -importcert -noprompt -alias server -keystore /etc/muxon-edge/server.p12 \
@@ -48,7 +61,9 @@ keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/clients.p12 \
   -storepass "$EDGE_STORE_PASS" -file /etc/muxon-edge/ca.crt
 ```
 
-Issue a separate client certificate for the control plane and import that client CA into `clients.p12`. The control-plane credential is not a Proxmox API token.
+The name in `san=dns:` must be the `agentIdentity` of the edge node record. The control plane checks the server certificate against it.
+
+Issue a separate client certificate for the control plane with the common name `muxon-control-plane`, and import that client CA into `clients.p12`. The control-plane credential is not a Proxmox API token.
 
 Start:
 
@@ -58,10 +73,47 @@ Start:
   --keystore /etc/muxon-edge/server.p12 \
   --truststore /etc/muxon-edge/clients.p12 \
   --password "$EDGE_STORE_PASS" \
-  --identity edge-1
+  --state-dir /var/lib/muxon-edge \
+  --identity muxon-control-plane
 ```
 
+`--identity` is the common name of the control-plane certificate. `--bind` sets the listen address (default `0.0.0.0`); use the management address to keep the port off the other networks. `--state-dir` keeps the applied state, so the agent reinstalls it after a reboot. Without it the network of every VPC is down until the next reconciliation.
+
 `Health` from a trusted client returns `SERVING`. The unit test `EdgeMtlsServerTest` performs that check with a keytool-generated certificate.
+
+## Prepare the appliance
+
+- Install `iproute2` and `nftables`. Load the kernel modules `vrf` and `8021q`.
+- Rename the public uplink NIC to `muxonpub`, for example with a systemd `.link` file that matches its MAC address. All VPCs share this NIC.
+- Give the uplink an address only if the machine itself needs one. Muxon adds the public addresses.
+- Do not name or configure the tenant NICs. The agent finds them by MAC address and names them.
+
+## Connect the control plane
+
+Set these for **both** `core-services` (checks that the agent answers) and `orchestrator` (sends the state):
+
+| Property | Environment variable | Meaning |
+|---|---|---|
+| `muxon.edge.tls.keystore` | `MUXON_EDGE_TLS_KEYSTORE` | PKCS12 file with the client certificate and key |
+| `muxon.edge.tls.truststore` | `MUXON_EDGE_TLS_TRUSTSTORE` | PKCS12 file with the CA of the agents |
+| `muxon.edge.tls.password` | `MUXON_EDGE_TLS_PASSWORD` | Password of both files |
+| `muxon.edge.deadline-seconds` | `MUXON_EDGE_DEADLINE_SECONDS` | Time limit of one call, default 30 |
+
+With Docker Compose, add an override file and pass it with a second `-f`:
+
+```yaml
+services:
+  core-services: &edge
+    environment:
+      MUXON_EDGE_TLS_KEYSTORE: /run/muxon-edge/control-plane.p12
+      MUXON_EDGE_TLS_TRUSTSTORE: /run/muxon-edge/agents.p12
+      MUXON_EDGE_TLS_PASSWORD: ${EDGE_STORE_PASS}
+    volumes:
+      - ./edge:/run/muxon-edge:ro
+  orchestrator: *edge
+```
+
+Both files must be readable by the user the services run as. Without them every edge node stays `INACTIVE`.
 
 ## systemd
 
@@ -69,7 +121,7 @@ Start:
 
 ## Container
 
-`services/muxon-edge-agent/packaging/Dockerfile` copies the `installDist` tree onto `eclipse-temurin:25-jre-noble` and runs as `muxon-edge`. Build it only from that distribution so the image matches the Gradle resolution:
+`services/muxon-edge-agent/packaging/Dockerfile` copies the `installDist` tree onto `eclipse-temurin:25-jre-noble` and adds `ip`, `nft`, and `sysctl`. Build it only from that distribution so the image matches the Gradle resolution:
 
 ```bash
 ./gradlew :services:muxon-edge-agent:installDist
@@ -77,14 +129,54 @@ docker build -f services/muxon-edge-agent/packaging/Dockerfile \
   -t muxon-edge-agent:0.1.0 services/muxon-edge-agent
 ```
 
-The container needs `CAP_NET_ADMIN` and host networking (or an equivalent network namespace) to program the appliance interfaces. Mount the keystore and truststore read-only.
+Run it with host networking, `NET_ADMIN` as the only capability, and writable network settings under `/proc/sys`:
+
+```bash
+docker run -d --name muxon-edge-agent --restart unless-stopped --network host \
+  --cap-drop ALL --cap-add NET_ADMIN --security-opt systempaths=unconfined \
+  -v /etc/muxon-edge:/etc/muxon-edge:ro -v muxon-edge-state:/var/lib/muxon-edge \
+  muxon-edge-agent:0.1.0 --port 7443 \
+  --keystore /etc/muxon-edge/server.p12 --truststore /etc/muxon-edge/clients.p12 \
+  --password "$EDGE_STORE_PASS" --state-dir /var/lib/muxon-edge \
+  --identity muxon-control-plane
+```
+
+The process is root inside the container, because Docker gives added capabilities only to root. Load the kernel modules on the host. The two certificate files must be readable by root without `CAP_DAC_OVERRIDE`, so root must own them.
 
 ## What the agent will not change
 
 - nftables tables other than `inet muxon`. The rendered script is rejected if it contains `flush ruleset` or names another table.
-- The main routing table. Each VPC gets its own VRF and table id derived from the VPC id, so two tenants can both use `10.0.0.0/24`.
+- The main routing table. Each VPC gets its own VRF, routing table, and connection-tracking zone, so two tenants can both use `10.0.0.0/24`. The public uplink is shared and belongs to no VRF.
 - Proxmox `/etc/network/interfaces`. Tenant and uplink NICs are attached by the control plane through the QEMU config.
 
 ## Edge node record
 
 `network_edge_node.capabilities` must be JSON with `providerVmId`, `providerNode`, `agentIdentity`, `publicBridge`, `attachmentMode` (`SDN_VNET`, `VLAN_TRUNK`, or `TAGGED_NIC`), `maxNics`, `maxSubnets`, and `managementEndpoint` (`host:port`). The node stays `INACTIVE` until that document is valid and a health probe reaches the agent. NIC capacity is checked again before a subnet is marked active; a retry that finds the same VNet or VLAN does not add another NIC.
+
+Two optional fields describe the public uplink: `advertisementMode` (`ON_LINK`, the default, or `STATIC_ROUTE`) and `upstreamNextHop`, the address of the upstream router. See [public pools](edge-public-pools.md). The router address is never given out as a floating IP.
+
+Example:
+
+```json
+{
+  "providerVmId": "900",
+  "providerNode": "pve1",
+  "agentIdentity": "edge-1.example.net",
+  "managementEndpoint": "10.0.0.20:7443",
+  "publicBridge": "vmbr1",
+  "attachmentMode": "SDN_VNET",
+  "maxNics": 16,
+  "maxSubnets": 14,
+  "upstreamNextHop": "203.0.113.1"
+}
+```
+
+The control plane attaches one NIC per SDN network. For bridge/VLAN subnets it uses one trunk NIC with `VLAN_TRUNK`, and one tagged NIC per subnet otherwise.
+
+## Limits
+
+- **SDN simple zones are rejected.** There the Proxmox hosts own the subnet gateway address, so traffic never reaches the edge node. Use a vlan or vxlan zone.
+- **One routing table per VPC.** Subnets may differ only in internet gateway versus NAT gateway for the same destination. Any other difference fails with a message that names the destination.
+- **A route is needed.** As in the route table API, traffic leaves the VPC only with a route to the internet or NAT gateway, also for floating IPs and load balancers.
+- **`INTERNAL` load balancers stay `PENDING`**, because Muxon does not assign private frontend addresses yet.
+- **`EDGE_DHCP` is not served.** The control plane does not send DHCP ranges to the agent, and the agent does not start a DHCP server.

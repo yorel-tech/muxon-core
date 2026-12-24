@@ -471,5 +471,9 @@ paths:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/listeners:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1listeners'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/listeners/{listenerId}:
+    $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1listeners~1{listenerId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/targets:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1targets'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/targets/{targetId}:
+    $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1targets~1{targetId}'

@@ -90,6 +90,12 @@ class UnifiedTaskPollerTest {
     verify(queue, never()).renewClaim(sync.id());
   }
 
+  @Test
+  void edgeCommandsOfVpcsAreClaimed() {
+    poller.pollAllQueues();
+    verify(queue).pollCommands(eq(EntityType.VPC), anyInt());
+  }
+
   private static CommandMessage command(String queueType) {
     return CommandMessage.builder()
         .id(UUID.randomUUID())

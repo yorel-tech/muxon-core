@@ -41,7 +41,8 @@ public record EdgeDesiredState(
     List<EdgeFloatingIp> floatingIps,
     List<EdgeNatGateway> natGateways,
     List<EdgeDhcpSubnet> dhcpSubnets,
-    List<EdgeLoadBalancer> loadBalancers) {
+    List<EdgeLoadBalancer> loadBalancers,
+    EdgeUplink uplink) {
 
   public EdgeDesiredState {
     subnets = subnets == null ? List.of() : List.copyOf(subnets);
@@ -52,7 +53,62 @@ public record EdgeDesiredState(
     loadBalancers = loadBalancers == null ? List.of() : List.copyOf(loadBalancers);
   }
 
-  /** Tenant segment attachment on the edge (interface + gateway address). */
+  /** State without uplink settings: public addresses are on-link and there is no next hop. */
+  public EdgeDesiredState(
+      UUID vpcId,
+      UUID edgeNodeId,
+      long generation,
+      String digest,
+      List<EdgeSubnetAttachment> subnets,
+      List<EdgeRoute> routes,
+      List<EdgeFloatingIp> floatingIps,
+      List<EdgeNatGateway> natGateways,
+      List<EdgeDhcpSubnet> dhcpSubnets,
+      List<EdgeLoadBalancer> loadBalancers) {
+    this(
+        vpcId,
+        edgeNodeId,
+        generation,
+        digest,
+        subnets,
+        routes,
+        floatingIps,
+        natGateways,
+        dhcpSubnets,
+        loadBalancers,
+        null);
+  }
+
+  /**
+   * How public addresses reach the edge. {@code ON_LINK} puts them on the uplink interface; {@code
+   * STATIC_ROUTE} leaves them to the upstream router. {@code nextHop} is the upstream router.
+   */
+  public record EdgeUplink(String mode, String nextHop) {}
+
+  /** The same state under another generation, with a fresh digest. */
+  public EdgeDesiredState withGeneration(long next) {
+    return new EdgeDesiredState(
+            vpcId,
+            edgeNodeId,
+            next,
+            null,
+            subnets,
+            routes,
+            floatingIps,
+            natGateways,
+            dhcpSubnets,
+            loadBalancers,
+            uplink)
+        .withDigest();
+  }
+
+  /**
+   * Tenant segment attachment on the edge (interface + gateway address).
+   *
+   * <p>{@code providerAttachment} tells the agent which interface carries the segment: an interface
+   * name, {@code mac=<address>} for a dedicated NIC, or {@code mac=<address>,vlan=<id>} for a VLAN
+   * on a trunk NIC. Null means the interface already has its Muxon name.
+   */
   public record EdgeSubnetAttachment(
       UUID subnetId, String cidr, String gatewayIp, String providerAttachment) {}
 
@@ -108,7 +164,7 @@ public record EdgeDesiredState(
       appendSorted(
           canonical,
           state.subnets.stream()
-              .map(s -> s.subnetId + "=" + s.cidr + "=" + s.gatewayIp)
+              .map(s -> s.subnetId + "=" + s.cidr + "=" + s.gatewayIp + "=" + s.providerAttachment)
               .sorted()
               .toList());
       appendSorted(
@@ -140,6 +196,9 @@ public record EdgeDesiredState(
       appendSorted(
           canonical,
           state.loadBalancers.stream().map(EdgeDesiredState::listenerDigest).sorted().toList());
+      if (state.uplink != null) {
+        canonical.append(state.uplink.mode).append('=').append(state.uplink.nextHop).append('|');
+      }
       MessageDigest sha = MessageDigest.getInstance("SHA-256");
       byte[] hash = sha.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
       return HexFormat.of().formatHex(hash);
@@ -191,6 +250,7 @@ public record EdgeDesiredState(
         floatingIps,
         natGateways,
         dhcpSubnets,
-        loadBalancers);
+        loadBalancers,
+        uplink);
   }
 }

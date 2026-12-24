@@ -71,6 +71,14 @@ public final class EdgeNodeReadiness {
     if (endpoint != null && !validEndpoint(endpoint)) {
       errors.add("managementEndpoint must be host:port");
     }
+    EdgeNodeCapabilities uplink = EdgeNodeCapabilities.parse(capabilitiesJson);
+    if (!"ON_LINK".equals(uplink.advertisementMode())
+        && !"STATIC_ROUTE".equals(uplink.advertisementMode())) {
+      errors.add("advertisementMode must be ON_LINK or STATIC_ROUTE");
+    } else if ("STATIC_ROUTE".equals(uplink.advertisementMode())
+        && uplink.upstreamNextHop() == null) {
+      errors.add("STATIC_ROUTE requires upstreamNextHop");
+    }
     if (!errors.isEmpty()) {
       return new Assessment(false, errors);
     }

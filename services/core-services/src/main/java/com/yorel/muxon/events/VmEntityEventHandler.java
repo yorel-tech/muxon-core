@@ -24,6 +24,7 @@ import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,7 +67,6 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
-            reconcileKnownAddress(vm);
           }
           log.info("VM {} created: external_id={}", event.entityId(), extId);
         });
@@ -167,7 +167,6 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
-            reconcileKnownAddress(vm);
           }
           log.info("VM {} migrated to node {}", event.entityId(), nodeId);
         });
@@ -195,7 +194,6 @@ public class VmEntityEventHandler {
             Object ips = event.payload().get("ip_addresses");
             if (ips instanceof List<?> list && !list.isEmpty()) {
               vm.setIpAddresses(list.stream().map(Object::toString).toList());
-              reconcileKnownAddress(vm);
             }
             Object hostname = event.payload().get("hostname");
             if (hostname != null) vm.setHostname(hostname.toString());
@@ -212,12 +210,18 @@ public class VmEntityEventHandler {
       log.warn("VM {} not found for entity event — skipping update", vmId);
       return;
     }
+    VmStatus status = vm.getStatus();
+    List<String> addresses = vm.getIpAddresses();
     updater.update(vm);
     vm.setUpdatedAt(Instant.now());
     vmRepository.save(vm);
+    // Floating IPs follow the VM address, and load balancers skip VMs that are not running.
+    if (vm.getStatus() != status || !Objects.equals(vm.getIpAddresses(), addresses)) {
+      reconcileEdge(vm);
+    }
   }
 
-  private void reconcileKnownAddress(VmEntity vm) {
+  private void reconcileEdge(VmEntity vm) {
     if (edgeReconcileTriggers == null || subnetRepository == null || vm.getSubnetId() == null) {
       return;
     }

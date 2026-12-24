@@ -50,4 +50,7 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
       nativeQuery = true)
   boolean existsOverlappingCidrInVpc(
       @Param("vpcId") UUID vpcId, @Param("cidr") String cidr, @Param("excludeId") UUID excludeId);
+
+  @Query("SELECT DISTINCT s.datacenter.id FROM SubnetEntity s WHERE s.vpc.id = :vpcId")
+  List<UUID> findDatacenterIdsByVpcId(@Param("vpcId") UUID vpcId);
 }

@@ -585,6 +585,17 @@ tables:
       created_at: { type: timestamptz, nullable: false }
       updated_at: { type: timestamptz, nullable: false }
 
+  edge_vpc_state:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      vpc_id: { type: uuid, nullable: false }
+      edge_node_id: { type: uuid, nullable: false, references: network_edge_node.id }
+      generation: { type: bigint, nullable: false }
+      content_digest: { type: text, nullable: true }
+      attachments: { type: jsonb, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
   network_operation:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }
