@@ -29,6 +29,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -191,6 +192,21 @@ public class AuthorizationServiceImpl implements AuthorizationService {
     }
     List<String> perms = getEffectivePermissionActionsForTenant(user, tenantId);
     return perms.stream().anyMatch(p -> matchesPermissionPattern(p, action));
+  }
+
+  @Override
+  public Set<String> getActionsForTenant(UserPrincipal user, String tenantId) {
+    List<String> tenantPerms = getEffectivePermissionActionsForTenant(user, tenantId);
+    List<String> systemPerms = getPlatformBindingActions(user, false);
+    return permissionRegistry.availableActions().stream()
+        .filter(
+            action -> {
+              boolean systemAction =
+                  permissionRegistry.scopeOf(action).orElse(null) == Permission.Scope.SYSTEM;
+              return (systemAction ? systemPerms : tenantPerms)
+                  .stream().anyMatch(p -> matchesPermissionPattern(p, action));
+            })
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   /**

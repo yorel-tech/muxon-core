@@ -30,6 +30,9 @@ public interface IdpUserRepository extends JpaRepository<IdpUserEntity, java.uti
   IdpUserEntity findByIdentityProviderIdAndExternalId(
       @Param("idpId") java.util.UUID idpId, @Param("externalId") String externalId);
 
+  /** Find idp_users with this external id, in any identity provider */
+  java.util.List<IdpUserEntity> findByExternalId(String externalId);
+
   /** Find idp_user by identity provider */
   @Query("SELECT u FROM IdpUserEntity u WHERE u.identityProviderId = :idpId")
   java.util.List<IdpUserEntity> findByIdentityProviderId(@Param("idpId") java.util.UUID idpId);

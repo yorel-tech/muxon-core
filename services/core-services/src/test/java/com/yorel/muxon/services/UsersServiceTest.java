@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,7 +31,9 @@ import com.yorel.muxon.api.enums.RoleScopeType;
 import com.yorel.muxon.api.model.RoleBindingBulkCreate;
 import com.yorel.muxon.api.model.RoleBindingCreateItem;
 import com.yorel.muxon.api.model.RoleBindingCreateItem.SubjectTypeEnum;
+import com.yorel.muxon.api.model.RoleUpdateRequest;
 import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.db.model.IdentityProviderProtocol;
@@ -43,13 +46,18 @@ import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.RoleBindingRepository;
 import com.yorel.muxon.services.model.OidcUserInfo;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /** Checks that bindings are stored in the form the user_role_bindings view reads. */
@@ -63,6 +71,7 @@ class UsersServiceTest {
   private final IdentityProviderRepository identityProviders =
       mock(IdentityProviderRepository.class);
   private final OidcUserService oidcUsers = mock(OidcUserService.class);
+  private final RoleBindingAudit audit = mock(RoleBindingAudit.class);
   private final UsersService service = new UsersService();
 
   private final IdpUserEntity user = new IdpUserEntity();
@@ -75,6 +84,7 @@ class UsersServiceTest {
     ReflectionTestUtils.setField(service, "authorizationService", authorization);
     ReflectionTestUtils.setField(service, "identityProviderRepository", identityProviders);
     ReflectionTestUtils.setField(service, "oidcUserService", oidcUsers);
+    ReflectionTestUtils.setField(service, "roleBindingAudit", audit);
     user.setId(UUID.randomUUID());
     user.setExternalId(externalId);
     when(idpUsers.findAll()).thenReturn(List.of(user));
@@ -114,6 +124,107 @@ class UsersServiceTest {
     service.addSystemUsers(request("system:admin", RoleBindingCreateItem.ScopeTypeEnum.SYSTEM));
 
     assertEquals(existing.getId(), savedBinding().getId());
+  }
+
+  @AfterEach
+  void signOut() {
+    SecurityContextHolder.clearContext();
+  }
+
+  @Test
+  void ownTenantRoleNeedsAFutureExpiryWhenTheEditionAsksForIt() {
+    signInAs(externalId);
+    when(authorization.ownTenantRolesMustExpire(externalId)).thenReturn(true);
+
+    assertThrows(IllegalArgumentException.class, () -> addTenantAdmin(null));
+    assertThrows(
+        IllegalArgumentException.class, () -> addTenantAdmin(OffsetDateTime.now().minusHours(1)));
+    verify(bindings, never()).saveAll(anyList());
+
+    addTenantAdmin(OffsetDateTime.now().plusHours(1));
+    RoleBindingEntity saved = savedBinding();
+    verify(audit).created(saved);
+  }
+
+  @Test
+  void someoneElsesTenantRoleMayBePermanent() {
+    signInAs("another-admin");
+    when(authorization.ownTenantRolesMustExpire(any())).thenReturn(true);
+
+    addTenantAdmin(null);
+
+    RoleBindingEntity saved = savedBinding();
+    verify(audit).created(saved);
+  }
+
+  @Test
+  void ownTenantRoleMayBePermanentByDefault() {
+    signInAs(externalId);
+
+    addTenantAdmin(null);
+
+    RoleBindingEntity saved = savedBinding();
+    verify(audit).created(saved);
+  }
+
+  @Test
+  void ownTenantRoleCannotBeMadePermanentByAnUpdate() {
+    UUID tenantId = UUID.randomUUID();
+    RoleBindingEntity binding = systemBinding();
+    binding.setScopeType(RoleScopeType.TENANT);
+    binding.setScopeId(tenantId);
+    signInAs(externalId);
+    when(authorization.ownTenantRolesMustExpire(externalId)).thenReturn(true);
+
+    RoleUpdateRequest update = new RoleUpdateRequest();
+    update.setRoleName("tenant:admin");
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.updateTenantUserRole(tenantId, user.getId(), update));
+    verify(bindings, never()).save(any());
+  }
+
+  @Test
+  void extendingOwnRoleRecordsThePreviousEnd() {
+    UUID tenantId = UUID.randomUUID();
+    Instant previousEnd = Instant.now().plusSeconds(300);
+    RoleBindingEntity binding = systemBinding();
+    binding.setScopeType(RoleScopeType.TENANT);
+    binding.setScopeId(tenantId);
+    binding.setExpiresAt(previousEnd);
+    RoleBindingBulkCreate request =
+        request(binding.getRoleName(), RoleBindingCreateItem.ScopeTypeEnum.TENANT);
+    OffsetDateTime newEnd = previousEnd.atOffset(ZoneOffset.UTC).plusHours(1);
+    request.getBindings().get(0).scopeId(tenantId).expiresAt(newEnd);
+
+    service.addTenantUsers(tenantId, request);
+
+    assertEquals(newEnd.toInstant(), binding.getExpiresAt());
+    verify(audit).updated(binding, binding.getRoleName(), previousEnd);
+  }
+
+  @Test
+  void removedRolesAreAudited() {
+    RoleBindingEntity binding = systemBinding();
+
+    service.deleteSystemUser(user.getId());
+
+    verify(audit).deleted(binding);
+  }
+
+  private void addTenantAdmin(OffsetDateTime expiresAt) {
+    UUID tenantId = UUID.randomUUID();
+    RoleBindingBulkCreate request =
+        request("tenant:admin", RoleBindingCreateItem.ScopeTypeEnum.TENANT);
+    request.getBindings().get(0).scopeId(tenantId).expiresAt(expiresAt);
+    service.addTenantUsers(tenantId, request);
+  }
+
+  private static void signInAs(String id) {
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            new TestingAuthenticationToken(new UserPrincipal(id, "u", List.of()), null));
   }
 
   @Test

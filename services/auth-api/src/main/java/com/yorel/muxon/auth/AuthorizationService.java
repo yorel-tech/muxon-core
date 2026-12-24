@@ -16,6 +16,7 @@
 package com.yorel.muxon.auth;
 
 import java.util.List;
+import java.util.Set;
 
 public interface AuthorizationService {
   /**
@@ -37,6 +38,23 @@ public interface AuthorizationService {
    * scoped to that tenant are considered).
    */
   boolean isAllowedForTenant(UserPrincipal user, String action, String tenantId);
+
+  /**
+   * All available actions the user's roles grant within the specified tenant. Policies outside the
+   * roles are not consulted, so this is for showing or hiding controls, not for enforcement. An
+   * edition that does not implement it reports none.
+   */
+  default Set<String> getActionsForTenant(UserPrincipal user, String tenantId) {
+    return Set.of();
+  }
+
+  /**
+   * True if this user may take a tenant role for themselves only with an expiry date. Editions that
+   * limit what a system role covers inside a tenant use it to keep such access temporary.
+   */
+  default boolean ownTenantRolesMustExpire(String externalId) {
+    return false;
+  }
 
   /** Return list of tenantIds the externalId is a member of. */
   List<String> getTenantsForExternalId(String externalId);

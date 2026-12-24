@@ -240,6 +240,10 @@ paths:
   # Capabilities
   /api/v1/me/capabilities:
     $ref: './roles_capabilities.yaml#/paths/~1me~1capabilities'
+  /api/v1/me/temporary-roles:
+    $ref: './roles_capabilities.yaml#/paths/~1me~1temporary-roles'
+  /api/v1/tenants/{tenantId}/role-changes:
+    $ref: './roles_capabilities.yaml#/paths/~1tenants~1{tenantId}~1role-changes'
 
   # System Settings
   /api/v1/system-settings:
