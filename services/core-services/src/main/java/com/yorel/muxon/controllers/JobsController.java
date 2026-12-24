@@ -24,6 +24,7 @@ import com.yorel.muxon.grpc.workflow.v1.JobQueryServiceGrpc;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsRequest;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsResponse;
+import com.yorel.muxon.services.OperationErrorText;
 import com.yorel.muxon.services.task.JobTargetNameService;
 import io.grpc.StatusRuntimeException;
 import java.util.LinkedHashMap;
@@ -60,6 +61,8 @@ public class JobsController {
   @Autowired private JobQueryServiceGrpc.JobQueryServiceBlockingStub jobQueryStub;
 
   @Autowired private JobTargetNameService jobTargetNameService;
+
+  @Autowired private OperationErrorText operationErrorText;
 
   /**
    * List jobs, optionally filtered by entity.
@@ -192,7 +195,7 @@ public class JobsController {
     dto.put("createdAt", r.getCreatedAt());
     dto.put("startedAt", emptyToNull(r.getStartedAt()));
     dto.put("completedAt", emptyToNull(r.getCompletedAt()));
-    dto.put("errorMessage", r.getErrorMessage());
+    dto.put("errorMessage", operationErrorText.forCaller(r.getErrorMessage()));
     return dto;
   }
 

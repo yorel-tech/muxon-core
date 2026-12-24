@@ -36,6 +36,7 @@ import com.yorel.muxon.db.repository.ContentLibraryDistributionRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.ContentStorageRepository;
 import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.services.OperationErrorText;
 import com.yorel.muxon.services.storage.scheduler.StorageSchedulerService;
 import com.yorel.muxon.services.task.TaskOrchestrationService;
 import com.yorel.muxon.spi.queue.CommandMessage;
@@ -107,6 +108,7 @@ public class ContentLibraryReplicateService {
   private final CommandQueue commandQueue;
   private final LibraryFileCopier fileCopier;
   private final TransactionOperations transactions;
+  private final OperationErrorText operationErrorText;
 
   /** Distributions being copied by this process, so that two requests do not write one file. */
   private final Set<UUID> copying = ConcurrentHashMap.newKeySet();
@@ -125,7 +127,8 @@ public class ContentLibraryReplicateService {
       StorageSchedulerService storageSchedulerService,
       CommandQueue commandQueue,
       LibraryFileCopier fileCopier,
-      TransactionOperations transactions) {
+      TransactionOperations transactions,
+      OperationErrorText operationErrorText) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.contentItemRepository = contentItemRepository;
     this.contentLibraryDistributionRepository = contentLibraryDistributionRepository;
@@ -140,6 +143,7 @@ public class ContentLibraryReplicateService {
     this.commandQueue = commandQueue;
     this.fileCopier = fileCopier;
     this.transactions = transactions;
+    this.operationErrorText = operationErrorText;
   }
 
   @Transactional
@@ -386,6 +390,10 @@ public class ContentLibraryReplicateService {
           e.getMessage(),
           e);
       transactions.executeWithoutResult(tx -> failCopy(copy, e.getMessage()));
+      String shown = operationErrorText.forCaller(e.getMessage());
+      if (!Objects.equals(shown, e.getMessage())) {
+        throw new IllegalStateException(shown, e);
+      }
       if (e instanceof RuntimeException re) {
         throw re;
       }

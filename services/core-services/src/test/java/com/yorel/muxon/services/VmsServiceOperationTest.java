@@ -77,7 +77,8 @@ class VmsServiceOperationTest {
     ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
     ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
     ReflectionTestUtils.setField(service, "nodeRepository", nodes);
-    ReflectionTestUtils.setField(service, "authorizationService", authorization);
+    ReflectionTestUtils.setField(
+        service, "infrastructureAccess", new InfrastructureAccess(authorization));
     vm.setId(UUID.randomUUID());
     vm.setTenantDatacenterGrantId(UUID.randomUUID());
     vm.setStatus(VmStatus.ACTIVE);

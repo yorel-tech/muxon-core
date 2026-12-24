@@ -42,7 +42,6 @@ import com.yorel.muxon.api.model.VmUpdateRequest;
 import com.yorel.muxon.api.util.LinkUtil;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
-import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EntityNotFoundException;
@@ -140,6 +139,8 @@ public class VmsService {
 
   @Autowired private VmRepository vmRepository;
   @Autowired private VmRelatedDataService vmRelatedDataService;
+  @Autowired private InfrastructureAccess infrastructureAccess;
+  @Autowired private OperationErrorText operationErrorText;
   @Autowired private ComputeProfileService computeProfileService;
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   @Autowired private TenantQuotaService tenantQuotaService;
@@ -470,7 +471,7 @@ public class VmsService {
       // entityPage = vmRepository.findByStatus(...);
     }
 
-    boolean showsInfrastructure = mayReadInfrastructure();
+    boolean showsInfrastructure = infrastructureAccess.isAllowed();
     List<Vm> vms =
         entityPage.getContent().stream()
             .map(entity -> mapEntityToApi(entity, showsInfrastructure))
@@ -516,7 +517,7 @@ public class VmsService {
   }
 
   private Vm withRelatedData(VmEntity entity) {
-    Vm vm = mapEntityToApi(entity, mayReadInfrastructure());
+    Vm vm = mapEntityToApi(entity, infrastructureAccess.isAllowed());
     vmRelatedDataService.addTo(List.of(vm));
     return vm;
   }
@@ -904,7 +905,9 @@ public class VmsService {
             pollCount,
             msg);
         throw new IllegalStateException(
-            msg != null && !msg.isBlank() ? msg : "Console resolution failed");
+            msg != null && !msg.isBlank()
+                ? operationErrorText.forCaller(msg)
+                : "Console resolution failed");
       }
       try {
         Thread.sleep(200);
@@ -1050,18 +1053,6 @@ public class VmsService {
     Sort.Direction direction =
         "asc".equalsIgnoreCase(order) ? Sort.Direction.ASC : Sort.Direction.DESC;
     return Sort.by(direction, property);
-  }
-
-  /**
-   * Whether the caller may see where a VM runs. {@code node:read} is a system action, so a role in
-   * a tenant never grants it.
-   */
-  private boolean mayReadInfrastructure() {
-    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-    return authentication != null
-        && authentication.getPrincipal() instanceof UserPrincipal user
-        && authorizationService.isAllowed(
-            user, Permission.NODE_READ.getAction(), Scope.SYSTEM, null);
   }
 
   private Vm mapEntityToApi(VmEntity entity, boolean showsInfrastructure) {
