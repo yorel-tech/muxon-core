@@ -18,6 +18,7 @@ package com.yorel.muxon.orch.worker;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
+import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.TaskRouter;
 import java.util.List;
 import org.slf4j.Logger;
@@ -51,6 +52,7 @@ public class UnifiedTaskPoller {
 
   @Autowired private CommandQueue commandQueue;
   @Autowired private TaskRouter taskRouter;
+  @Autowired private ClaimedCommands claimedCommands;
 
   @Scheduled(fixedDelayString = "${muxon.worker.poll-delay-ms:5000}")
   public void pollAllQueues() {
@@ -65,11 +67,12 @@ public class UnifiedTaskPoller {
         if (log.isDebugEnabled()) {
           log.debug("Worker claimed {} {} command(s)", commands.size(), type);
         }
+        commands.forEach(cmd -> claimedCommands.add(cmd.id()));
         for (CommandMessage cmd : commands) {
-          try {
-            taskRouter.route(cmd);
-          } catch (Exception e) {
-            log.error("Task execution failed for command {}: {}", cmd.id(), e.getMessage(), e);
+          if (ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE.equals(cmd.queueType())) {
+            claimedCommands.runUpload(cmd.id(), () -> taskRouter.route(cmd));
+          } else {
+            claimedCommands.run(cmd.id(), () -> taskRouter.route(cmd));
           }
         }
       }

@@ -80,7 +80,8 @@ class ProxmoxTlsTest {
             var session = uploader.authenticate(endpoint, credentials);
             Path file = Files.createTempFile("muxon", ".iso");
             try {
-              uploader.upload(endpoint, session, "pve", "local", "iso", "a.iso", file, "iso");
+              uploader.upload(
+                  endpoint, session, "pve", "local", "iso", "a.iso", file, "iso", sent -> {});
             } finally {
               Files.delete(file);
             }

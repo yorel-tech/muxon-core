@@ -26,7 +26,7 @@ import org.testcontainers.utility.DockerImageName;
  * A database for the storage tests, which run Core's Spring context inside the test JVM. Flyway
  * migrates it when the context starts. All the classes share one container and one context.
  */
-abstract class StorageIntegrationTestBase {
+public abstract class StorageIntegrationTestBase {
 
   private static PostgreSQLContainer<?> postgres;
 

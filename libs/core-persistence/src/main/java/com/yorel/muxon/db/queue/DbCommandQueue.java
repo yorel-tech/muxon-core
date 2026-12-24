@@ -105,6 +105,12 @@ public class DbCommandQueue implements CommandQueue {
   }
 
   @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void renewClaim(UUID commandId) {
+    repository.renewClaim(commandId, Instant.now());
+  }
+
+  @Override
   @Transactional(readOnly = true)
   public int getStalledCount(int staleThresholdMinutes) {
     Instant cutoff = Instant.now().minusSeconds(staleThresholdMinutes * 60L);

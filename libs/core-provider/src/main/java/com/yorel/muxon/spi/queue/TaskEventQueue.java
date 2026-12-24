@@ -61,5 +61,17 @@ public interface TaskEventQueue {
     String COMPLETED = "task.completed";
     String FAILED = "task.failed";
     String HEARTBEAT = "task.heartbeat";
+    String CANCELLED = "task.cancelled";
+  }
+
+  /** Keys the orchestrator reads from a task event payload. */
+  interface PayloadKeys {
+    String JOB_ID = "jobId";
+    String ERROR_MESSAGE = "errorMessage";
+    String PROGRESS_PERCENTAGE = "progressPercentage";
+    String CURRENT_STEP = "currentStep";
+
+    /** The job result as a JSON string. */
+    String RESULT = "result";
   }
 }
