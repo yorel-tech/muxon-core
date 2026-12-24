@@ -16,8 +16,10 @@
 package com.yorel.muxon.worker.executors;
 
 import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.customization.ScriptFetcher;
 import com.yorel.muxon.customization.iso.SeedIsoBuilder;
+import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.customization.model.LinuxCustomizationSpec;
 import com.yorel.muxon.customization.model.VmCustomizationSpec;
 import com.yorel.muxon.customization.model.WindowsCustomizationSpec;
@@ -70,8 +72,13 @@ import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
 import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
 import com.yorel.muxon.spi.queue.VmQueueCommands;
 import com.yorel.muxon.worker.support.ContentItemResolution;
+import com.yorel.muxon.worker.support.GuestSecrets;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -85,6 +92,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -238,7 +247,14 @@ public class VmTaskExecutor {
     String sourceImagePath = null;
     String sourceImageResolution = "none";
     List<IsoAttachment> isoAttachments = new ArrayList<>();
+    InstallSpec install = null;
+    IsoAttachment installIso = null;
     try {
+      install = readInstall(vm);
+      if (install != null && install.isoItemId() != null) {
+        installIso = isoAttachment(install.isoItemId());
+      }
+
       // Prefer sourceImagePath from payload (passed by gRPC request)
       Object payloadPath = entry.payload() != null ? entry.payload().get("sourceImagePath") : null;
       if (payloadPath != null && !payloadPath.toString().isBlank()) {
@@ -265,13 +281,7 @@ public class VmTaskExecutor {
       if (rawIsos instanceof List<?> list) {
         for (Object o : list) {
           if (o == null) continue;
-          UUID isoId = UUID.fromString(o.toString());
-          ContentItemEntity isoItem =
-              contentItemRepository
-                  .findById(isoId)
-                  .orElseThrow(() -> new IllegalStateException("ISO not found: " + isoId));
-          ContentItemResolution.assertAvailableIso(isoItem);
-          isoAttachments.add(ContentItemResolution.toIsoAttachment(isoItem));
+          isoAttachments.add(isoAttachment(UUID.fromString(o.toString())));
         }
       }
     } catch (Exception e) {
@@ -288,17 +298,29 @@ public class VmTaskExecutor {
     // ── Guest customization seed ────────────────────────────────────────────
     CustomizationSeed customizationSeed = null;
     VmCustomizationSpec customizationSpec = null;
+    InstallSpec.AnswerFile answerFile = install == null ? null : install.answerFile();
+    Path seedPath = Path.of(seedStoragePath, vmId.toString() + ".iso");
     try {
-      Object rawCust = entry.payload() != null ? entry.payload().get("customizationJson") : null;
-      if (rawCust != null && !rawCust.toString().isBlank()) {
-        customizationSpec = objectMapper.readValue(rawCust.toString(), VmCustomizationSpec.class);
+      if (answerFile != null) {
+        String label = answerFile.format().volumeLabel();
+        seedIsoBuilder.build(
+            Map.of(answerFile.format().fileName(), EncryptionUtil.decrypt(answerFile.content())),
+            label,
+            seedPath);
+        customizationSeed =
+            new CustomizationSeed(seedPath.toAbsolutePath().toString(), label, "linux");
+        log.info("Answer disk built for VM {}: {}", vmId, seedPath);
+      } else if (vm.getCustomization() != null && !vm.getCustomization().isBlank()) {
+        // Read from the VM row, where the secrets are encrypted, rather than from the job.
+        customizationSpec =
+            objectMapper.readValue(vm.getCustomization(), VmCustomizationSpec.class);
+        GuestSecrets.decrypt(customizationSpec);
         // Resolve script content items from content library
         resolveScripts(customizationSpec);
         // Render + build the seed ISO
         CustomizationRenderer renderer = CustomizationRendererFactory.forSpec(customizationSpec);
         Map<String, String> seedFiles =
             renderer.render(vmId.toString(), vm.getName(), customizationSpec);
-        Path seedPath = Path.of(seedStoragePath, vmId.toString() + ".iso");
         seedIsoBuilder.build(seedFiles, renderer.volumeLabel(), seedPath);
         customizationSeed =
             new CustomizationSeed(
@@ -350,6 +372,7 @@ public class VmTaskExecutor {
             .correlationId(requestId)
             .sourceImagePath(sourceImagePath)
             .isoAttachments(isoAttachments)
+            .installIso(installIso)
             .customizationSeed(customizationSeed)
             .enableGuestAgent(customizationSeed != null)
             .subnetId(requestSubnetId)
@@ -430,6 +453,9 @@ public class VmTaskExecutor {
                 entityEventQueue,
                 objectMapper,
                 customizationScheduler);
+        if (answerFile != null) {
+          monitor.installing(GuestCustomizationMonitor.INSTALL_TIMEOUT);
+        }
         monitor.start();
       }
 
@@ -444,8 +470,83 @@ public class VmTaskExecutor {
           vmId,
           entry.id(),
           Map.of("error_code", "PROVIDER_ERROR", "message", errorMsg));
+      if (customizationSeed != null) {
+        deleteLocalSeed(Path.of(customizationSeed.isoPath()));
+      }
       failTask(entry, errorMsg);
     }
+  }
+
+  private InstallSpec readInstall(VmEntity vm) {
+    String json = vm.getInstall();
+    return json == null || json.isBlank() ? null : objectMapper.readValue(json, InstallSpec.class);
+  }
+
+  private IsoAttachment isoAttachment(UUID isoId) {
+    ContentItemEntity item =
+        contentItemRepository
+            .findById(isoId)
+            .orElseThrow(() -> new IllegalStateException("ISO not found: " + isoId));
+    ContentItemResolution.assertAvailableIso(item);
+    return ContentItemResolution.toIsoAttachment(item);
+  }
+
+  private void deleteLocalSeed(Path seed) {
+    try {
+      Files.deleteIfExists(seed);
+    } catch (IOException e) {
+      log.warn("Failed to delete seed ISO {}: {}", seed, e.getMessage());
+    }
+  }
+
+  /**
+   * Monitors live in memory. Without this, a restart would leave a seed or answer disk, which can
+   * hold passwords, attached to its VM.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void resumeCustomizationMonitors() {
+    for (VmEntity vm : vmRepository.findByCustomizationSeedPathIsNotNullAndExternalIdIsNotNull()) {
+      try {
+        resumeMonitor(vm);
+      } catch (RuntimeException e) {
+        log.warn("Could not resume monitoring VM {}: {}", vm.getId(), e.getMessage());
+      }
+    }
+  }
+
+  private void resumeMonitor(VmEntity vm) {
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElse(null);
+    if (provider == null) {
+      log.warn("No provider to resume monitoring VM {}", vm.getId());
+      return;
+    }
+    InstallSpec install = readInstall(vm);
+    VmCustomizationSpec spec =
+        vm.getCustomization() == null
+            ? null
+            : objectMapper.readValue(vm.getCustomization(), VmCustomizationSpec.class);
+    String hostname = spec == null ? null : spec.getHostname();
+    GuestCustomizationMonitor monitor =
+        new GuestCustomizationMonitor(
+            vm.getId(),
+            vm.getExternalId(),
+            vm.getCustomizationSeedPath(),
+            hostname == null || hostname.isBlank() ? vm.getName() : hostname,
+            spec != null && "windows".equalsIgnoreCase(spec.getOsFamily()),
+            provider,
+            entityEventQueue,
+            objectMapper,
+            customizationScheduler);
+    if (install != null && install.answerFile() != null) {
+      Duration left =
+          GuestCustomizationMonitor.INSTALL_TIMEOUT.minus(
+              Duration.between(vm.getCreatedAt(), Instant.now()));
+      monitor.installing(left.isNegative() ? Duration.ofMinutes(1) : left);
+    }
+    monitor.start();
   }
 
   // ── VM Start ──────────────────────────────────────────────────────────────

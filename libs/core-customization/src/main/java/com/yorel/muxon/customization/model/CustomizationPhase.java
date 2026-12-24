@@ -33,5 +33,7 @@ public enum CustomizationPhase {
   /** All stages done; IP/hostname confirmed and stored; seed ISO cleaned up. */
   COMPLETE,
   /** Timeout exceeded or guest-reported error. */
-  FAILED
+  FAILED,
+  /** An install from ISO that the guest agent did not confirm in time. The VM keeps running. */
+  UNCONFIRMED
 }

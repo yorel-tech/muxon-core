@@ -30,6 +30,9 @@ import org.springframework.data.repository.query.Param;
 /** Repository for VM entity operations */
 public interface VmRepository extends JpaRepository<VmEntity, UUID> {
 
+  /** VMs that still have a seed or answer disk, so their first boot or install is unfinished. */
+  List<VmEntity> findByCustomizationSeedPathIsNotNullAndExternalIdIsNotNull();
+
   @Query(
       "SELECT v FROM VmEntity v WHERE v.tenantDatacenterGrantId IN "
           + "(SELECT g.id FROM TenantDatacenterGrantEntity g WHERE g.tenant.id = :tenantId)")

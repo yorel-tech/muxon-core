@@ -34,7 +34,10 @@ message CreateVMRequest {
   string source_image_path          = 4;   // optional: provider-relative path of template
   repeated string iso_content_ids   = 5;   // optional: list of ISO content item UUIDs
   string correlation_id             = 6;
-  string customization_json         = 7;   // optional: serialised VmCustomizationSpec JSON (secrets encrypted at rest)
+  // Was customization_json. The worker reads the encrypted settings from the VM row, so that
+  // secrets are not copied into job payloads.
+  reserved 7;
+  reserved "customization_json";
 }
 
 message DeleteVMRequest {

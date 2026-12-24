@@ -441,6 +441,7 @@ components:
         - IN_PROGRESS
         - COMPLETE
         - FAILED
+        - UNCONFIRMED
       description: >
         NONE: no customization configured.
         PENDING: ISO not yet built.
@@ -449,6 +450,7 @@ components:
         IN_PROGRESS: QEMU guest agent online; cloud-init or sysprep running.
         COMPLETE: all stages done; IP/hostname confirmed; seed cleaned up.
         FAILED: timeout or guest-reported error.
+        UNCONFIRMED: an install from ISO that the guest agent did not confirm; the VM keeps running.
 
     CustomizationStatus:
       type: object
@@ -537,6 +539,15 @@ components:
                 type: string
                 format: uuid
               description: Content library ISO items attached to this VM.
+            install_iso_content_item_id:
+              type: string
+              format: uuid
+              nullable: true
+              description: ISO the VM installs from, until it is detached.
+            answer_file_format:
+              type: string
+              nullable: true
+              description: Format of the answer file given at creation. The file is never returned.
             tags:
               type: array
               items:
@@ -595,6 +606,15 @@ components:
             type: string
             format: uuid
           description: Optional ISO content items to attach at creation.
+        install_iso_content_item_id:
+          type: string
+          format: uuid
+          description: >
+            ISO to install the operating system from. The VM gets an empty disk and boots the ISO
+            until something is installed. Cannot be combined with content_item_id.
+        answer_file:
+          $ref: '#/components/schemas/AnswerFile'
+          nullable: true
         metadata:
           $ref: './commons.yaml#/components/schemas/Metadata'
         tags:
@@ -608,6 +628,26 @@ components:
           description: >
             Guest customization to apply at first boot. Merged over template defaults.
             Secrets (passwords) are write-only: accepted over TLS, encrypted at rest, never returned.
+
+    AnswerFile:
+      type: object
+      description: >
+        Answer file for an unattended install. Requires install_iso_content_item_id and cannot be
+        combined with customization. Write-only; encrypted at rest.
+      required:
+        - format
+        - content
+      properties:
+        format:
+          type: string
+          enum: [proxmox, kickstart]
+          description: >
+            proxmox: answer.toml on a disk labelled proxmox-ais. kickstart: ks.cfg on a disk
+            labelled OEMDRV.
+        content:
+          type: string
+          minLength: 1
+          maxLength: 262144
 
     VmUpdateRequest:
       type: object
@@ -760,7 +800,9 @@ components:
       properties:
         device_name:
           type: string
-          description: Guest device to detach (e.g. sdc).
+          description: >
+            Guest device to detach (e.g. sdc, or sata0 on Proxmox). "install" detaches the install
+            ISO.
 
     VmPublishTemplateRequest:
       type: object

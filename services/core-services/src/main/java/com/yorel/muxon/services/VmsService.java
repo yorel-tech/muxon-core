@@ -46,6 +46,7 @@ import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.config.MuxonConsoleProperties;
+import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.ConsoleSessionConsoleType;
 import com.yorel.muxon.db.model.ConsoleSessionEntity;
 import com.yorel.muxon.db.model.ConsoleSessionStatus;
@@ -106,6 +107,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -201,8 +203,10 @@ public class VmsService {
             .findByIdAndTenant_Id(request.getTenantDatacenterGrantId(), tenantId)
             .orElseThrow(() -> new EntityNotFoundException("Tenant datacenter grant not found"));
 
+    InstallSpec install = InstallRequests.from(request);
     boolean usesCl =
         request.getContentItemId() != null
+            || install != null
             || (request.getIsoContentItemIds() != null
                 && !request.getIsoContentItemIds().isEmpty());
     if (log.isDebugEnabled()) {
@@ -242,19 +246,12 @@ public class VmsService {
     List<UUID> isoIds = request.getIsoContentItemIds();
     if (isoIds != null) {
       for (UUID isoId : isoIds) {
-        ContentItemEntity iso =
-            contentItemRepository
-                .findById(isoId)
-                .orElseThrow(() -> new EntityNotFoundException("Content item not found: " + isoId));
-        assertContentItemReadableByTenant(tenantId, iso);
-        if (!"iso".equalsIgnoreCase(iso.getContentType())) {
-          throw new IllegalArgumentException("iso_content_item_ids must reference iso items");
-        }
-        if (!"available".equalsIgnoreCase(iso.getContentStatus())) {
-          throw new IllegalArgumentException(
-              "ISO content item must be available in the content store before VM create");
-        }
+        requireAvailableIso(tenantId, isoId, "iso_content_item_ids");
       }
+    }
+
+    if (install != null) {
+      requireAvailableIso(tenantId, install.isoItemId(), "install_iso_content_item_id");
     }
 
     List<NicSpec> nics =
@@ -295,6 +292,13 @@ public class VmsService {
       vm.setAttachedIsoItemIds(new ArrayList<>(new LinkedHashSet<>(isoIds)));
     }
 
+    if (install != null) {
+      vm.setInstall(objectMapper.writeValueAsString(install));
+      if (install.answerFile() != null) {
+        vm.setCustomizationStatus(pendingCustomizationStatus());
+      }
+    }
+
     // Validate + deep-merge the customization spec
     if (request.getCustomization() != null) {
       validateCustomizationSpec(request.getCustomization(), tpl);
@@ -325,11 +329,7 @@ public class VmsService {
             vm.getId(),
             customizationSecretService.redactForLog(rawJson));
         vm.setCustomization(encryptedJson);
-        // Initial status = PENDING
-        var initStatus = new com.yorel.muxon.customization.model.CustomizationStatus();
-        initStatus.setPhase(com.yorel.muxon.customization.model.CustomizationPhase.PENDING);
-        initStatus.setStartedAt(java.time.Instant.now());
-        vm.setCustomizationStatus(objectMapper.writeValueAsString(initStatus));
+        vm.setCustomizationStatus(pendingCustomizationStatus());
       } catch (Exception e) {
         throw new IllegalStateException("Failed to serialize customization spec", e);
       }
@@ -993,6 +993,15 @@ public class VmsService {
   public VmOperationResponse detachVmIso(UUID tenantId, UUID vmId, VmIsoDetachRequest request) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
     String deviceName = request.getDeviceName();
+    InstallSpec install = readInstall(vm);
+    if ("install".equals(deviceName)) {
+      if (install == null || install.isoItemId() == null) {
+        throw new IllegalArgumentException("This VM has no install ISO attached");
+      }
+      vm.setInstall(objectMapper.writeValueAsString(new InstallSpec(null, install.answerFile())));
+      vm.setUpdatedAt(Instant.now());
+      vmRepository.save(vm);
+    }
     UUID toRemove = findAttachedIsoIdByDeviceName(vm, deviceName);
     if (toRemove != null) {
       List<UUID> attached = vm.getAttachedIsoItemIds();
@@ -1108,6 +1117,13 @@ public class VmsService {
     if (entity.getAttachedIsoItemIds() != null && !entity.getAttachedIsoItemIds().isEmpty()) {
       vm.setAttachedIsoItemIds(new ArrayList<>(entity.getAttachedIsoItemIds()));
     }
+    InstallSpec install = readInstall(entity);
+    if (install != null) {
+      vm.setInstallIsoContentItemId(install.isoItemId());
+      if (install.answerFile() != null) {
+        vm.setAnswerFileFormat(install.answerFile().format().name().toLowerCase(Locale.ROOT));
+      }
+    }
     vm.setIpAddresses(entity.getIpAddresses());
     vm.setHostname(entity.getHostname());
     // Note: resourceUsage is stored as JSON string in entity, would need proper deserialization
@@ -1214,10 +1230,6 @@ public class VmsService {
     if (request.getIsoContentItemIds() != null) {
       request.getIsoContentItemIds().forEach(id -> b.addIsoContentIds(id.toString()));
     }
-    // Propagate decrypted customization JSON to the worker (never logged at DEBUG).
-    if (vm.getCustomization() != null && !vm.getCustomization().isBlank()) {
-      b.setCustomizationJson(customizationSecretService.decryptSecrets(vm.getCustomization()));
-    }
     return b.build();
   }
 
@@ -1228,6 +1240,34 @@ public class VmsService {
    * index) - request spec can override by increasing resources (never decrease below template
    * minimums)
    */
+  private void requireAvailableIso(UUID tenantId, UUID isoId, String field) {
+    ContentItemEntity iso =
+        contentItemRepository
+            .findById(isoId)
+            .orElseThrow(() -> new EntityNotFoundException("Content item not found: " + isoId));
+    assertContentItemReadableByTenant(tenantId, iso);
+    if (!"iso".equalsIgnoreCase(iso.getContentType())) {
+      throw new IllegalArgumentException(field + " must reference an iso item");
+    }
+    if (!"available".equalsIgnoreCase(iso.getContentStatus())) {
+      throw new IllegalArgumentException(
+          "ISO content item must be available in the content store before VM create");
+    }
+  }
+
+  private String pendingCustomizationStatus() {
+    var status = new com.yorel.muxon.customization.model.CustomizationStatus();
+    status.setPhase(com.yorel.muxon.customization.model.CustomizationPhase.PENDING);
+    status.setStartedAt(Instant.now());
+    return objectMapper.writeValueAsString(status);
+  }
+
+  private InstallSpec readInstall(VmEntity vm) {
+    return vm.getInstall() == null
+        ? null
+        : objectMapper.readValue(vm.getInstall(), InstallSpec.class);
+  }
+
   /** The quota check and the provider both rely on a VM's size being known. */
   private static void requireComputeSize(VmSpec spec) {
     ComputeSpec compute = spec != null ? spec.getCompute() : null;

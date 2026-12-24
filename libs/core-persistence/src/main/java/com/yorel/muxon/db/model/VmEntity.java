@@ -111,6 +111,11 @@ public class VmEntity {
   @Column(name = "customization_seed_path", nullable = true, length = 1024)
   private String customizationSeedPath;
 
+  // Install from ISO; answer file content is encrypted
+  @Column(name = "install", nullable = true, columnDefinition = "JSONB")
+  @JdbcTypeCode(SqlTypes.JSON)
+  private String install;
+
   // Resource tracking
   @Column(name = "resource_usage", nullable = true, columnDefinition = "JSONB")
   @JdbcTypeCode(SqlTypes.JSON)
@@ -329,6 +334,14 @@ public class VmEntity {
 
   public void setCustomizationStatus(String customizationStatus) {
     this.customizationStatus = customizationStatus;
+  }
+
+  public String getInstall() {
+    return install;
+  }
+
+  public void setInstall(String install) {
+    this.install = install;
   }
 
   public String getCustomizationSeedPath() {

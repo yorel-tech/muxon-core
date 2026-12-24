@@ -188,7 +188,7 @@ public class VmEntityEventHandler {
               event.payload().containsKey("customizationPhase")
                   ? event.payload().get("customizationPhase").toString()
                   : null;
-          if ("COMPLETE".equals(phase) || "FAILED".equals(phase)) {
+          if ("COMPLETE".equals(phase) || "FAILED".equals(phase) || "UNCONFIRMED".equals(phase)) {
             vm.setCustomizationSeedPath(null);
           }
           if ("COMPLETE".equals(phase)) {

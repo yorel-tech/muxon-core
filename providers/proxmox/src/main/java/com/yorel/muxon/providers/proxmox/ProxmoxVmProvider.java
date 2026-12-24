@@ -130,6 +130,7 @@ public class ProxmoxVmProvider implements VmProvider {
 
     return CompletableFuture.supplyAsync(
         () -> {
+          String uploadedSeedNode = null;
           try {
             ProxmoxProviderContext context = (ProxmoxProviderContext) request.providerContext();
             Proxmox client = getOrCreateClient(context);
@@ -151,6 +152,7 @@ public class ProxmoxVmProvider implements VmProvider {
                   nodeName,
                   Path.of(request.customizationSeed().isoPath()),
                   ProxmoxFirstBoot.seedFileName(request.vmId()));
+              uploadedSeedNode = nodeName;
             }
 
             logger.info(
@@ -210,6 +212,10 @@ public class ProxmoxVmProvider implements VmProvider {
             return VmCreationResult.success(vmIdStr, vmInfo);
 
           } catch (Exception e) {
+            if (uploadedSeedNode != null) {
+              // It can hold passwords, and no later step would remove it.
+              deleteUploadedSeed(request, uploadedSeedNode);
+            }
             logger.error(
                 "Failed to create VM {} on Proxmox provider {}: {}",
                 request.vmId(),
@@ -231,6 +237,16 @@ public class ProxmoxVmProvider implements VmProvider {
                     .build());
           }
         });
+  }
+
+  private void deleteUploadedSeed(VmCreationRequest request, String node) {
+    try {
+      ProxmoxProviderContext context = (ProxmoxProviderContext) request.providerContext();
+      ProxmoxFirstBoot.connect(context.getClusterEndpoint(), context.getCredentials())
+          .deleteSeed(node, ProxmoxFirstBoot.seedFileName(request.vmId()));
+    } catch (RuntimeException e) {
+      logger.warn("Failed to delete the seed of VM {}: {}", request.vmId(), e.getMessage());
+    }
   }
 
   @Override
@@ -640,7 +656,9 @@ public class ProxmoxVmProvider implements VmProvider {
             .cores(size.cpus())
             .ostype("l26")
             .onboot(true)
-            .boot("order=scsi0;net0")
+            // Disk first: an empty disk falls through to the install ISO, and once installed it
+            // boots, so the installer does not run again.
+            .boot(request.installIso() == null ? "order=scsi0;net0" : "order=scsi0;ide0;net0")
             // The default LSI controller has no driver in current cloud images.
             .scsihw("virtio-scsi-pci")
             .scsi(0, diskConfig);
@@ -678,17 +696,24 @@ public class ProxmoxVmProvider implements VmProvider {
       builder = builder.ide(2, seed + ",media=cdrom");
     }
 
-    // User ISOs — attach starting at ide3
+    if (request.installIso() != null) {
+      builder = builder.ide(0, isoDevice(request.installIso().isoPath()));
+    }
+
+    // Other ISOs go on SATA, which has room for six.
     List<IsoAttachment> isos = request.isoAttachments();
-    if (isos != null && !isos.isEmpty()) {
-      for (int i = 0; i < isos.size(); i++) {
-        IsoAttachment iso = isos.get(i);
-        String p = iso.isoPath() != null ? iso.isoPath() : "";
-        builder =
-            builder.ide(3 + i, p.isEmpty() ? "none,media=cdrom" : "file=" + p + ",media=cdrom");
-      }
+    if (isos.size() > ProxmoxCdromSlots.SATA_SLOTS) {
+      throw new IllegalArgumentException(
+          "At most " + ProxmoxCdromSlots.SATA_SLOTS + " ISOs can be attached to a VM");
+    }
+    for (int i = 0; i < isos.size(); i++) {
+      builder = builder.sata(i, isoDevice(isos.get(i).isoPath()));
     }
     return builder.build();
+  }
+
+  private static String isoDevice(String providerRelativePath) {
+    return ProxmoxCdromSlots.isoVolumeId(providerRelativePath) + ",media=cdrom";
   }
 
   /**
@@ -937,16 +962,47 @@ public class ProxmoxVmProvider implements VmProvider {
 
   @Override
   public CompletableFuture<VmOperationResult> attachIso(VmIsoAttachProviderRequest request) {
-    logger.warn("attachIso not implemented for Proxmox provider");
-    return CompletableFuture.completedFuture(
-        VmOperationResult.failure("ISO attach is not implemented for Proxmox"));
+    return isoOperation(
+        "attach",
+        request.externalVmId(),
+        (slots, node, vmid) ->
+            slots.attach(node, vmid, ProxmoxCdromSlots.isoVolumeId(request.isoPath())));
   }
 
   @Override
   public CompletableFuture<VmOperationResult> detachIso(VmIsoDetachProviderRequest request) {
-    logger.warn("detachIso not implemented for Proxmox provider");
-    return CompletableFuture.completedFuture(
-        VmOperationResult.failure("ISO detach is not implemented for Proxmox"));
+    return isoOperation(
+        "detach",
+        request.externalVmId(),
+        (slots, node, vmid) -> slots.detach(node, vmid, request.deviceName()));
+  }
+
+  private interface IsoChange {
+    void apply(ProxmoxCdromSlots slots, String node, int vmid);
+  }
+
+  private CompletableFuture<VmOperationResult> isoOperation(
+      String verb, String externalVmId, IsoChange change) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
+            if (providerOpt.isEmpty()) return VmOperationResult.failure("Provider not found");
+            ProxmoxProviderContext ctx =
+                new ProxmoxProviderContext(providerOpt.get(), "pve-node-01", "1", "local-lvm");
+            String node = findVmNode(getOrCreateClient(ctx), externalVmId);
+            if (node == null) return VmOperationResult.failure("VM not found");
+            change.apply(
+                ProxmoxCdromSlots.connect(ctx.getClusterEndpoint(), ctx.getCredentials()),
+                node,
+                Integer.parseInt(externalVmId));
+            return new VmOperationResult(
+                VmOperationResult.ResultType.SUCCESS, null, "ISO " + verb + "ed", null);
+          } catch (Exception e) {
+            logger.warn("ISO {} failed on VM {}: {}", verb, externalVmId, e.getMessage());
+            return VmOperationResult.failure("ISO " + verb + " failed: " + e.getMessage());
+          }
+        });
   }
 
   @Override
