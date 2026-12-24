@@ -495,4 +495,7 @@ main() {
   print_first_login
 }
 
-main "$@"
+# muxon.sh sources this file for its helpers.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

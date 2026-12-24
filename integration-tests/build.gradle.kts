@@ -29,8 +29,8 @@ dependencies {
 }
 
 tasks.test {
-    // Needs a Proxmox server; see proxmoxTest.
-    useJUnitPlatform { excludeTags("proxmox") }
+    // proxmox needs a Proxmox server, compose needs Docker with Compose; each has its own task.
+    useJUnitPlatform { excludeTags("proxmox", "compose") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
 }
@@ -47,5 +47,19 @@ tasks.register<Test>("proxmoxTest") {
         excludeEngines("junit-platform-suite")
     }
     // The server is not an input Gradle knows about.
+    outputs.upToDateWhen { false }
+}
+
+// Backs up and restores a Compose install on the local Docker.
+tasks.register<Test>("composeTest") {
+    description = "Runs the backup and restore tests against Docker Compose."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("compose")
+        excludeEngines("junit-platform-suite")
+    }
+    // Docker and the scripts are not inputs Gradle knows about.
     outputs.upToDateWhen { false }
 }

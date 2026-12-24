@@ -6,6 +6,15 @@ plugins {
 dependencies {
     implementation(project(":libs:core-initializer"))
     implementation(libs.spring.boot.starter.web)
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    // The tests run the Compose kit's scripts.
+    inputs.files(rootProject.file("muxon.sh"), rootProject.file("install.sh"))
 }
 
 tasks.jar {
