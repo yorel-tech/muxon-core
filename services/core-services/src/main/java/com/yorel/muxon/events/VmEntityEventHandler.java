@@ -17,12 +17,14 @@ package com.yorel.muxon.events;
 
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
+import com.yorel.muxon.services.VmDevices;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -218,6 +220,41 @@ public class VmEntityEventHandler {
                     vm.setAttachedIsoItemIds(remaining.isEmpty() ? null : remaining);
                   });
           log.info("ISO on {} detached from VM {}", deviceName, event.entityId());
+        });
+  }
+
+  @Transactional
+  public void onDeviceChanged(EntityEventMessage event) {
+    finishDeviceChange(event, true);
+  }
+
+  @Transactional
+  public void onDeviceChangeFailed(EntityEventMessage event) {
+    finishDeviceChange(event, false);
+  }
+
+  /** The VM's status is left alone: a failed hardware change leaves the VM as it was. */
+  private void finishDeviceChange(EntityEventMessage event, boolean succeeded) {
+    String kind = event.payload().get("device_kind").toString();
+    boolean adding = "add".equals(event.payload().get("action").toString());
+    int slot = Integer.parseInt(event.payload().get("slot").toString());
+    updateVm(
+        event.entityId(),
+        vm -> {
+          VmSpec spec = objectMapper.readValue(vm.getSpec(), VmSpec.class);
+          // The device stays when it was added, or could not be removed.
+          VmDevices.finish(spec, kind, slot, adding == succeeded);
+          vm.setSpec(objectMapper.writeValueAsString(spec));
+          if (VmDevices.NIC.equals(kind)) {
+            vm.setSubnetId(VmDevices.firstSubnet(spec));
+          }
+          log.info(
+              "VM {} {} {} in slot {}: {}",
+              event.entityId(),
+              adding ? "add" : "remove",
+              kind,
+              slot,
+              succeeded ? "done" : "failed");
         });
   }
 

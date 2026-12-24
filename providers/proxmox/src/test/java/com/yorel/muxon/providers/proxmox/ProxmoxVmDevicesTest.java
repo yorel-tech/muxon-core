@@ -1,0 +1,132 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.providers.proxmox;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class ProxmoxVmDevicesTest {
+
+  private static final String VM = "/api2/json/nodes/pve/qemu/101";
+  private static final String RULES = VM + "/firewall/rules";
+  private static final String BOOT = "\"scsi0\":\"ceph:vm-101-disk-0,size=20G\"";
+
+  private final MockPveServer pve = new MockPveServer();
+  private final ProxmoxVmDevices devices =
+      new ProxmoxVmDevices(
+          new ProxmoxApiClient(pve.baseUrl(), Map.of("apiToken", "root@pam!t=secret")));
+
+  @AfterEach
+  void stop() {
+    pve.close();
+  }
+
+  @Test
+  void addsADiskOnTheBootDisksStorage() {
+    pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+
+    devices.addDisk("pve", 101, 1, 2048, null);
+
+    String body = pve.lastRequest("PUT", VM + "/config").body();
+    assertTrue(body.contains("scsi1=ceph%3A2"), body);
+  }
+
+  @Test
+  void doesNotOverwriteADiskInTheSlot() {
+    pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
+
+    assertThrows(IllegalStateException.class, () -> devices.addDisk("pve", 101, 0, 1024, null));
+
+    assertEquals(0, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void takesBackAChangeTheRunningVmCannotTake() {
+    pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[{\"key\":\"scsi1\",\"pending\":\"ceph:1\"}]");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    IllegalStateException refused =
+        assertThrows(
+            IllegalStateException.class, () -> devices.addDisk("pve", 101, 1, 1024, "ceph"));
+
+    assertTrue(refused.getMessage().contains("Stop the VM"), refused.getMessage());
+    assertTrue(pve.lastRequest("PUT", VM + "/config").body().contains("revert=scsi1"));
+  }
+
+  @Test
+  void removingADiskDestroysItsVolume() {
+    pve.enqueueGet(VM + "/config", "{" + BOOT + ",\"scsi1\":\"ceph:vm-101-disk-1,size=2G\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    pve.enqueueGet(VM + "/config", "{" + BOOT + ",\"unused0\":\"ceph:vm-101-disk-1\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    devices.removeDisk("pve", 101, 1);
+
+    assertTrue(pve.lastRequest("PUT", VM + "/config").body().contains("delete=unused0"));
+  }
+
+  @Test
+  void removingADiskThatIsGoneChangesNothing() {
+    pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
+
+    devices.removeDisk("pve", 101, 1);
+
+    assertEquals(0, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void refusesToRemoveTheBootDisk() {
+    assertThrows(IllegalArgumentException.class, () -> devices.removeDisk("pve", 101, 0));
+  }
+
+  @Test
+  void addsANetworkCardInItsSlot() {
+    pve.enqueueGet(VM + "/config", "{\"net0\":\"virtio=AA,bridge=vmbr0\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+
+    devices.addNic("pve", 101, 1, "virtio,bridge=vnet1");
+
+    assertTrue(pve.lastRequest("PUT", VM + "/config").body().startsWith("net1="));
+  }
+
+  @Test
+  void removingANetworkCardRemovesItsFirewallRules() {
+    pve.enqueueGet(VM + "/config", "{\"net1\":\"virtio=BB,bridge=vnet1\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    pve.enqueueGet(
+        RULES,
+        "[{\"pos\":0,\"type\":\"in\",\"action\":\"g\",\"iface\":\"net0\"},"
+            + "{\"pos\":1,\"type\":\"in\",\"action\":\"g\",\"iface\":\"net1\"}]");
+    pve.enqueue("DELETE", RULES + "/1", 200, "{\"data\":null}");
+
+    devices.removeNic("pve", 101, 1);
+
+    assertEquals(1, pve.countRequests("DELETE", RULES + "/1"));
+    assertEquals(0, pve.countRequests("DELETE", RULES + "/0"));
+  }
+}

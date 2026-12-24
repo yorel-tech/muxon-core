@@ -511,6 +511,152 @@ paths:
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
 
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks:
+    post:
+      tags:
+        - VM Management
+      summary: Add an empty disk to a VM
+      operationId: addVmDisk
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmDiskAddRequest'
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks/{slot}:
+    delete:
+      tags:
+        - VM Management
+      summary: Remove a disk from a VM and delete its data
+      operationId: removeVmDisk
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 31
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
+    post:
+      tags:
+        - VM Management
+      summary: Add a network card to a VM
+      operationId: addVmNic
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmNicAddRequest'
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
+    delete:
+      tags:
+        - VM Management
+      summary: Remove a network card from a VM
+      operationId: removeVmNic
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 31
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     post:
       tags:

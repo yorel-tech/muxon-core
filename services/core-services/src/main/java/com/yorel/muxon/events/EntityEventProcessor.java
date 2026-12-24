@@ -131,6 +131,8 @@ public class EntityEventProcessor {
       case EntityEventTypes.VM_MIGRATED -> vmEventHandler.onMigrated(event);
       case EntityEventTypes.VM_ISO_ATTACHED -> vmEventHandler.onIsoAttached(event);
       case EntityEventTypes.VM_ISO_DETACHED -> vmEventHandler.onIsoDetached(event);
+      case EntityEventTypes.VM_DEVICE_CHANGED -> vmEventHandler.onDeviceChanged(event);
+      case EntityEventTypes.VM_DEVICE_CHANGE_FAILED -> vmEventHandler.onDeviceChangeFailed(event);
       case EntityEventTypes.VM_CUSTOMIZATION_STATUS_UPDATED,
           EntityEventTypes.VM_CUSTOMIZATION_COMPLETE,
           EntityEventTypes.VM_CUSTOMIZATION_FAILED ->

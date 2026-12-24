@@ -23,6 +23,7 @@ service VMWorkflowService {
   rpc DetachIso(DetachIsoVMRequest)              returns (JobResponse);
   rpc PublishVMTemplate(PublishVMTemplateRequest) returns (JobResponse);
   rpc ResolveConsole(ResolveConsoleRequest)       returns (JobResponse);
+  rpc ChangeDevice(ChangeVMDeviceRequest)        returns (JobResponse);
 }
 
 // ── Request messages ──────────────────────────────────────────────────────────
@@ -112,6 +113,16 @@ message PublishVMTemplateRequest {
   string grant_id        = 3;
   string content_item_id = 4;
   string correlation_id  = 5;
+}
+
+// Adds or removes a disk or network card. The worker reads the device from the VM's spec.
+message ChangeVMDeviceRequest {
+  string vm_id          = 1;
+  string grant_id       = 2;
+  string device_kind    = 3;  // "disk" or "nic"
+  string action         = 4;  // "add" or "remove"
+  int32  slot           = 5;
+  string correlation_id = 6;
 }
 
 message ResolveConsoleRequest {

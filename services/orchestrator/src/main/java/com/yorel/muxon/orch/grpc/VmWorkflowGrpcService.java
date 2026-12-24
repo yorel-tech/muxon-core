@@ -18,6 +18,7 @@ package com.yorel.muxon.orch.grpc;
 import com.yorel.muxon.api.enums.EntityType;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.grpc.workflow.v1.AttachIsoVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.CreateVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DeleteVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DetachIsoVMRequest;
@@ -274,6 +275,36 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),
               "VM_ATTACH_ISO_COMMAND",
+              payload);
+        });
+  }
+
+  @Override
+  public void changeDevice(
+      ChangeVMDeviceRequest request, StreamObserver<JobResponse> responseObserver) {
+    handleRequest(
+        responseObserver,
+        () -> {
+          log.debug(
+              "VM workflow gRPC changeDevice: vmId={}, kind={}, action={}, slot={}",
+              request.getVmId(),
+              request.getDeviceKind(),
+              request.getAction(),
+              request.getSlot());
+          Map<String, Object> payload = simpleVmPayload("", request.getGrantId());
+          payload.put("deviceKind", request.getDeviceKind());
+          payload.put("action", request.getAction());
+          payload.put("slot", request.getSlot());
+          return jobService.createJob(
+              JobType.valueOf(
+                  "VM_"
+                      + request.getAction().toUpperCase(java.util.Locale.ROOT)
+                      + "_"
+                      + request.getDeviceKind().toUpperCase(java.util.Locale.ROOT)),
+              EntityType.VM,
+              UUID.fromString(request.getVmId()),
+              request.getCorrelationId(),
+              "VM_DEVICE_CHANGE_COMMAND",
               payload);
         });
   }

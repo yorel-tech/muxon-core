@@ -218,6 +218,14 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1attach-iso'
   /api/v1/tenants/{tenantId}/vms/{vmId}/detach-iso:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1detach-iso'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks~1{slot}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics~1{slot}'
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
 

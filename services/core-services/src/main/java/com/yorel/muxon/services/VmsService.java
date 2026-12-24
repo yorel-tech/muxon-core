@@ -274,6 +274,7 @@ public class VmsService {
     vm.setName(request.getName());
     vm.setDescription(request.getDescription());
     VmSpec finalSpec = request.getSpec();
+    VmDevices.clearServerFields(finalSpec);
     if (request.getComputeProfileId() != null) {
       if (finalSpec == null) {
         finalSpec = new VmSpec();
@@ -395,7 +396,7 @@ public class VmsService {
    * Checks that the stack, subnets and security groups of a new VM are usable in its grant. Without
    * this, a caller could name another tenant's network by ID.
    */
-  private void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
+  void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
     if (stackId != null
         && !stackRepository.existsByIdAndTenantDatacenterGrantId(stackId, grantId)) {
       throw unprocessable("Stack " + stackId + " does not belong to the VM's datacenter grant");
@@ -432,8 +433,7 @@ public class VmsService {
    * the VM names. Where the grant limits storage by class, every disk must have a class, or it
    * would count toward none of those limits.
    */
-  private void requireAllowedStorageClasses(
-      UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
+  void requireAllowedStorageClasses(UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
     StorageSpec storage = spec.getStorage();
     String defaultClass = storage == null ? null : storage.getVmStorageClass();
     List<DiskSpec> disks =

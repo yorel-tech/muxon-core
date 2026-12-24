@@ -122,6 +122,43 @@ public class TenantQuotaService {
     }
   }
 
+  /**
+   * Checks that another disk fits within the grant's storage limits. Locks the grant row like
+   * {@link #checkVmFits}, so the caller must record the disk in the same transaction.
+   *
+   * @param storageClass the class the disk will use, or null
+   * @throws QuotaExceededException if a storage limit would be exceeded
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkDiskFits(UUID grantId, long sizeMb, String storageClass) {
+    TenantDatacenterGrantEntity grant =
+        entityManager.find(TenantDatacenterGrantEntity.class, grantId);
+    if (grant == null) {
+      throw new EntityNotFoundException("Tenant datacenter grant not found");
+    }
+    entityManager.refresh(grant, LockModeType.PESSIMISTIC_WRITE);
+    if (grant.getLimits() == null || grant.getLimits().isEmpty()) {
+      return;
+    }
+    ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
+    Usage used = getUsage(grantId);
+    Map<String, String> violations = new LinkedHashMap<>();
+    checkSize(
+        violations, "maxStorageGb", "storage", limits.getMaxStorageGb(), used.storageMb(), sizeMb);
+    if (storageClass != null && limits.getStorageClassLimitsGb() != null) {
+      checkSize(
+          violations,
+          "storageClassLimitsGb." + storageClass,
+          "storage in class " + storageClass,
+          limits.getStorageClassLimitsGb().get(storageClass),
+          used.storageMbByClass().getOrDefault(storageClass, 0L),
+          sizeMb);
+    }
+    if (!violations.isEmpty()) {
+      throw new QuotaExceededException(violations);
+    }
+  }
+
   /** Resources currently counted against a grant. */
   @Transactional(readOnly = true)
   public Usage getUsage(UUID grantId) {

@@ -79,6 +79,8 @@ public interface EntityEventQueue {
     String VM_MIGRATED = "vm.migrated";
     String VM_ISO_ATTACHED = "vm.iso.attached";
     String VM_ISO_DETACHED = "vm.iso.detached";
+    String VM_DEVICE_CHANGED = "vm.device.changed";
+    String VM_DEVICE_CHANGE_FAILED = "vm.device.change_failed";
 
     // Guest customization events
     String VM_CUSTOMIZATION_STATUS_UPDATED = "vm.customization.status_updated";
