@@ -15,10 +15,12 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.VmListResponse;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.StackEntity;
 import com.yorel.muxon.services.StackService;
+import com.yorel.muxon.services.VmsService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -38,6 +41,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class StacksController {
 
   @Autowired private StackService stackService;
+
+  @Autowired private VmsService vmsService;
 
   @GetMapping
   @RequiresPermission(Permission.Actions.STACK_READ)
@@ -87,5 +92,17 @@ public class StacksController {
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId, @PathVariable UUID stackId) {
     stackService.delete(stackId);
     return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/{stackId}/vms")
+  @RequiresPermission(Permission.Actions.VM_READ)
+  public ResponseEntity<VmListResponse> listStackVms(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID datacenterId,
+      @PathVariable UUID stackId,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int perPage) {
+    stackService.getByIdAndTenant(stackId, tenantId);
+    return ResponseEntity.ok(vmsService.listStackVms(stackId, page, perPage));
   }
 }
