@@ -53,6 +53,7 @@ public interface EdgeVpcStateRepository extends JpaRepository<EdgeVpcStateEntity
               + "UNION SELECT vpc_id FROM internet_gateway "
               + "UNION SELECT vpc_id FROM nat_gateway "
               + "UNION SELECT vpc_id FROM load_balancer "
+              + "UNION SELECT vpc_id FROM vpn_tunnel "
               + "UNION SELECT s.vpc_id FROM floating_ip f "
               + "JOIN vms v ON v.id = f.associated_vm_id JOIN subnet s ON s.id = v.subnet_id",
       nativeQuery = true)

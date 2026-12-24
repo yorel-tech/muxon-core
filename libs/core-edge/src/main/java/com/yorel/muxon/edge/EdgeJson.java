@@ -17,6 +17,9 @@ package com.yorel.muxon.edge;
 
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import com.yorel.muxon.providers.network.EdgeTunnelState;
+import java.util.List;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 /** JSON body used inside the edge gRPC messages. */
@@ -37,6 +40,14 @@ public final class EdgeJson {
 
   public static String stateJson(EdgeDesiredState state) {
     return MAPPER.writeValueAsString(state);
+  }
+
+  public static String tunnels(List<EdgeTunnelState> tunnels) {
+    return MAPPER.writeValueAsString(tunnels);
+  }
+
+  public static List<EdgeTunnelState> tunnels(String json) {
+    return MAPPER.readValue(json, new TypeReference<List<EdgeTunnelState>>() {});
   }
 
   public static String result(EdgeApplyResult result) {

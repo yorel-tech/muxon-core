@@ -39,7 +39,8 @@ class EdgeAgentServiceTest {
           new GenerationStore(),
           new NftablesApplicator(runner),
           new DataplaneApplicator(runner),
-          new EdgeLinks(runner));
+          new EdgeLinks(runner),
+          new VpnApplicator(runner, null));
 
   @Test
   void untrustedIdentityIsRejectedBeforeAnyCommand() {
@@ -132,7 +133,8 @@ class EdgeAgentServiceTest {
         new GenerationStore(file),
         new NftablesApplicator(runner),
         new DataplaneApplicator(runner),
-        new EdgeLinks(runner));
+        new EdgeLinks(runner),
+        new VpnApplicator(runner, null));
   }
 
   private static EdgeDesiredState state(long generation) {

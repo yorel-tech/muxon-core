@@ -135,6 +135,7 @@ class AuthorizationMatrixTest {
     {"GET", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/security-groups", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/security-groups", ADMINS},
     {"GET", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways", EVERYONE},
+    {"GET", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway", ADMINS},
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips", ADMINS},

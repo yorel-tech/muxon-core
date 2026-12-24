@@ -37,9 +37,11 @@ import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeListener;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeLoadBalancer;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import com.yorel.muxon.providers.network.EdgeLoadBalancerReadiness;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.FloatingAssociation;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.NatGateway;
@@ -69,6 +71,7 @@ public class EdgeVpcLoader {
       List<NatGateway> natGateways,
       List<FloatingAssociation> floatingIps,
       List<EdgeLoadBalancer> loadBalancers,
+      List<EdgeVpnTunnel> vpnTunnels,
       List<UUID> notReady,
       Map<UUID, String> targetHealth) {
 
@@ -78,7 +81,8 @@ public class EdgeVpcLoader {
           && (internetGateway.isPresent()
               || !natGateways.isEmpty()
               || !floatingIps.isEmpty()
-              || !loadBalancers.isEmpty());
+              || !loadBalancers.isEmpty()
+              || !vpnTunnels.isEmpty());
     }
   }
 
@@ -91,6 +95,7 @@ public class EdgeVpcLoader {
   private final LoadBalancerRepository loadBalancers;
   private final LoadBalancerListenerRepository listeners;
   private final LoadBalancerTargetRepository targets;
+  private final VpnTunnelRepository vpnTunnels;
   private final VmRepository vms;
 
   public EdgeVpcLoader(
@@ -103,6 +108,7 @@ public class EdgeVpcLoader {
       LoadBalancerRepository loadBalancers,
       LoadBalancerListenerRepository listeners,
       LoadBalancerTargetRepository targets,
+      VpnTunnelRepository vpnTunnels,
       VmRepository vms) {
     this.subnets = subnets;
     this.routeTables = routeTables;
@@ -113,6 +119,7 @@ public class EdgeVpcLoader {
     this.loadBalancers = loadBalancers;
     this.listeners = listeners;
     this.targets = targets;
+    this.vpnTunnels = vpnTunnels;
     this.vms = vms;
   }
 
@@ -151,6 +158,7 @@ public class EdgeVpcLoader {
         nats.stream().map(nat -> natGateway(nat, active, tables)).toList(),
         associations(vpcId, datacenterId, active),
         List.copyOf(ready),
+        tunnels(vpcId, datacenterId),
         List.copyOf(notReady),
         health);
   }
@@ -282,6 +290,23 @@ public class EdgeVpcLoader {
       }
     }
     return List.copyOf(associations);
+  }
+
+  private List<EdgeVpnTunnel> tunnels(UUID vpcId, UUID datacenterId) {
+    return vpnTunnels.findByVpcId(vpcId).stream()
+        .filter(tunnel -> datacenterId.equals(tunnel.getFloatingIp().getDatacenter().getId()))
+        .map(
+            tunnel ->
+                new EdgeVpnTunnel(
+                    tunnel.getId(),
+                    tunnel.getFloatingIp().getIpAddress(),
+                    tunnel.getPeerAddress(),
+                    tunnel.getPeerId() == null ? tunnel.getPeerAddress() : tunnel.getPeerId(),
+                    List.of(tunnel.getVpc().getCidr()),
+                    tunnel.getRemoteCidrs(),
+                    tunnel.getPreSharedKeyVersion(),
+                    tunnel.getPreSharedKey()))
+        .toList();
   }
 
   private EdgeLoadBalancer loadBalancer(

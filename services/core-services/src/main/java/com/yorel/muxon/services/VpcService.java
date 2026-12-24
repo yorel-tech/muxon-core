@@ -27,6 +27,7 @@ import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantNetworkPolicyRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Map;
@@ -60,6 +61,8 @@ public class VpcService {
   };
 
   @Autowired private VpcRepository vpcRepository;
+
+  @Autowired private VpnTunnelRepository vpnTunnelRepository;
 
   @Autowired private TenantRepository tenantRepository;
 
@@ -159,6 +162,9 @@ public class VpcService {
     if (activeSubnets > 0) {
       throw new IllegalStateException(
           "CONFLICT: VPC has " + activeSubnets + " active subnet(s); delete them first");
+    }
+    if (vpnTunnelRepository.existsByVpcId(vpcId)) {
+      throw new IllegalStateException("CONFLICT: VPC has a VPN tunnel; delete it first");
     }
     entity.setStatus(VpcStatus.DELETING);
     vpcRepository.save(entity);

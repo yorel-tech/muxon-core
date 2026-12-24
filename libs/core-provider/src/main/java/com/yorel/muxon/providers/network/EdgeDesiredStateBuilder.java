@@ -24,6 +24,7 @@ import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeRoute;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeUplink;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.AddressService;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.FloatingAssociation;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.NatGateway;
@@ -94,7 +95,8 @@ public final class EdgeDesiredStateBuilder {
             nats,
             dhcp,
             loadBalancers,
-            new EdgeUplink(mode, blankToNull(snapshot.upstreamNextHop())))
+            new EdgeUplink(mode, blankToNull(snapshot.upstreamNextHop())),
+            tunnels(snapshot.vpnTunnels()))
         .withDigest();
   }
 
@@ -126,7 +128,8 @@ public final class EdgeDesiredStateBuilder {
             state.natGateways(),
             state.dhcpSubnets(),
             state.loadBalancers(),
-            state.uplink());
+            state.uplink(),
+            state.vpnTunnels());
     return EdgeDesiredState.computeDigest(normalized);
   }
 
@@ -197,6 +200,23 @@ public final class EdgeDesiredStateBuilder {
     }
     normalized.sort(Comparator.comparing(EdgeLoadBalancer::loadBalancerId));
     return List.copyOf(normalized);
+  }
+
+  private static List<EdgeVpnTunnel> tunnels(List<EdgeVpnTunnel> tunnels) {
+    return tunnels.stream()
+        .map(
+            tunnel ->
+                new EdgeVpnTunnel(
+                    tunnel.tunnelId(),
+                    tunnel.localIp(),
+                    tunnel.peerIp(),
+                    tunnel.peerId(),
+                    tunnel.localCidrs().stream().sorted().toList(),
+                    tunnel.remoteCidrs().stream().sorted().toList(),
+                    tunnel.pskVersion(),
+                    tunnel.psk()))
+        .sorted(Comparator.comparing(EdgeVpnTunnel::tunnelId))
+        .toList();
   }
 
   private static List<EdgeDhcpSubnet> dhcp(List<AddressService> services) {

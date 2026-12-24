@@ -451,6 +451,10 @@ paths:
   # Gateways and Floating IPs
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway:
     $ref: './gateways.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1internet-gateway'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels:
+    $ref: './vpn-tunnels.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1vpn-tunnels'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels/{vpnTunnelId}:
+    $ref: './vpn-tunnels.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1vpn-tunnels~1{vpnTunnelId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways:
     $ref: './gateways.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1nat-gateways'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}:

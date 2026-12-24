@@ -23,6 +23,9 @@ import com.yorel.muxon.api.model.LoadBalancer;
 import com.yorel.muxon.api.model.LoadBalancerListener;
 import com.yorel.muxon.api.model.LoadBalancerTarget;
 import com.yorel.muxon.api.model.NatGateway;
+import com.yorel.muxon.api.model.VpnConnectionState;
+import com.yorel.muxon.api.model.VpnTunnel;
+import com.yorel.muxon.api.model.VpnTunnelStatus;
 import com.yorel.muxon.db.model.FloatingIpEntity;
 import com.yorel.muxon.db.model.InternetGatewayEntity;
 import com.yorel.muxon.db.model.LoadBalancerEntity;
@@ -30,14 +33,16 @@ import com.yorel.muxon.db.model.LoadBalancerListenerEntity;
 import com.yorel.muxon.db.model.LoadBalancerTargetEntity;
 import com.yorel.muxon.db.model.NatGatewayEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
+import com.yorel.muxon.db.model.VpnTunnelEntity;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
 /**
- * API models of gateways, floating IPs, and load balancers.
+ * API models of gateways, floating IPs, load balancers, and VPN tunnels.
  *
  * <p>The entities must not be returned themselves: they lead to the datacenter and its provider,
  * which a tenant must not see, and in a circle back again.
@@ -122,6 +127,27 @@ final class EdgeResourceModels {
     model.setWeight(entity.getWeight());
     model.setStatus(LoadBalancerTarget.StatusEnum.fromValue(entity.getStatus()));
     model.setCreatedAt(time(entity.getCreatedAt()));
+    return model;
+  }
+
+  static VpnTunnel toModel(VpnTunnelEntity entity) {
+    VpnTunnel model = new VpnTunnel();
+    model.setId(entity.getId());
+    model.setVpcId(entity.getVpc().getId());
+    model.setName(entity.getName());
+    model.setType(VpnTunnel.TypeEnum.fromValue(entity.getType()));
+    model.setFloatingIpId(entity.getFloatingIp().getId());
+    model.setLocalAddress(entity.getFloatingIp().getIpAddress());
+    model.setLocalCidrs(List.of(entity.getVpc().getCidr()));
+    model.setPeerAddress(entity.getPeerAddress());
+    model.setPeerId(entity.getPeerId() == null ? entity.getPeerAddress() : entity.getPeerId());
+    model.setRemoteCidrs(entity.getRemoteCidrs());
+    model.setPreSharedKeySet(true);
+    model.setStatus(VpnTunnelStatus.fromValue(entity.getStatus()));
+    model.setConnectionState(VpnConnectionState.fromValue(entity.getConnectionState()));
+    model.setConnectionCheckedAt(time(entity.getConnectionCheckedAt()));
+    model.setCreatedAt(time(entity.getCreatedAt()));
+    model.setUpdatedAt(time(entity.getUpdatedAt()));
     return model;
   }
 

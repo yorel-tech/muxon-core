@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.VpcEntity;
 import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
@@ -38,6 +39,8 @@ public class RouteTablesService {
   @Autowired private RouteTableEntryRepository routeTableEntryRepository;
 
   @Autowired private VpcRepository vpcRepository;
+
+  @Autowired private VpnTunnelRepository vpnTunnelRepository;
 
   @Autowired(required = false)
   private EdgeReconcileTriggers edgeReconcileTriggers;
@@ -96,6 +99,7 @@ public class RouteTablesService {
   public RouteTableEntryEntity addEntry(
       UUID routeTableId, String destinationCidr, RouteTargetType targetType, UUID targetId) {
     RouteTableEntity rt = getById(routeTableId);
+    requireNoTunnel(rt, destinationCidr);
     RouteTableEntryEntity entry = new RouteTableEntryEntity();
     entry.setRouteTable(rt);
     entry.setDestinationCidr(destinationCidr);
@@ -119,6 +123,16 @@ public class RouteTablesService {
     UUID vpcId = entry.getRouteTable().getVpc().getId();
     routeTableEntryRepository.deleteById(entryId);
     reconcile(vpcId);
+  }
+
+  /** A VPN tunnel brings its own routes, and a destination can have only one target. */
+  private void requireNoTunnel(RouteTableEntity table, String destinationCidr) {
+    if (table.getVpc() != null
+        && vpnTunnelRepository.findByVpcId(table.getVpc().getId()).stream()
+            .anyMatch(tunnel -> tunnel.getRemoteCidrs().contains(destinationCidr))) {
+      throw new IllegalStateException(
+          "CONFLICT: " + destinationCidr + " is a remote network of the VPN tunnel of this VPC");
+    }
   }
 
   private void reconcile(UUID vpcId) {

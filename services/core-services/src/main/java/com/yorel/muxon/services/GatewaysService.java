@@ -35,6 +35,7 @@ import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.providers.network.Ipv4;
 import jakarta.persistence.EntityNotFoundException;
@@ -69,6 +70,8 @@ public class GatewaysService {
   @Autowired private VmRepository vmRepository;
 
   @Autowired private LoadBalancerRepository loadBalancerRepository;
+
+  @Autowired private VpnTunnelRepository vpnTunnelRepository;
 
   @Autowired(required = false)
   private EdgeReconcileTriggers edgeReconcileTriggers;
@@ -291,7 +294,7 @@ public class GatewaysService {
     reconcileVm(vmId);
   }
 
-  /** A floating IP of the tenant that nothing uses yet, for a NAT gateway or a load balancer. */
+  /** A floating IP of the tenant that nothing uses yet, for a gateway, load balancer or tunnel. */
   FloatingIpEntity requireUnusedFloatingIp(UUID tenantId, UUID datacenterId, UUID floatingIpId) {
     FloatingIpEntity floatingIp = getFloatingIp(tenantId, floatingIpId);
     if (!floatingIp.getDatacenter().getId().equals(datacenterId)) {
@@ -308,9 +311,12 @@ public class GatewaysService {
 
   private void requireNoGateway(UUID floatingIpId) {
     if (natRepository.existsByFloatingIpId(floatingIpId)
-        || loadBalancerRepository.existsByFloatingIpId(floatingIpId)) {
+        || loadBalancerRepository.existsByFloatingIpId(floatingIpId)
+        || vpnTunnelRepository.existsByFloatingIpId(floatingIpId)) {
       throw new IllegalStateException(
-          "CONFLICT: floating IP " + floatingIpId + " is used by a NAT gateway or load balancer");
+          "CONFLICT: floating IP "
+              + floatingIpId
+              + " is used by a NAT gateway, load balancer or VPN tunnel");
     }
   }
 

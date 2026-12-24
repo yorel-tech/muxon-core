@@ -57,6 +57,7 @@ public final class NftablesRenderer {
     chain(script, "classify", "filter", "prerouting", -150);
     chain(script, "prerouting", "nat", "prerouting", -100);
     chain(script, "input", "filter", "input", 10);
+    chain(script, "mss", "filter", "forward", -150);
     chain(script, "forward", "filter", "forward", 10);
     chain(script, "postrouting", "nat", "postrouting", 100);
     rule(script, "forward", "ct state established,related accept");
