@@ -108,6 +108,8 @@ class TaskEventProcessorTest {
 
     assertEquals(40, job.getProgressPercentage());
     assertEquals("Uploading", job.getCurrentStep());
+    assertEquals(40, JobService.toResponse(job).getProgressPercentage());
+    assertEquals("Uploading", JobService.toResponse(job).getCurrentStep());
     assertNotNull(job.getLastHeartbeatAt());
   }
 

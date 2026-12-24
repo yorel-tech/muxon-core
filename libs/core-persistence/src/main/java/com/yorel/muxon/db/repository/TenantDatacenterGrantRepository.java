@@ -16,16 +16,32 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public interface TenantDatacenterGrantRepository
     extends JpaRepository<TenantDatacenterGrantEntity, UUID> {
+
+  /** The datacenter name of a grant. */
+  interface GrantDatacenterName {
+    UUID getGrantId();
+
+    String getDatacenterName();
+  }
+
+  @Query(
+      "SELECT g.id AS grantId, g.datacenter.name AS datacenterName "
+          + "FROM TenantDatacenterGrantEntity g WHERE g.id IN :grantIds")
+  List<GrantDatacenterName> findDatacenterNames(@Param("grantIds") Collection<UUID> grantIds);
 
   Page<TenantDatacenterGrantEntity> findByTenant_Id(UUID tenantId, Pageable pageable);
 

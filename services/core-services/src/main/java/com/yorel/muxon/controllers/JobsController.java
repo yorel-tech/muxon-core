@@ -24,6 +24,7 @@ import com.yorel.muxon.grpc.workflow.v1.JobQueryServiceGrpc;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsRequest;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsResponse;
+import com.yorel.muxon.services.OperationErrorText;
 import com.yorel.muxon.services.task.JobTargetNameService;
 import io.grpc.StatusRuntimeException;
 import java.util.LinkedHashMap;
@@ -61,6 +62,8 @@ public class JobsController {
 
   @Autowired private JobTargetNameService jobTargetNameService;
 
+  @Autowired private OperationErrorText operationErrorText;
+
   /**
    * List jobs, optionally filtered by entity.
    *
@@ -94,6 +97,7 @@ public class JobsController {
   /**
    * List jobs on a tenant's VMs and content libraries, newest first.
    *
+   * @param entityId only jobs on this VM, content library or content item (optional)
    * @param status PENDING | RUNNING | COMPLETED | FAILED | CANCELLED (optional)
    * @param page 0-based page index (default 0)
    * @param size page size (default 20)
@@ -102,12 +106,14 @@ public class JobsController {
   @RequiresPermission(Permission.Actions.VM_READ)
   public ResponseEntity<?> listTenantJobs(
       @PathVariable UUID tenantId,
+      @RequestParam(required = false) UUID entityId,
       @RequestParam(required = false) String status,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size) {
     try {
       ListJobsRequest.Builder req =
           ListJobsRequest.newBuilder().setTenantId(tenantId.toString()).setPage(page).setSize(size);
+      if (entityId != null) req.setEntityId(entityId.toString());
       if (status != null) req.setStatus(status);
 
       return ResponseEntity.ok(toRestResponse(jobQueryStub.listJobs(req.build())));
@@ -184,10 +190,12 @@ public class JobsController {
     dto.put("entityName", targetNames.get(r.getEntityId()));
     dto.put("taskCount", r.getTaskCount());
     dto.put("tasksDone", r.getTasksDone());
+    dto.put("progressPercentage", r.getProgressPercentage());
+    dto.put("currentStep", emptyToNull(r.getCurrentStep()));
     dto.put("createdAt", r.getCreatedAt());
     dto.put("startedAt", emptyToNull(r.getStartedAt()));
     dto.put("completedAt", emptyToNull(r.getCompletedAt()));
-    dto.put("errorMessage", r.getErrorMessage());
+    dto.put("errorMessage", operationErrorText.forCaller(r.getErrorMessage()));
     return dto;
   }
 

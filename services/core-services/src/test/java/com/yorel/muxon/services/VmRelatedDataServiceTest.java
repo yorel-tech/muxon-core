@@ -1,0 +1,110 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.api.enums.JobType;
+import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmTask;
+import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.JobRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class VmRelatedDataServiceTest {
+
+  private final UUID grantId = UUID.randomUUID();
+  private final JobRepository jobs = mock(JobRepository.class);
+  private final TenantDatacenterGrantRepository grants =
+      mock(TenantDatacenterGrantRepository.class);
+  private final ContentItemRepository contentItems = mock(ContentItemRepository.class);
+  private final VmRelatedDataService service = new VmRelatedDataService(jobs, grants, contentItems);
+
+  private final Vm busy = new Vm();
+  private final Vm idle = new Vm();
+
+  @BeforeEach
+  void setUp() {
+    for (Vm vm : List.of(busy, idle)) {
+      vm.setId(UUID.randomUUID());
+      vm.setTenantDatacenterGrantId(grantId);
+    }
+    GrantDatacenterName datacenter = mock(GrantDatacenterName.class);
+    when(datacenter.getGrantId()).thenReturn(grantId);
+    when(datacenter.getDatacenterName()).thenReturn("dogfood");
+    when(grants.findDatacenterNames(any())).thenReturn(List.of(datacenter));
+  }
+
+  @Test
+  void busyVmCarriesItsOldestJob() {
+    JobEntity eject = job(JobType.VM_DETACH_ISO, JobStatus.RUNNING);
+    JobEntity attach = job(JobType.VM_ATTACH_ISO, JobStatus.PENDING);
+    when(jobs.findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(any(), any()))
+        .thenReturn(List.of(eject, attach));
+
+    service.addTo(List.of(busy, idle));
+
+    assertEquals(eject.getId(), busy.getCurrentTask().getId());
+    assertEquals("VM_DETACH_ISO", busy.getCurrentTask().getJobType());
+    assertEquals(VmTask.StatusEnum.RUNNING, busy.getCurrentTask().getStatus());
+    assertNull(idle.getCurrentTask());
+  }
+
+  @Test
+  void namesTheDatacenterImageAndIsos() {
+    ContentItemEntity image = contentItem("ubuntu-24.04");
+    ContentItemEntity iso = contentItem("drivers.iso");
+    busy.setContentItemId(image.getId());
+    busy.setAttachedIsoItemIds(List.of(iso.getId(), UUID.randomUUID()));
+    idle.setInstallIsoContentItemId(UUID.randomUUID());
+    when(contentItems.findAllById(any())).thenReturn(List.of(image, iso));
+
+    service.addTo(List.of(busy, idle));
+
+    assertEquals("dogfood", busy.getDatacenterName());
+    assertEquals("ubuntu-24.04", busy.getContentItemName());
+    assertEquals(List.of("drivers.iso"), busy.getAttachedIsoNames());
+    assertNull(idle.getInstallIsoName());
+  }
+
+  private JobEntity job(JobType type, JobStatus status) {
+    JobEntity job = new JobEntity();
+    job.setId(UUID.randomUUID());
+    job.setJobType(type);
+    job.setStatus(status);
+    job.setTargetEntityId(busy.getId());
+    return job;
+  }
+
+  private static ContentItemEntity contentItem(String name) {
+    ContentItemEntity item = mock(ContentItemEntity.class);
+    when(item.getId()).thenReturn(UUID.randomUUID());
+    when(item.getName()).thenReturn(name);
+    return item;
+  }
+}

@@ -17,19 +17,25 @@ package com.yorel.muxon.events;
 
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Handles entity events for VM entities. Updates the {@code vm} table based on events published by
@@ -44,6 +50,10 @@ public class VmEntityEventHandler {
   private static final Logger log = LoggerFactory.getLogger(VmEntityEventHandler.class);
 
   @Autowired private VmRepository vmRepository;
+
+  @Autowired private ContentItemRepository contentItemRepository;
+
+  @Autowired private ObjectMapper objectMapper;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -174,6 +184,44 @@ public class VmEntityEventHandler {
   }
 
   @Transactional
+  public void onIsoAttached(EntityEventMessage event) {
+    UUID isoId = UUID.fromString(event.payload().get("iso_content_item_id").toString());
+    updateVm(
+        event.entityId(),
+        vm -> {
+          Set<UUID> attached = new LinkedHashSet<>(attachedIsos(vm));
+          attached.add(isoId);
+          vm.setAttachedIsoItemIds(new ArrayList<>(attached));
+          log.info("ISO {} attached to VM {}", isoId, event.entityId());
+        });
+  }
+
+  @Transactional
+  public void onIsoDetached(EntityEventMessage event) {
+    String deviceName = event.payload().get("device_name").toString();
+    updateVm(
+        event.entityId(),
+        vm -> {
+          if (InstallSpec.DEVICE_NAME.equals(deviceName) && vm.getInstall() != null) {
+            InstallSpec install = objectMapper.readValue(vm.getInstall(), InstallSpec.class);
+            vm.setInstall(
+                objectMapper.writeValueAsString(new InstallSpec(null, install.answerFile())));
+          }
+          contentItemRepository.findAllById(attachedIsos(vm)).stream()
+              .filter(iso -> iso.getMetadata() != null)
+              .filter(iso -> deviceName.equals(iso.getMetadata().get("deviceName")))
+              .findFirst()
+              .ifPresent(
+                  iso -> {
+                    List<UUID> remaining = new ArrayList<>(attachedIsos(vm));
+                    remaining.remove(iso.getId());
+                    vm.setAttachedIsoItemIds(remaining.isEmpty() ? null : remaining);
+                  });
+          log.info("ISO on {} detached from VM {}", deviceName, event.entityId());
+        });
+  }
+
+  @Transactional
   public void onCustomizationUpdate(EntityEventMessage event) {
     updateVm(
         event.entityId(),
@@ -205,6 +253,10 @@ public class VmEntityEventHandler {
   }
 
   // ── private ───────────────────────────────────────────────────────────────
+
+  private static List<UUID> attachedIsos(VmEntity vm) {
+    return vm.getAttachedIsoItemIds() == null ? List.of() : vm.getAttachedIsoItemIds();
+  }
 
   private void updateVm(UUID vmId, VmUpdater updater) {
     VmEntity vm = vmRepository.findById(vmId).orElse(null);

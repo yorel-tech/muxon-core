@@ -1,0 +1,139 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services;
+
+import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmTask;
+import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.JobRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.springframework.stereotype.Service;
+
+/**
+ * Adds to VMs what other tables know about them: the job in progress, and the names of the
+ * datacenter, image and ISOs. One query per table, however many VMs there are.
+ */
+@Service
+public class VmRelatedDataService {
+
+  private static final Set<JobStatus> IN_PROGRESS = Set.of(JobStatus.PENDING, JobStatus.RUNNING);
+
+  private final JobRepository jobRepository;
+  private final TenantDatacenterGrantRepository grantRepository;
+  private final ContentItemRepository contentItemRepository;
+
+  public VmRelatedDataService(
+      JobRepository jobRepository,
+      TenantDatacenterGrantRepository grantRepository,
+      ContentItemRepository contentItemRepository) {
+    this.jobRepository = jobRepository;
+    this.grantRepository = grantRepository;
+    this.contentItemRepository = contentItemRepository;
+  }
+
+  public void addTo(List<Vm> vms) {
+    if (vms.isEmpty()) {
+      return;
+    }
+    Map<UUID, JobEntity> tasks = findTasks(vms.stream().map(Vm::getId).toList());
+    Map<UUID, String> datacenters = findDatacenterNames(vms);
+    Map<UUID, String> contentItems = findContentItemNames(vms);
+
+    for (Vm vm : vms) {
+      JobEntity task = tasks.get(vm.getId());
+      vm.setCurrentTask(task == null ? null : toVmTask(task));
+      vm.setDatacenterName(datacenters.get(vm.getTenantDatacenterGrantId()));
+      vm.setContentItemName(nameOf(vm.getContentItemId(), contentItems));
+      vm.setInstallIsoName(nameOf(vm.getInstallIsoContentItemId(), contentItems));
+      vm.setAttachedIsoNames(
+          attachedIsoIds(vm).map(contentItems::get).filter(Objects::nonNull).toList());
+    }
+  }
+
+  /** The oldest job in progress of each VM, which is the one the worker takes first. */
+  private Map<UUID, JobEntity> findTasks(Collection<UUID> vmIds) {
+    return jobRepository
+        .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(vmIds, IN_PROGRESS)
+        .stream()
+        .collect(
+            Collectors.toMap(JobEntity::getTargetEntityId, job -> job, (oldest, job) -> oldest));
+  }
+
+  private Map<UUID, String> findDatacenterNames(List<Vm> vms) {
+    Set<UUID> grantIds =
+        vms.stream().map(Vm::getTenantDatacenterGrantId).collect(Collectors.toSet());
+    return grantRepository.findDatacenterNames(grantIds).stream()
+        .collect(
+            Collectors.toMap(
+                GrantDatacenterName::getGrantId, GrantDatacenterName::getDatacenterName));
+  }
+
+  private Map<UUID, String> findContentItemNames(List<Vm> vms) {
+    Set<UUID> ids =
+        vms.stream()
+            .flatMap(
+                vm ->
+                    Stream.concat(
+                        Stream.of(vm.getContentItemId(), vm.getInstallIsoContentItemId())
+                            .filter(Objects::nonNull),
+                        attachedIsoIds(vm)))
+            .collect(Collectors.toSet());
+    return ids.isEmpty()
+        ? Map.of()
+        : contentItemRepository.findAllById(ids).stream()
+            .collect(Collectors.toMap(ContentItemEntity::getId, ContentItemEntity::getName));
+  }
+
+  private static Stream<UUID> attachedIsoIds(Vm vm) {
+    return vm.getAttachedIsoItemIds() == null
+        ? Stream.empty()
+        : vm.getAttachedIsoItemIds().stream();
+  }
+
+  private static String nameOf(UUID id, Map<UUID, String> names) {
+    return id == null ? null : names.get(id);
+  }
+
+  private static VmTask toVmTask(JobEntity job) {
+    return new VmTask()
+        .id(job.getId())
+        .jobType(job.getJobType().name())
+        .status(VmTask.StatusEnum.fromValue(job.getStatus().name()))
+        .progressPercentage(job.getProgressPercentage() == null ? 0 : job.getProgressPercentage())
+        .currentStep(job.getCurrentStep())
+        .createdAt(toOffsetDateTime(job.getCreatedAt()))
+        .startedAt(toOffsetDateTime(job.getStartedAt()));
+  }
+
+  private static OffsetDateTime toOffsetDateTime(Instant instant) {
+    return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
+  }
+}

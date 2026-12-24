@@ -867,6 +867,11 @@ public class VmTaskExecutor {
             correlationId(entry));
     VmOperationResult result = provider.attachIso(req).join();
     if (result.resultType() == VmOperationResult.ResultType.SUCCESS) {
+      publishEntityEvent(
+          EntityEventTypes.VM_ISO_ATTACHED,
+          vmId,
+          entry.id(),
+          Map.of("iso_content_item_id", isoItem.getId().toString()));
       completeTask(entry);
     } else {
       failTask(entry, result.message() != null ? result.message() : "attachIso failed");
@@ -907,6 +912,11 @@ public class VmTaskExecutor {
             vmId, vm.getExternalId(), rawDevice.toString(), contextOpt.get(), correlationId(entry));
     VmOperationResult result = provider.detachIso(req).join();
     if (result.resultType() == VmOperationResult.ResultType.SUCCESS) {
+      publishEntityEvent(
+          EntityEventTypes.VM_ISO_DETACHED,
+          vmId,
+          entry.id(),
+          Map.of("device_name", rawDevice.toString()));
       completeTask(entry);
     } else {
       failTask(entry, result.message() != null ? result.message() : "detachIso failed");

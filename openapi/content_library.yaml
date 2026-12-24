@@ -689,7 +689,9 @@ components:
         errorMessage:
           type: string
           nullable: true
-          description: Last replication failure message, if any.
+          description: >
+            Last replication failure message, if any. Callers without the system permission node:read
+            get a general explanation instead of the original error.
         lastReplicatedAt:
           type: string
           format: date-time

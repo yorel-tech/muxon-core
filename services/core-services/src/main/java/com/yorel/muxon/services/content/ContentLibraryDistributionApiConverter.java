@@ -19,6 +19,7 @@ import com.yorel.muxon.api.model.ContentLibraryDistribution;
 import com.yorel.muxon.api.model.ContentLibraryDistributionList;
 import com.yorel.muxon.api.model.EntityReference;
 import com.yorel.muxon.db.model.ContentLibraryDistributionEntity;
+import com.yorel.muxon.services.OperationErrorText;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +27,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ContentLibraryDistributionApiConverter {
+
+  private final OperationErrorText operationErrorText;
+
+  public ContentLibraryDistributionApiConverter(OperationErrorText operationErrorText) {
+    this.operationErrorText = operationErrorText;
+  }
 
   public ContentLibraryDistribution toApi(ContentLibraryDistributionEntity entity) {
     return toApi(entity, null);
@@ -48,7 +55,7 @@ public class ContentLibraryDistributionApiConverter {
     api.setReplicateStatus(
         ContentLibraryDistribution.ReplicateStatusEnum.fromValue(entity.getReplicateStatus()));
     api.setProgressPercent(entity.getProgressPercent());
-    api.setErrorMessage(entity.getErrorMessage());
+    api.setErrorMessage(operationErrorText.forCaller(entity.getErrorMessage()));
     if (entity.getLastReplicatedAt() != null) {
       api.setLastReplicatedAt(entity.getLastReplicatedAt().atOffset(ZoneOffset.UTC));
     }
