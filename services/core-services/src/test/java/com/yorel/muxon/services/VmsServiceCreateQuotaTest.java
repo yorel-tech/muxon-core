@@ -29,15 +29,22 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.Link;
 import com.yorel.muxon.api.model.NetworkSpec;
 import com.yorel.muxon.api.model.NicSpec;
+import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmJob;
 import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.ContentLibraryEntity;
+import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRepository;
 import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
@@ -45,8 +52,10 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,16 +75,21 @@ class VmsServiceCreateQuotaTest {
   private final UUID tenantId = UUID.randomUUID();
   private final UUID grantId = UUID.randomUUID();
   private final UUID vmId = UUID.randomUUID();
+  private final UUID datacenterId = UUID.randomUUID();
 
   private final TenantDatacenterGrantRepository grants =
       mock(TenantDatacenterGrantRepository.class);
   private final VmRepository vms = mock(VmRepository.class);
   private final ComputeProfileService profiles = mock(ComputeProfileService.class);
   private final TenantQuotaService quota = mock(TenantQuotaService.class);
+  private final StorageClassValidationService storageClasses =
+      mock(StorageClassValidationService.class);
   private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
 
+  private final ContentItemRepository contentItems = mock(ContentItemRepository.class);
+  private final ContentLibraryRepository contentLibraries = mock(ContentLibraryRepository.class);
   private final StackRepository stacks = mock(StackRepository.class);
   private final SubnetRepository subnets = mock(SubnetRepository.class);
   private final SecurityGroupRepository securityGroups = mock(SecurityGroupRepository.class);
@@ -92,23 +106,29 @@ class VmsServiceCreateQuotaTest {
 
   private final VmsService service = new VmsService();
   private final VmCreateRequest request = new VmCreateRequest();
+  private final TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
 
   @BeforeEach
   void setUp() {
     ReflectionTestUtils.setField(service, "tenantDatacenterGrantRepository", grants);
     ReflectionTestUtils.setField(service, "vmRepository", vms);
     ReflectionTestUtils.setField(service, "tenantQuotaService", quota);
+    ReflectionTestUtils.setField(service, "storageClassValidationService", storageClasses);
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
     ReflectionTestUtils.setField(service, "computeProfileService", profiles);
+    ReflectionTestUtils.setField(service, "contentItemRepository", contentItems);
+    ReflectionTestUtils.setField(service, "contentLibraryRepository", contentLibraries);
     ReflectionTestUtils.setField(service, "stackRepository", stacks);
     ReflectionTestUtils.setField(service, "subnetRepository", subnets);
     ReflectionTestUtils.setField(service, "securityGroupRepository", securityGroups);
     ReflectionTestUtils.setField(service, "subnetRbacService", subnetRbac);
 
-    TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
     grant.setId(grantId);
+    DatacenterEntity datacenter = new DatacenterEntity();
+    datacenter.setId(datacenterId);
+    grant.setDatacenter(datacenter);
     when(grants.findByIdAndTenant_Id(grantId, tenantId)).thenReturn(Optional.of(grant));
     when(vms.save(any()))
         .thenAnswer(
@@ -206,6 +226,84 @@ class VmsServiceCreateQuotaTest {
         .save(argThat(vm -> stackId.equals(vm.getStackId()) && subnetId.equals(vm.getSubnetId())));
   }
 
+  @Test
+  void rejectsDiskInStorageClassTheTenantCannotUse() {
+    allowStorageClasses("balanced");
+    addDisks(null, disk("balanced"), disk("fast-ssd"));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void rejectsDefaultStorageClassTheTenantCannotUse() {
+    allowStorageClasses("balanced");
+    addDisks("fast-ssd", disk("balanced"));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void rejectsStorageClassThatDiffersOnlyInCaseOrSpaces() {
+    allowStorageClasses("fast-ssd");
+    addDisks(null, disk("Fast-SSD "));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void acceptsAllowedStorageClasses() {
+    allowStorageClasses("balanced", "fast-ssd");
+    when(workflow.createVM(any())).thenReturn(job);
+    addDisks("balanced", disk("fast-ssd"), disk(null));
+
+    assertEquals(vmId, service.createVm(tenantId, request).getId());
+  }
+
+  @Test
+  void needsAClassOnEveryDiskWhenTheGrantLimitsByClass() {
+    limitByClass();
+    allowStorageClasses("fast-ssd");
+    addDisks(null, disk("fast-ssd"), disk(null));
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void needsADiskWhenTheGrantLimitsByClass() {
+    limitByClass();
+
+    assertUnprocessable();
+  }
+
+  @Test
+  void defaultClassCoversDisksWhenTheGrantLimitsByClass() {
+    limitByClass();
+    allowStorageClasses("fast-ssd");
+    when(workflow.createVM(any())).thenReturn(job);
+    addDisks("fast-ssd", disk(null));
+
+    assertEquals(vmId, service.createVm(tenantId, request).getId());
+  }
+
+  private void limitByClass() {
+    grant.setLimits(Map.of("storageClassLimitsGb", Map.of("fast-ssd", 100)));
+  }
+
+  private void allowStorageClasses(String... names) {
+    when(storageClasses.getEffectiveStorageClasses(tenantId, datacenterId))
+        .thenReturn(List.of(names));
+  }
+
+  private void addDisks(String defaultClass, DiskSpec... disks) {
+    request
+        .getSpec()
+        .setStorage(new StorageSpec().vmStorageClass(defaultClass).disks(List.of(disks)));
+  }
+
+  private static DiskSpec disk(String storageClass) {
+    return new DiskSpec().sizeMb(1024).storageClass(storageClass);
+  }
+
   private UUID usableSubnet() {
     UUID id = UUID.randomUUID();
     when(subnets.belongsToGrant(id, grantId)).thenReturn(true);
@@ -260,6 +358,67 @@ class VmsServiceCreateQuotaTest {
     verify(quota).checkVmFits(eq(grantId), argThat(spec -> fromProfile.equals(spec.getCompute())));
     verify(vms).save(argThat(vm -> vm.getSpec().contains("\"memorySizeMb\":8192")));
     verify(workflow).createVM(argThat(r -> r.getSpecJson().contains("\"cpus\":4")));
+  }
+
+  @Test
+  void disksBeyondTheTemplatesAreCheckedStoredAndDispatched() {
+    ContentItemEntity template = template();
+    when(contentItems.findById(template.getId())).thenReturn(Optional.of(template));
+    when(workflow.createVM(any())).thenReturn(job);
+    allowStorageClasses("hdd");
+    request.setContentItemId(template.getId());
+    request
+        .getSpec()
+        .setStorage(
+            new StorageSpec()
+                .disks(
+                    List.of(
+                        new DiskSpec().sizeMb(20480),
+                        new DiskSpec().sizeMb(102400).storageClass("hdd"))));
+
+    service.createVm(tenantId, request);
+
+    verify(quota)
+        .checkVmFits(
+            eq(grantId),
+            argThat(
+                spec ->
+                    spec.getStorage().getDisks().stream()
+                        .map(DiskSpec::getSizeMb)
+                        .toList()
+                        .equals(List.of(20480, 102400))));
+    verify(vms).save(argThat(vm -> vm.getSpec().contains("\"sizeMb\":102400")));
+    verify(workflow).createVM(argThat(r -> r.getSpecJson().contains("\"sizeMb\":102400")));
+  }
+
+  @Test
+  void rejectsMoreDisksThanAVmCanHave() {
+    request
+        .getSpec()
+        .setStorage(new StorageSpec().disks(Collections.nCopies(32, new DiskSpec().sizeMb(1024))));
+
+    assertThrows(IllegalArgumentException.class, () -> service.createVm(tenantId, request));
+
+    verifyNoInteractions(quota, workflow);
+  }
+
+  private ContentItemEntity template() {
+    ContentLibraryEntity library = new ContentLibraryEntity();
+    library.setId(UUID.randomUUID());
+    library.setTenantId(tenantId);
+    when(contentLibraries.findById(library.getId())).thenReturn(Optional.of(library));
+    ContentItemEntity template = new ContentItemEntity();
+    template.setLibraryId(library.getId());
+    template.setId(UUID.randomUUID());
+    template.setContentType("vm_template");
+    template.setContentStatus("available");
+    template.setTemplateSpec(
+        Map.of(
+            "spec",
+            Map.of(
+                "compute", Map.of("cpuCores", 1, "memoryMB", 1024),
+                "disks", List.of(Map.of("id", "root", "sizeBytes", 1073741824L)))));
+    return template;
   }
 
   @Test

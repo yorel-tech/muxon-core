@@ -15,6 +15,7 @@ dependencies {
     implementation(libs.spring.boot.starter.security)
     implementation(libs.spring.boot.starter.oauth2.resource.server)
     implementation(libs.spring.boot.starter.cache)
+    implementation(libs.spring.boot.starter.mail)
     implementation(libs.caffeine)
     compileOnly(libs.swagger.annotations)
     compileOnly(libs.lombok)
@@ -43,6 +44,7 @@ dependencies {
     testImplementation("org.mockito:mockito-core:5.20.0")
     testImplementation("org.mockito:mockito-junit-jupiter:5.20.0")
     testImplementation("org.springframework:spring-test:7.0.5")
+    testImplementation("com.icegreen:greenmail:2.1.18")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

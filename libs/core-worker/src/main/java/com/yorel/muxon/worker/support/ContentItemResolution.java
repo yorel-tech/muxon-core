@@ -17,8 +17,11 @@ package com.yorel.muxon.worker.support;
 
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.providers.IsoAttachment;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 public final class ContentItemResolution {
 
@@ -53,6 +56,27 @@ public final class ContentItemResolution {
     if (item.getProviderRelativePath() == null || item.getProviderRelativePath().isBlank()) {
       throw new IllegalStateException("Content item has no provider path: " + item.getId());
     }
+  }
+
+  /**
+   * Images of a template's disks, in disk order. A template is a directory holding {@code
+   * template.json} and {@code disks/disk-0.qcow2}, {@code disk-1.qcow2} and so on. The VM boots
+   * from the first.
+   */
+  public static List<String> templateDiskImagePaths(ContentItemEntity template) {
+    String baseDir =
+        Path.of(template.getProviderRelativePath()).getParent().toString().replace('\\', '/');
+    return IntStream.range(0, Math.max(1, templateDiskCount(template)))
+        .mapToObj(i -> baseDir + "/disks/disk-" + i + ".qcow2")
+        .toList();
+  }
+
+  private static int templateDiskCount(ContentItemEntity template) {
+    return template.getTemplateSpec() != null
+            && template.getTemplateSpec().get("spec") instanceof Map<?, ?> spec
+            && spec.get("disks") instanceof List<?> disks
+        ? disks.size()
+        : 0;
   }
 
   public static IsoAttachment toIsoAttachment(ContentItemEntity item) {

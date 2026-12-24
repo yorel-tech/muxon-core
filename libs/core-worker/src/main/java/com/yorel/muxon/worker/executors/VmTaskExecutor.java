@@ -34,6 +34,7 @@ import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
+import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
@@ -130,6 +131,8 @@ public class VmTaskExecutor {
   @Autowired private VmRepository vmRepository;
   @Autowired private ContentItemRepository contentItemRepository;
   @Autowired private QueueEntryRepository queueEntryRepository;
+
+  @Autowired private StorageOverrideRepository storageOverrideRepository;
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
@@ -245,6 +248,7 @@ public class VmTaskExecutor {
     }
 
     String sourceImagePath = null;
+    List<String> extraDiskImagePaths = List.of();
     String sourceImageResolution = "none";
     List<IsoAttachment> isoAttachments = new ArrayList<>();
     InstallSpec install = null;
@@ -268,12 +272,9 @@ public class VmTaskExecutor {
                     () ->
                         new IllegalStateException("Template not found: " + vm.getContentItemId()));
         ContentItemResolution.assertAvailableTemplate(tpl);
-        // vm_template content items are directories (template.json + disks/). Providers need a disk
-        // image path.
-        // We use disk-0 as the boot disk by convention.
-        String rel = tpl.getProviderRelativePath();
-        String baseDir = java.nio.file.Path.of(rel).getParent().toString().replace('\\', '/');
-        sourceImagePath = baseDir + "/disks/disk-0.qcow2";
+        List<String> images = ContentItemResolution.templateDiskImagePaths(tpl);
+        sourceImagePath = images.getFirst();
+        extraDiskImagePaths = images.subList(1, images.size());
         sourceImageResolution = "contentItem.template:" + vm.getContentItemId();
       }
 
@@ -371,12 +372,16 @@ public class VmTaskExecutor {
             .providerContext(createContext)
             .correlationId(requestId)
             .sourceImagePath(sourceImagePath)
+            .extraDiskImagePaths(extraDiskImagePaths)
             .isoAttachments(isoAttachments)
             .installIso(installIso)
             .customizationSeed(customizationSeed)
             .enableGuestAgent(customizationSeed != null)
             .subnetId(requestSubnetId)
             .nicAttachments(nicAttachments)
+            .diskStorageNames(
+                DiskStorageNames.resolve(
+                    readSpec(specJson), provider.id(), storageOverrideRepository))
             .build();
 
     if (log.isDebugEnabled()) {
