@@ -365,6 +365,7 @@ class VmsServiceCreateQuotaTest {
     ContentItemEntity template = template();
     when(contentItems.findById(template.getId())).thenReturn(Optional.of(template));
     when(workflow.createVM(any())).thenReturn(job);
+    allowStorageClasses("hdd");
     request.setContentItemId(template.getId());
     request
         .getSpec()

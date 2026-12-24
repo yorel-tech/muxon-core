@@ -34,6 +34,7 @@ import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
+import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
@@ -130,6 +131,8 @@ public class VmTaskExecutor {
   @Autowired private VmRepository vmRepository;
   @Autowired private ContentItemRepository contentItemRepository;
   @Autowired private QueueEntryRepository queueEntryRepository;
+
+  @Autowired private StorageOverrideRepository storageOverrideRepository;
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
@@ -376,6 +379,9 @@ public class VmTaskExecutor {
             .enableGuestAgent(customizationSeed != null)
             .subnetId(requestSubnetId)
             .nicAttachments(nicAttachments)
+            .diskStorageNames(
+                DiskStorageNames.resolve(
+                    readSpec(specJson), provider.id(), storageOverrideRepository))
             .build();
 
     if (log.isDebugEnabled()) {
