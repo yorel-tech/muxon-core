@@ -89,6 +89,20 @@ class ProxmoxVmSizeTest {
   }
 
   @Test
+  void eachDiskGoesOnTheStorageChosenForIt() {
+    Map<String, Object> params =
+        createParams(
+            "{}",
+            "[{\"sizeMb\":20480},{\"sizeMb\":10240},{\"sizeMb\":1024}]",
+            List.of("fast-zfs", "", "truenas-nfs"),
+            "local:import/disk-0.qcow2");
+
+    assertEquals("fast-zfs:0,import-from=local:import/disk-0.qcow2", params.get("scsi0"));
+    assertEquals("local-lvm:10,format=raw", params.get("scsi1"));
+    assertEquals("truenas-nfs:1", params.get("scsi2"));
+  }
+
+  @Test
   void theLargestNumberOfDisksFits() {
     String disks = String.join(",", Collections.nCopies(31, "{\"sizeMb\":1024}"));
 
@@ -102,6 +116,11 @@ class ProxmoxVmSizeTest {
 
   private static Map<String, Object> createParams(
       String compute, String disks, String image, String... extraImages) {
+    return createParams(compute, disks, List.of(), image, extraImages);
+  }
+
+  private static Map<String, Object> createParams(
+      String compute, String disks, List<String> storage, String image, String... extraImages) {
     ProviderEntity provider = new ProviderEntity();
     provider.setId(UUID.randomUUID());
     provider.setEndpoint("https://pve.example.com:8006");
@@ -112,6 +131,7 @@ class ProxmoxVmSizeTest {
             .spec("{\"compute\":" + compute + ",\"storage\":{\"disks\":" + disks + "}}")
             .sourceImagePath(image)
             .extraDiskImagePaths(List.of(extraImages))
+            .diskStorageNames(storage)
             .providerContext(context)
             .build();
 

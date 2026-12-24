@@ -56,6 +56,9 @@ Use a Proxmox server that you can throw away. It can be a VM with nested virtual
 free disk space. The containers must be able to reach the address, so do not use `127.0.0.1`. An API token
 does not work, because Proxmox does not accept one for image uploads.
 
+The storage class placement test adds a directory storage under `/var/lib/its-*` and removes it from the
+Proxmox configuration afterwards, so the user needs permission to manage storage.
+
 The tests delete the VMs they create. The copied template images stay in `local`, because the containers
 stop before Muxon removes them. The tests fail, and are not skipped, when a setting is missing.
 
