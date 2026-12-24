@@ -1387,7 +1387,10 @@ paths:
         - BearerAuth: []
       responses:
         '200':
-          description: Effective storage classes
+          description: >-
+            Names of the registered storage classes on both the datacenter's list and the grant's
+            override list. A missing or empty list does not restrict anything. Empty if the tenant has
+            no grant for the datacenter.
           content:
             application/json:
               schema:

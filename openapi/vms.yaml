@@ -79,7 +79,7 @@ components:
           description: Disk size in MB
         storageClass:
           type: string
-          description: Storage class for this disk (e.g. ssd, hdd, nvme)
+          description: Storage class for this disk (e.g. fast-ssd). Must be one the tenant can use in the datacenter.
 
     StorageSpec:
       type: object
@@ -93,7 +93,7 @@ components:
           description: List of disks attached to the VM
         vmStorageClass:
           type: string
-          description: Default VM storage class (applies when disk storageClass is not set)
+          description: Default VM storage class (applies when disk storageClass is not set). Must be one the tenant can use in the datacenter.
 
     NicSpec:
       type: object
