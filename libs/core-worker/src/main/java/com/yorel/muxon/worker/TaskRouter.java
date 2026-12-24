@@ -58,7 +58,7 @@ public class TaskRouter {
     }
 
     // Queued against the provider, but the content executor is the one that carries it out.
-    if (ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE.equals(command.queueType())) {
+    if (ProviderQueueCommands.isContentCopyCommand(command.queueType())) {
       contentTaskExecutor.execute(command);
       return;
     }

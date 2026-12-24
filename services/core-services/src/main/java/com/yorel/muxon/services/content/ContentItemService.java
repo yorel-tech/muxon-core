@@ -44,16 +44,19 @@ public class ContentItemService {
   private final ContentItemApiConverter converter;
   private final VmTemplateValidator vmTemplateValidator;
   private final ContentItemArtifactDeletionService contentItemArtifactDeletionService;
+  private final ContentCopyCleanupService copyCleanupService;
 
   public ContentItemService(
       ContentItemRepository contentItemRepository,
       ContentItemApiConverter converter,
       VmTemplateValidator vmTemplateValidator,
-      ContentItemArtifactDeletionService contentItemArtifactDeletionService) {
+      ContentItemArtifactDeletionService contentItemArtifactDeletionService,
+      ContentCopyCleanupService copyCleanupService) {
     this.contentItemRepository = contentItemRepository;
     this.converter = converter;
     this.vmTemplateValidator = vmTemplateValidator;
     this.contentItemArtifactDeletionService = contentItemArtifactDeletionService;
+    this.copyCleanupService = copyCleanupService;
   }
 
   public ContentItemList listByLibrary(UUID libraryId, Integer page, Integer perPage) {
@@ -194,6 +197,7 @@ public class ContentItemService {
         contentItemRepository
             .findById(id)
             .orElseThrow(() -> new EntityNotFoundException("Content item not found: " + id));
+    copyCleanupService.removeItemCopies(entity);
     contentItemArtifactDeletionService.deleteStoredArtifacts(entity);
     contentItemRepository.deleteById(id);
   }
@@ -207,6 +211,7 @@ public class ContentItemService {
     if (!libraryId.equals(entity.getLibraryId())) {
       throw new EntityNotFoundException("Content item not found: " + itemId);
     }
+    copyCleanupService.removeItemCopies(entity);
     contentItemArtifactDeletionService.deleteStoredArtifacts(entity);
     contentItemRepository.deleteById(itemId);
   }

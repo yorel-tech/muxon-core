@@ -115,15 +115,20 @@ public final class ProxmoxStorageUploader {
    */
   public static String encodeMuxonUploadFilename(
       java.util.UUID libraryId, java.util.UUID itemId, String originalLeaf) {
-    String lib = libraryId.toString().replace("-", "").substring(0, 8);
-    String item = itemId.toString().replace("-", "").substring(0, 8);
     String safeOriginal =
         originalLeaf == null || originalLeaf.isBlank() ? "artifact" : originalLeaf;
-    String base = "muxon-" + lib + "-" + item + "-" + safeOriginal;
+    String base = muxonUploadPrefix(libraryId, itemId) + safeOriginal;
     if (base.length() <= MAX_FILENAME_LEN) {
       return base;
     }
     return base.substring(0, MAX_FILENAME_LEN);
+  }
+
+  /** The start of every upload filename of an item: {@code muxon-{lib8}-{item8}-}. */
+  static String muxonUploadPrefix(java.util.UUID libraryId, java.util.UUID itemId) {
+    String lib = libraryId.toString().replace("-", "").substring(0, 8);
+    String item = itemId.toString().replace("-", "").substring(0, 8);
+    return "muxon-" + lib + "-" + item + "-";
   }
 
   /**

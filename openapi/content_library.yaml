@@ -950,6 +950,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /platform/content-libraries/{libraryId}/sync:
     parameters:
@@ -1062,6 +1064,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /platform/content-libraries/{libraryId}/distributions/{distributionId}/replicate:
     parameters:
@@ -1249,6 +1253,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /platform/content-libraries/{libraryId}/items/{itemId}/download:
     parameters:
@@ -1510,6 +1516,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /tenants/{tenantId}/content-libraries/{libraryId}/publish:
     parameters:
@@ -1581,6 +1589,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /tenants/{tenantId}/content-libraries/{libraryId}/distributions/{distributionId}/replicate:
     parameters:
@@ -1772,6 +1782,8 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   /tenants/{tenantId}/content-libraries/{libraryId}/items/{itemId}/download:
     parameters:
