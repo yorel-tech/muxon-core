@@ -185,6 +185,15 @@ public class LibvirtVmProvider implements VmProvider {
                 pathPool.create(0);
               }
               String poolPath = poolTargetPath(pathPool);
+              if (request.installIso() != null) {
+                // First in the list, so it is the CD-ROM the VM boots when its disk is empty.
+                resolvedIsos.add(
+                    new IsoAttachment(
+                        resolveStoragePath(poolPath, request.installIso().isoPath()),
+                        LibvirtXmlBuilder.INSTALL_ISO_DEVICE,
+                        false,
+                        request.installIso().metadata()));
+              }
               for (IsoAttachment iso : request.isoAttachments()) {
                 String abs = resolveStoragePath(poolPath, iso.isoPath());
                 resolvedIsos.add(
@@ -987,7 +996,9 @@ public class LibvirtVmProvider implements VmProvider {
             String xml =
                 "<disk type='file' device='cdrom'>"
                     + "<target dev='"
-                    + request.deviceName()
+                    + ("install".equals(request.deviceName())
+                        ? LibvirtXmlBuilder.INSTALL_ISO_DEVICE
+                        : request.deviceName())
                     + "' bus='sata'/>"
                     + "</disk>";
             domain.detachDeviceFlags(xml, VIR_DOMAIN_AFFECT_LIVE | VIR_DOMAIN_AFFECT_CONFIG);

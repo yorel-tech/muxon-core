@@ -49,7 +49,9 @@ public record VmCreationRequest(
     /** Stack ID this VM belongs to. */
     UUID stackId,
     /** Provider-resolved NICs in guest order. Empty means no subnet attachment yet. */
-    List<ResolvedNicAttachment> nicAttachments) {
+    List<ResolvedNicAttachment> nicAttachments,
+    /** ISO the VM installs from, booted while the disk is empty; null otherwise. */
+    IsoAttachment installIso) {
   public VmCreationRequest {
     isoAttachments = isoAttachments == null ? List.of() : List.copyOf(isoAttachments);
     securityGroupIds = securityGroupIds == null ? List.of() : List.copyOf(securityGroupIds);
@@ -78,6 +80,7 @@ public record VmCreationRequest(
     private List<UUID> securityGroupIds = Collections.emptyList();
     private UUID stackId;
     private List<ResolvedNicAttachment> nicAttachments = Collections.emptyList();
+    private IsoAttachment installIso;
 
     public VmCreationRequestBuilder vmId(UUID vmId) {
       this.vmId = vmId;
@@ -164,6 +167,11 @@ public record VmCreationRequest(
       return this;
     }
 
+    public VmCreationRequestBuilder installIso(IsoAttachment installIso) {
+      this.installIso = installIso;
+      return this;
+    }
+
     public VmCreationRequest build() {
       return new VmCreationRequest(
           vmId,
@@ -182,7 +190,8 @@ public record VmCreationRequest(
           fabricNetworkType,
           securityGroupIds,
           stackId,
-          nicAttachments);
+          nicAttachments,
+          installIso);
     }
   }
 }

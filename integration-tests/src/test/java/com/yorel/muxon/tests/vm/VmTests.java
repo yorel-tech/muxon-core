@@ -22,6 +22,7 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DiskSpec;
@@ -413,5 +414,44 @@ public class VmTests extends BaseIntegrationTest {
     response
         .then()
         .body("details", anyOf(hasKey(containsString("cpu")), hasKey(containsString("memory"))));
+  }
+
+  @Test
+  public void testGuestPasswordIsNotStoredInTheCreateJob() {
+    String vmName = VmTestUtil.generateUniqueVmName();
+    String password = "guest-password-not-to-be-stored";
+    Map<String, Object> body = new HashMap<>();
+    body.put("name", vmName);
+    body.put("tenant_datacenter_grant_id", tenantDatacenterGrantId);
+    body.put(
+        "spec",
+        Map.of(
+            "compute", Map.of("cpus", 1, "memorySizeMb", 1024),
+            "storage", Map.of("disks", List.of(Map.of("sizeMb", 10240)))));
+    body.put(
+        "customization",
+        Map.of(
+            "osFamily",
+            "linux",
+            "linux",
+            Map.of("users", List.of(Map.of("name", "ops", "password", password)))));
+
+    Response response =
+        given()
+            .header("Authorization", "Bearer " + accessToken)
+            .contentType("application/json")
+            .body(body)
+            .when()
+            .post("/tenants/" + tenantId + "/vms");
+    assertStatusCode(response, 202);
+    String vmId = response.jsonPath().getString("id");
+
+    assertEquals(
+        "0",
+        environment.sql(
+            "select count(*) from orchestrator_queue where payload::text like '%"
+                + password
+                + "%'"));
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
   }
 }

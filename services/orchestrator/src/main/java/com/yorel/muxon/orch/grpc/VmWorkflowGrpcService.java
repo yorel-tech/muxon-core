@@ -71,19 +71,15 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
           if (!request.getIsoContentIdsList().isEmpty()) {
             payload.put("isoContentItemIds", request.getIsoContentIdsList());
           }
-          if (!request.getCustomizationJson().isBlank()) {
-            payload.put("customizationJson", request.getCustomizationJson());
-          }
           log.debug(
               "VM workflow gRPC createVM: vmId={}, correlationId={}, grantId={}, specJsonChars={}, "
-                  + "sourceImagePathSet={}, isoContentIdCount={}, hasCustomization={}",
+                  + "sourceImagePathSet={}, isoContentIdCount={}",
               request.getVmId(),
               request.getCorrelationId(),
               request.getTenantDatacenterGrantId(),
               request.getSpecJson() != null ? request.getSpecJson().length() : 0,
               !request.getSourceImagePath().isBlank(),
-              request.getIsoContentIdsList().size(),
-              !request.getCustomizationJson().isBlank());
+              request.getIsoContentIdsList().size());
           return jobService.createJob(
               JobType.VM_CREATE,
               EntityType.VM,

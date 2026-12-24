@@ -86,6 +86,10 @@ public final class ContentLibraryProviderPaths {
     if (base.equals("artifact") && itemName != null && !itemName.isBlank()) {
       base = sanitizeFilename(itemName.replace(' ', '_'));
     }
+    // Proxmox only accepts an ISO whose name ends in .iso, and names often have other dots.
+    if (ct.equals("iso")) {
+      return base.toLowerCase(Locale.ROOT).endsWith(".iso") ? base : base + ".iso";
+    }
     if (base.contains(".")) {
       return base;
     }

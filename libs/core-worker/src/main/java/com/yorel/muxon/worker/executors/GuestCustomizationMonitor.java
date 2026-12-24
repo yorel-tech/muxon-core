@@ -60,6 +60,9 @@ public class GuestCustomizationMonitor {
   private static final Duration DEFAULT_POLL_INTERVAL = Duration.ofSeconds(10);
   private static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(20);
 
+  /** An operating system install takes far longer than a first boot. */
+  static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(60);
+
   private final VmProvider provider;
   private final EntityEventQueue entityEventQueue;
   private final ObjectMapper objectMapper;
@@ -72,7 +75,10 @@ public class GuestCustomizationMonitor {
   private final boolean isWindows;
 
   private final Duration pollInterval;
-  private final Instant deadline;
+  private Instant deadline;
+
+  /** An unattended install from ISO: any agent answer means the installed system has booted. */
+  private boolean installing;
 
   private ScheduledFuture<?> task;
 
@@ -125,6 +131,17 @@ public class GuestCustomizationMonitor {
     this.deadline = Instant.now().plus(timeout);
   }
 
+  /**
+   * Watches an unattended install instead of a first boot.
+   *
+   * @param remaining how much longer to wait for the installed system
+   */
+  public GuestCustomizationMonitor installing(Duration remaining) {
+    this.installing = true;
+    this.deadline = Instant.now().plus(remaining);
+    return this;
+  }
+
   public void start() {
     log.info(
         "GuestCustomizationMonitor started: vmId={}, externalVmId={}, isWindows={}, deadline={}",
@@ -132,7 +149,10 @@ public class GuestCustomizationMonitor {
         externalVmId,
         isWindows,
         deadline);
-    publishPhaseUpdate(CustomizationPhase.WAITING_AGENT, null, "Waiting for QEMU guest agent");
+    publishPhaseUpdate(
+        CustomizationPhase.WAITING_AGENT,
+        null,
+        installing ? "Installing from ISO" : "Waiting for QEMU guest agent");
     task =
         scheduler.scheduleWithFixedDelay(
             this::poll, pollInterval.toSeconds(), pollInterval.toSeconds(), TimeUnit.SECONDS);
@@ -141,6 +161,13 @@ public class GuestCustomizationMonitor {
   private void poll() {
     try {
       if (Instant.now().isAfter(deadline)) {
+        if (installing) {
+          finish(
+              CustomizationPhase.UNCONFIRMED,
+              "Install not confirmed: the guest agent did not answer. Check the VM console.",
+              null);
+          return;
+        }
         log.warn("GuestCustomizationMonitor timeout: vmId={}", vmId);
         complete(
             false, "Customization timed out after " + DEFAULT_TIMEOUT.toMinutes() + " minutes");
@@ -151,6 +178,11 @@ public class GuestCustomizationMonitor {
 
       if (!info.agentReachable()) {
         log.debug("QGA not yet reachable for vmId={}", vmId);
+        return;
+      }
+
+      if (installing) {
+        complete(true, "Installed", info);
         return;
       }
 
@@ -226,11 +258,14 @@ public class GuestCustomizationMonitor {
   }
 
   private void complete(boolean success, String message, GuestAgentInfo info) {
+    finish(success ? CustomizationPhase.COMPLETE : CustomizationPhase.FAILED, message, info);
+  }
+
+  private void finish(CustomizationPhase phase, String message, GuestAgentInfo info) {
     if (task != null) {
       task.cancel(false);
     }
-
-    CustomizationPhase phase = success ? CustomizationPhase.COMPLETE : CustomizationPhase.FAILED;
+    boolean success = phase != CustomizationPhase.FAILED;
     publishPhaseUpdate(phase, null, message);
 
     Map<String, Object> payload = new HashMap<>();
@@ -279,7 +314,9 @@ public class GuestCustomizationMonitor {
       status.setPhase(phase);
       status.setSubPhase(subPhase);
       status.setMessage(message);
-      if (phase == CustomizationPhase.COMPLETE || phase == CustomizationPhase.FAILED) {
+      if (phase == CustomizationPhase.COMPLETE
+          || phase == CustomizationPhase.FAILED
+          || phase == CustomizationPhase.UNCONFIRMED) {
         status.setCompletedAt(Instant.now());
       }
       Map<String, Object> payload = new HashMap<>();

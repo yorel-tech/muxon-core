@@ -67,4 +67,11 @@ class ContentLibraryProviderPathsTest {
     assertFalse(seg.contains(" "));
     assertEquals("muxon-local-19", seg);
   }
+
+  @Test
+  void anIsoNameAlwaysEndsInIso() {
+    assertEquals(
+        "ubuntu-22.04.iso", ContentLibraryProviderPaths.filenameForStorage("ubuntu-22.04", "iso"));
+    assertEquals("Fedora.ISO", ContentLibraryProviderPaths.filenameForStorage("Fedora.ISO", "iso"));
+  }
 }

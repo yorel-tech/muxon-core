@@ -31,4 +31,21 @@ class LibvirtXmlBuilderTest {
     assertTrue(xml.contains("<vcpu>6</vcpu>"), xml);
     assertTrue(xml.contains("<memory unit='MiB'>12288</memory>"), xml);
   }
+
+  @Test
+  void bootsTheDiskBeforeTheInstallIso() {
+    String xml =
+        LibvirtXmlBuilder.buildDomainXml(
+            UUID.randomUUID(),
+            "{}",
+            "/pool/disk.qcow2",
+            java.util.List.of(
+                new com.yorel.muxon.providers.IsoAttachment(
+                    "/pool/fedora.iso",
+                    LibvirtXmlBuilder.INSTALL_ISO_DEVICE,
+                    false,
+                    java.util.Map.of())));
+
+    assertTrue(xml.indexOf("<boot dev='hd'/>") < xml.indexOf("<boot dev='cdrom'/>"), xml);
+  }
 }

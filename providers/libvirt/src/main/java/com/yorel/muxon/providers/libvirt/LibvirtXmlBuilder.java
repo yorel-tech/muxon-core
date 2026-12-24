@@ -30,6 +30,9 @@ import java.util.UUID;
  */
 public class LibvirtXmlBuilder {
 
+  /** Drive of the ISO a VM installs from. */
+  public static final String INSTALL_ISO_DEVICE = "sda";
+
   /** Default disk size in GiB when not specified in spec. */
   static final long DEFAULT_DISK_CAPACITY_MIB = 10 * 1024L;
 
@@ -112,7 +115,12 @@ public class LibvirtXmlBuilder {
     xml.append("  <vcpu>").append(size.cpus()).append("</vcpu>\n");
     xml.append("  <os>\n");
     xml.append("    <type arch='x86_64' machine='pc'>hvm</type>\n");
-    if (anyBootableIso) {
+    boolean installs = isos.stream().anyMatch(i -> INSTALL_ISO_DEVICE.equals(i.deviceName()));
+    if (installs) {
+      // Disk first, so the installer does not run again after it has installed.
+      xml.append("    <boot dev='hd'/>\n");
+      xml.append("    <boot dev='cdrom'/>\n");
+    } else if (anyBootableIso) {
       xml.append("    <boot dev='cdrom'/>\n");
       xml.append("    <boot dev='hd'/>\n");
     } else {

@@ -20,6 +20,7 @@ dependencies {
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)
     implementation(libs.jackson.annotations)
+    implementation(libs.jackson.dataformat.toml)
     implementation(libs.aws.s3)
     implementation(project(":libs:core-api"))
     implementation(project(":libs:core-auth"))
