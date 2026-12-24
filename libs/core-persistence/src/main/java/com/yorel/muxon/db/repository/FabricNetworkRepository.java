@@ -21,6 +21,7 @@ import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkStatus;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -37,6 +38,12 @@ public interface FabricNetworkRepository extends JpaRepository<FabricNetworkEnti
       "SELECT f FROM FabricNetworkEntity f WHERE f.nodeCluster.id = :clusterId AND f.role = :role AND f.status = 'ACTIVE'")
   List<FabricNetworkEntity> findActiveByNodeClusterIdAndRole(
       @Param("clusterId") UUID clusterId, @Param("role") FabricNetworkRole role);
+
+  @Modifying
+  @Query(
+      "DELETE FROM FabricNetworkEntity f WHERE f.nodeCluster.id IN "
+          + "(SELECT c.id FROM NodeClusterEntity c WHERE c.provider.id = :providerId)")
+  void deleteAllByProviderId(@Param("providerId") UUID providerId);
 
   boolean existsByNodeClusterIdAndName(UUID nodeClusterId, String name);
 }

@@ -25,6 +25,7 @@ import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.TenantEntity;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -33,6 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class TenantsService {
@@ -40,6 +42,10 @@ public class TenantsService {
   @Autowired private TenantRepository tenantRepository;
 
   @Autowired private AuthorizationService authorizationService;
+
+  @Autowired private TenantDatacenterGrantRepository grantRepository;
+
+  @Autowired private GrantRemovalService grantRemovalService;
 
   @Autowired(required = false)
   private TenantNetworkPolicyService tenantNetworkPolicyService;
@@ -82,10 +88,14 @@ public class TenantsService {
     return mapEntityToApi(saved);
   }
 
+  @Transactional
   public void deleteTenant(UUID tenantId) {
     if (!tenantRepository.existsById(tenantId)) {
       throw new EntityNotFoundException("Tenant not found: " + tenantId);
     }
+    grantRepository
+        .findByTenant_Id(tenantId)
+        .forEach(grant -> grantRemovalService.remove(grant.getId()));
     tenantRepository.deleteById(tenantId);
   }
 

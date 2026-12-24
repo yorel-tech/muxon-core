@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -29,6 +30,9 @@ public interface DatacenterRepository extends JpaRepository<DatacenterEntity, ja
 
   /** Find a datacenter by its node cluster ID. */
   Optional<DatacenterEntity> findByNodeClusterId(UUID nodeClusterId);
+
+  /** Find the datacenters on a provider's node clusters. */
+  List<DatacenterEntity> findByNodeCluster_Provider_IdOrderByName(UUID providerId);
 
   /** Check if a datacenter exists with the given name. */
   boolean existsByName(String name);

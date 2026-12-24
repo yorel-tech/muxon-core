@@ -28,6 +28,8 @@ public interface FloatingIpRepository extends JpaRepository<FloatingIpEntity, UU
 
   List<FloatingIpEntity> findByTenantId(UUID tenantId);
 
+  boolean existsByDatacenterId(UUID datacenterId);
+
   List<FloatingIpEntity> findByTenantIdAndDatacenterId(UUID tenantId, UUID datacenterId);
 
   List<FloatingIpEntity> findByTenantIdAndStatus(UUID tenantId, FloatingIpStatus status);

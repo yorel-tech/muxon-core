@@ -45,6 +45,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -63,6 +64,8 @@ public class TenantDatacenterGrantService {
       storageClassValidationService;
 
   @Autowired private TenantQuotaService tenantQuotaService;
+
+  @Autowired private GrantRemovalService grantRemovalService;
 
   @Autowired private ObjectMapper objectMapper;
 
@@ -179,6 +182,7 @@ public class TenantDatacenterGrantService {
     return mapEntityToGrant(saved);
   }
 
+  @Transactional
   public void deleteTenantDatacenterGrant(UUID tenantId, UUID datacenterId) {
     TenantDatacenterGrantEntity entity =
         grantRepository
@@ -190,7 +194,7 @@ public class TenantDatacenterGrantService {
                             + tenantId
                             + " and datacenter "
                             + datacenterId));
-    grantRepository.delete(entity);
+    grantRemovalService.remove(entity.getId());
   }
 
   public GetTenantDatacenterEffective200Response getTenantDatacenterEffective(

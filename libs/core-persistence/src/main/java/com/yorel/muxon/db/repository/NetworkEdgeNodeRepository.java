@@ -29,6 +29,8 @@ public interface NetworkEdgeNodeRepository extends JpaRepository<NetworkEdgeNode
 
   List<NetworkEdgeNodeEntity> findByDatacenterId(UUID datacenterId);
 
+  boolean existsByDatacenterId(UUID datacenterId);
+
   List<NetworkEdgeNodeEntity> findByDatacenterIdAndStatus(
       UUID datacenterId, NetworkEdgeNodeStatus status);
 

@@ -300,7 +300,7 @@ paths:
         '403':
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '409':
-          description: Provider has active VMs or datacenters
+          description: The provider is still used by datacenters
           content:
             application/json:
               schema:
