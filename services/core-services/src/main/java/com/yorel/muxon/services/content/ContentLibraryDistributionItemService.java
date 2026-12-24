@@ -23,6 +23,7 @@ import com.yorel.muxon.db.repository.ContentItemDistributionRepository;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.ContentLibraryDistributionRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
+import com.yorel.muxon.services.OperationErrorText;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -37,16 +38,19 @@ public class ContentLibraryDistributionItemService {
   private final ContentLibraryDistributionRepository distributionRepository;
   private final ContentItemDistributionRepository itemDistributionRepository;
   private final ContentItemRepository contentItemRepository;
+  private final OperationErrorText operationErrorText;
 
   public ContentLibraryDistributionItemService(
       ContentLibraryRepository contentLibraryRepository,
       ContentLibraryDistributionRepository distributionRepository,
       ContentItemDistributionRepository itemDistributionRepository,
-      ContentItemRepository contentItemRepository) {
+      ContentItemRepository contentItemRepository,
+      OperationErrorText operationErrorText) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.distributionRepository = distributionRepository;
     this.itemDistributionRepository = itemDistributionRepository;
     this.contentItemRepository = contentItemRepository;
+    this.operationErrorText = operationErrorText;
   }
 
   public ContentItemDistributionList listForPlatformLibrary(
@@ -108,7 +112,7 @@ public class ContentLibraryDistributionItemService {
     api.setStatus(ContentItemDistribution.StatusEnum.fromValue(e.getStatus()));
     api.setChecksumVerified(e.isChecksumVerified());
     api.setSizeBytes(e.getSizeBytes());
-    api.setErrorMessage(e.getErrorMessage());
+    api.setErrorMessage(operationErrorText.forCaller(e.getErrorMessage()));
     api.setRetryCount(e.getRetryCount());
     api.setLastUpdatedAt(e.getLastUpdatedAt().atOffset(ZoneOffset.UTC));
     contentItemRepository

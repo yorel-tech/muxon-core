@@ -86,7 +86,7 @@ public class JobQueryGrpcService extends JobQueryServiceGrpc.JobQueryServiceImpl
           request.getTenantId().isBlank()
               ? jobService.listJobs(entityType, entityId, status, pageRequest)
               : jobService.listTenantJobs(
-                  UUID.fromString(request.getTenantId()), status, pageRequest);
+                  UUID.fromString(request.getTenantId()), entityId, status, pageRequest);
 
       ListJobsResponse.Builder builder =
           ListJobsResponse.newBuilder().setTotal((int) jobPage.getTotalElements());
