@@ -29,6 +29,8 @@ tags:
   description: Health endpoints
 - name: Roles
   description: Role operations for platform and tenant admins
+- name: ApiTokens
+  description: Personal API tokens for scripts, the CLI and Terraform
 - name: Capabilities
   description: Per-user derived capabilities
 - name: Providers
@@ -234,8 +236,22 @@ paths:
   # Roles
   /api/v1/roles:
     $ref: './roles_capabilities.yaml#/paths/~1roles'
+  /api/v1/roles/{roleId}:
+    $ref: './roles_capabilities.yaml#/paths/~1roles~1{roleId}'
+  /api/v1/permissions:
+    $ref: './roles_capabilities.yaml#/paths/~1permissions'
   /api/v1/tenants/{tenantId}/roles:
     $ref: './roles_capabilities.yaml#/paths/~1tenants~1{tenantId}~1roles'
+
+  # API tokens
+  /api/v1/me/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens'
+  /api/v1/me/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens~1{tokenId}'
+  /api/v1/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens'
+  /api/v1/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens~1{tokenId}'
 
   # Capabilities
   /api/v1/me/capabilities:

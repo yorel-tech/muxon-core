@@ -17,4 +17,15 @@ package com.yorel.muxon.auth;
 
 import java.util.List;
 
-public record UserPrincipal(String id, String username, List<String> roles) {}
+/**
+ * The caller of a request.
+ *
+ * @param id the identity provider's ID of the user
+ * @param apiToken true when the request was signed in with an API token
+ */
+public record UserPrincipal(String id, String username, List<String> roles, boolean apiToken) {
+
+  public UserPrincipal(String id, String username, List<String> roles) {
+    this(id, username, roles, false);
+  }
+}
