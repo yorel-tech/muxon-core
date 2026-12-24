@@ -49,15 +49,9 @@ podman system service --time=0 --log-level debug
 
 ## GitHub Actions
 
-Canonical workflow: `.github/workflows/integration-tests.yml` (monorepo root).
+The private `muxon-enterprise` repository runs these tests with `.github/workflows/integration-tests.yml`,
+on a self-hosted runner: after every merge to its `main`, every night against Core `main`, and on demand
+for any Core branch. A run is green only when tests ran, all passed and none were skipped, so do not
+leave a test disabled.
 
-Configured by `.github/ci-config.yaml`:
-
-| `integration.mode` | Behavior |
-|--------------------|----------|
-| `manual` (default) | Trigger via Actions UI or `gh workflow run integration-tests.yml` |
-| `immediate` | After every push to `main` |
-| `nightly` | Daily cron |
-| `weekly` | Weekly cron |
-
-Runs on a **self-hosted** runner with labels `self-hosted` + `proxmox-lab` (must reach your Proxmox lab). See `muxon-docs/admin-guide/ci.md`.
+Pull requests in this repository do not run them. See `muxon-docs/admin-guide/ci.md`.
