@@ -96,6 +96,20 @@ class UnifiedTaskPollerTest {
     verify(queue).pollCommands(eq(EntityType.VPC), anyInt());
   }
 
+  @Test
+  void aCleanupWaitsForTheUploadBeforeIt() {
+    CommandMessage cleanup = command(ProviderQueueCommands.CONTENT_DATACENTER_CLEANUP);
+    when(queue.pollCommands(eq(EntityType.PROVIDER), anyInt()))
+        .thenReturn(List.of(upload, cleanup, sync));
+
+    poller.pollAllQueues();
+    verify(router).route(sync);
+    verify(router, never()).route(cleanup);
+
+    uploadMayEnd.countDown();
+    verify(router, timeout(2000)).route(cleanup);
+  }
+
   private static CommandMessage command(String queueType) {
     return CommandMessage.builder()
         .id(UUID.randomUUID())

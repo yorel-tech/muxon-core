@@ -47,6 +47,7 @@ public class ContentLibraryPublishService {
   private final TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   private final StorageClassValidationService storageClassValidationService;
   private final ContentLibraryDistributionApiConverter converter;
+  private final ContentCopyCleanupService copyCleanupService;
 
   public ContentLibraryPublishService(
       ContentLibraryRepository contentLibraryRepository,
@@ -55,7 +56,8 @@ public class ContentLibraryPublishService {
       DatacenterRepository datacenterRepository,
       TenantDatacenterGrantRepository tenantDatacenterGrantRepository,
       StorageClassValidationService storageClassValidationService,
-      ContentLibraryDistributionApiConverter converter) {
+      ContentLibraryDistributionApiConverter converter,
+      ContentCopyCleanupService copyCleanupService) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.contentLibraryDistributionRepository = contentLibraryDistributionRepository;
     this.contentItemDistributionRepository = contentItemDistributionRepository;
@@ -63,6 +65,7 @@ public class ContentLibraryPublishService {
     this.tenantDatacenterGrantRepository = tenantDatacenterGrantRepository;
     this.storageClassValidationService = storageClassValidationService;
     this.converter = converter;
+    this.copyCleanupService = copyCleanupService;
   }
 
   @Transactional
@@ -197,6 +200,7 @@ public class ContentLibraryPublishService {
     if (!row.getLibraryId().equals(libraryId)) {
       throw new EntityNotFoundException("Publish mapping not found");
     }
+    copyCleanupService.removeDistributionCopies(row);
     contentItemDistributionRepository.deleteByDistributionId(distributionId);
     contentLibraryDistributionRepository.deleteById(distributionId);
   }
@@ -213,6 +217,7 @@ public class ContentLibraryPublishService {
     if (!row.getLibraryId().equals(libraryId)) {
       throw new EntityNotFoundException("Publish mapping not found");
     }
+    copyCleanupService.removeDistributionCopies(row);
     contentItemDistributionRepository.deleteByDistributionId(distributionId);
     contentLibraryDistributionRepository.deleteById(distributionId);
   }

@@ -31,7 +31,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Keeps the commands this process has claimed from being handed out again while they wait or run,
- * and runs library uploads on a thread of their own so that they do not hold up other commands.
+ * and runs library uploads and cleanups in order on a thread of their own, so that they do not hold
+ * up other commands.
  */
 @Component
 @ConditionalOnProperty(

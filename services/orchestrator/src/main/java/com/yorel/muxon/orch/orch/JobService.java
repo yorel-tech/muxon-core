@@ -176,10 +176,23 @@ public class JobService {
     return jobRepository.findAll(pageable);
   }
 
-  /** List jobs that target a tenant's VMs, content libraries or content items, paged. */
+  /**
+   * List jobs that target a tenant's VMs, content libraries or content items, paged.
+   *
+   * @param entityId only jobs on this resource, or null for all of the tenant's
+   */
   @Transactional(readOnly = true)
   public org.springframework.data.domain.Page<JobEntity> listTenantJobs(
-      UUID tenantId, JobStatus status, org.springframework.data.domain.Pageable pageable) {
+      UUID tenantId,
+      UUID entityId,
+      JobStatus status,
+      org.springframework.data.domain.Pageable pageable) {
+    if (entityId != null) {
+      return status != null
+          ? jobRepository.findByTenantIdAndTargetEntityIdAndStatus(
+              tenantId, entityId, status, pageable)
+          : jobRepository.findByTenantIdAndTargetEntityId(tenantId, entityId, pageable);
+    }
     return status != null
         ? jobRepository.findByTenantIdAndStatus(tenantId, status, pageable)
         : jobRepository.findByTenantId(tenantId, pageable);
@@ -221,6 +234,9 @@ public class JobService {
         .setJobType(job.getJobType().name())
         .setStartedAt(job.getStartedAt() != null ? job.getStartedAt().toString() : "")
         .setCompletedAt(job.getCompletedAt() != null ? job.getCompletedAt().toString() : "")
+        .setProgressPercentage(
+            job.getProgressPercentage() != null ? job.getProgressPercentage() : 0)
+        .setCurrentStep(job.getCurrentStep() != null ? job.getCurrentStep() : "")
         .build();
   }
 }

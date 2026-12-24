@@ -31,6 +31,9 @@ import com.yorel.muxon.grpc.workflow.v1.JobQueryServiceGrpc.JobQueryServiceBlock
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsRequest;
 import com.yorel.muxon.grpc.workflow.v1.ListJobsResponse;
+import com.yorel.muxon.services.InfrastructureAccess;
+import com.yorel.muxon.services.OperationErrorText;
+import com.yorel.muxon.services.OperationErrorTextTest;
 import com.yorel.muxon.services.task.JobTargetNameService;
 import java.util.List;
 import java.util.Map;
@@ -48,11 +51,14 @@ class JobsControllerTest {
 
   private final JobQueryServiceBlockingStub stub = mock(JobQueryServiceBlockingStub.class);
   private final VmRepository vms = mock(VmRepository.class);
+  private final InfrastructureAccess infrastructure = mock(InfrastructureAccess.class);
   private final JobsController controller = new JobsController();
 
   @BeforeEach
   void setUp() {
     ReflectionTestUtils.setField(controller, "jobQueryStub", stub);
+    ReflectionTestUtils.setField(
+        controller, "operationErrorText", new OperationErrorText(infrastructure));
     ReflectionTestUtils.setField(
         controller,
         "jobTargetNameService",
@@ -70,6 +76,7 @@ class JobsControllerTest {
             ListJobsResponse.newBuilder()
                 .addJobs(
                     job("VM", VM, "VM_START")
+                        .setProgressPercentage(100)
                         .setStartedAt("2026-12-23T10:00:00Z")
                         .setCompletedAt("2026-12-23T10:00:05Z"))
                 .addJobs(job("PROVIDER", DELETED_PROVIDER, "PROVIDER_SYNC"))
@@ -86,6 +93,9 @@ class JobsControllerTest {
     assertEquals("2026-12-23T10:00:00Z", jobs.get(0).get("startedAt"));
     assertEquals("2026-12-23T10:00:05Z", jobs.get(0).get("completedAt"));
 
+    assertEquals(100, jobs.get(0).get("progressPercentage"));
+
+    assertNull(jobs.get(1).get("currentStep"));
     assertNull(jobs.get(1).get("entityName"));
     assertNull(jobs.get(1).get("startedAt"));
     assertNull(jobs.get(1).get("completedAt"));
@@ -93,14 +103,32 @@ class JobsControllerTest {
 
   @Test
   void tenantListAsksForThatTenantOnly() {
-    controller.listTenantJobs(TENANT, "FAILED", 1, 50);
+    controller.listTenantJobs(TENANT, VM, "FAILED", 1, 50);
 
     ArgumentCaptor<ListJobsRequest> request = ArgumentCaptor.forClass(ListJobsRequest.class);
     verify(stub).listJobs(request.capture());
     assertEquals(TENANT.toString(), request.getValue().getTenantId());
+    assertEquals(VM.toString(), request.getValue().getEntityId());
     assertEquals("FAILED", request.getValue().getStatus());
     assertEquals(1, request.getValue().getPage());
     assertEquals(50, request.getValue().getSize());
+  }
+
+  @Test
+  void onlySystemAdministratorsGetTheHypervisorsOwnError() {
+    String error = "Proxmox API 500 for /nodes/proxmox1/qemu/102: disk error";
+    when(stub.getJob(any()))
+        .thenReturn(job("VM", VM, "VM_START").setStatus("FAILED").setErrorMessage(error).build());
+
+    assertEquals(OperationErrorTextTest.UNKNOWN, shownError());
+
+    when(infrastructure.isAllowed()).thenReturn(true);
+    assertEquals(error, shownError());
+  }
+
+  private Object shownError() {
+    return ((Map<?, ?>) controller.getTenantJob(TENANT, UUID.randomUUID()).getBody())
+        .get("errorMessage");
   }
 
   @SuppressWarnings("unchecked")

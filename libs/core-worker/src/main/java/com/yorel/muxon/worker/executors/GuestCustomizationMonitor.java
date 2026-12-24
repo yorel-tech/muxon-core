@@ -28,6 +28,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
@@ -63,6 +64,9 @@ public class GuestCustomizationMonitor {
   /** An operating system install takes far longer than a first boot. */
   static final Duration INSTALL_TIMEOUT = Duration.ofMinutes(60);
 
+  /** How long an installed system whose agent answers is given to get an address. */
+  private static final Duration INSTALL_ADDRESS_WAIT = Duration.ofMinutes(2);
+
   private final VmProvider provider;
   private final EntityEventQueue entityEventQueue;
   private final ObjectMapper objectMapper;
@@ -79,6 +83,10 @@ public class GuestCustomizationMonitor {
 
   /** An unattended install from ISO: any agent answer means the installed system has booted. */
   private boolean installing;
+
+  private Duration addressWait;
+  private Instant addressDeadline;
+  private GuestAgentInfo installedInfo;
 
   private ScheduledFuture<?> task;
 
@@ -137,7 +145,12 @@ public class GuestCustomizationMonitor {
    * @param remaining how much longer to wait for the installed system
    */
   public GuestCustomizationMonitor installing(Duration remaining) {
+    return installing(remaining, INSTALL_ADDRESS_WAIT);
+  }
+
+  GuestCustomizationMonitor installing(Duration remaining, Duration addressWait) {
     this.installing = true;
+    this.addressWait = addressWait;
     this.deadline = Instant.now().plus(remaining);
     return this;
   }
@@ -161,6 +174,10 @@ public class GuestCustomizationMonitor {
   private void poll() {
     try {
       if (Instant.now().isAfter(deadline)) {
+        if (installedInfo != null) {
+          complete(true, "Installed", installedInfo);
+          return;
+        }
         if (installing) {
           finish(
               CustomizationPhase.UNCONFIRMED,
@@ -176,13 +193,13 @@ public class GuestCustomizationMonitor {
 
       GuestAgentInfo info = provider.queryGuestAgent(externalVmId).get(30, TimeUnit.SECONDS);
 
-      if (!info.agentReachable()) {
-        log.debug("QGA not yet reachable for vmId={}", vmId);
+      if (installing) {
+        confirmInstall(info);
         return;
       }
 
-      if (installing) {
-        complete(true, "Installed", info);
+      if (!info.agentReachable()) {
+        log.debug("QGA not yet reachable for vmId={}", vmId);
         return;
       }
 
@@ -198,6 +215,30 @@ public class GuestCustomizationMonitor {
     } catch (Exception e) {
       log.warn("GuestCustomizationMonitor poll error for vmId={}: {}", vmId, e.getMessage(), e);
     }
+  }
+
+  /**
+   * The agent can answer before the installed system has an address, so completion waits a short
+   * while for one. The addresses are only read once, at completion.
+   */
+  private void confirmInstall(GuestAgentInfo info) {
+    if (info.agentReachable()) {
+      if (installedInfo == null) {
+        addressDeadline = Instant.now().plus(addressWait);
+      }
+      installedInfo = info;
+    }
+    if (installedInfo != null
+        && (hasUsableAddress(installedInfo) || !Instant.now().isBefore(addressDeadline))) {
+      complete(true, "Installed", installedInfo);
+    }
+  }
+
+  private static boolean hasUsableAddress(GuestAgentInfo info) {
+    return info.ipAddresses() != null
+        && info.ipAddresses().stream()
+            .map(ip -> ip.toLowerCase(Locale.ROOT))
+            .anyMatch(ip -> !ip.startsWith("fe80:") && !ip.startsWith("169.254."));
   }
 
   private void pollLinux(GuestAgentInfo info) {
