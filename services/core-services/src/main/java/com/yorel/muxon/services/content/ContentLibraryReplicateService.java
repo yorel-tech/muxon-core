@@ -46,9 +46,7 @@ import jakarta.transaction.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,10 +56,15 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Replicate remote library artifacts into the content store (platform remote libraries only), and
@@ -80,6 +83,8 @@ public class ContentLibraryReplicateService {
   public static final String PROVIDER_STORAGE_HOST_PATH_CAP = "host_path";
 
   private static final int DEFAULT_TASK_TIMEOUT_SECONDS = 3600;
+
+  private static final int HEARTBEAT_SECONDS = 60;
 
   /**
    * Limit for a whole library upload, counted from when it is queued. {@link
@@ -100,6 +105,11 @@ public class ContentLibraryReplicateService {
   private final ContentStorageS3Uploader contentStorageS3Uploader;
   private final StorageSchedulerService storageSchedulerService;
   private final CommandQueue commandQueue;
+  private final LibraryFileCopier fileCopier;
+  private final TransactionOperations transactions;
+
+  /** Distributions being copied by this process, so that two requests do not write one file. */
+  private final Set<UUID> copying = ConcurrentHashMap.newKeySet();
 
   public ContentLibraryReplicateService(
       ContentLibraryRepository contentLibraryRepository,
@@ -113,7 +123,9 @@ public class ContentLibraryReplicateService {
       ContentStoragePathResolver contentStoragePathResolver,
       ContentStorageS3Uploader contentStorageS3Uploader,
       StorageSchedulerService storageSchedulerService,
-      CommandQueue commandQueue) {
+      CommandQueue commandQueue,
+      LibraryFileCopier fileCopier,
+      TransactionOperations transactions) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.contentItemRepository = contentItemRepository;
     this.contentLibraryDistributionRepository = contentLibraryDistributionRepository;
@@ -126,6 +138,8 @@ public class ContentLibraryReplicateService {
     this.contentStorageS3Uploader = contentStorageS3Uploader;
     this.storageSchedulerService = storageSchedulerService;
     this.commandQueue = commandQueue;
+    this.fileCopier = fileCopier;
+    this.transactions = transactions;
   }
 
   @Transactional
@@ -200,8 +214,31 @@ public class ContentLibraryReplicateService {
    * Replicate library artifacts to provider storage for a publish mapping ({@code
    * content_library_distribution} row).
    */
-  @Transactional
   public ContentReplicateResponse replicateToProviderStorage(UUID libraryId, UUID distributionId) {
+    // The copy itself runs between two short transactions, because it can take hours.
+    if (!copying.add(distributionId)) {
+      throw new IllegalArgumentException("This library is already being replicated there");
+    }
+    try {
+      Prepared prepared = transactions.execute(tx -> prepareReplicate(libraryId, distributionId));
+      return prepared.copy() == null ? prepared.queued() : copyToPools(prepared.copy());
+    } finally {
+      copying.remove(distributionId);
+    }
+  }
+
+  /** Either work that the orchestrator will do, or a copy to make here. */
+  private record Prepared(ContentReplicateResponse queued, PoolCopy copy) {}
+
+  private record PoolCopy(
+      UUID libraryId,
+      UUID distributionId,
+      UUID datacenterId,
+      String storageClassName,
+      UUID jobId,
+      Set<Path> poolRoots) {}
+
+  private Prepared prepareReplicate(UUID libraryId, UUID distributionId) {
     ContentLibraryDistributionEntity mapping =
         contentLibraryDistributionRepository
             .findById(distributionId)
@@ -269,8 +306,10 @@ public class ContentLibraryReplicateService {
         provider.getType(),
         scoped.size());
     if (ProviderType.PROXMOX.equals(provider.getType())) {
-      return enqueueProxmoxDatacenterReplicate(
-          library, mapping, libraryId, datacenterId, storageClassName, providerId, scoped);
+      return new Prepared(
+          enqueueProxmoxDatacenterReplicate(
+              library, mapping, libraryId, datacenterId, storageClassName, providerId, scoped),
+          null);
     }
 
     Set<Path> poolRoots = new LinkedHashSet<>();
@@ -304,7 +343,7 @@ public class ContentLibraryReplicateService {
     request.setOperation(JobType.CONTENT_DATACENTER_REPLICATE);
     request.setEntityType(EntityType.CONTENT_LIBRARY);
     request.setEntityId(libraryId);
-    request.setTimeoutSeconds(DEFAULT_TASK_TIMEOUT_SECONDS);
+    request.setTimeoutSeconds(UPLOAD_JOB_TIMEOUT_SECONDS);
     request.setParameters(
         Map.of(
             "libraryId", libraryId.toString(),
@@ -322,43 +361,31 @@ public class ContentLibraryReplicateService {
 
     taskOrchestrationService.startTask(job.getId());
 
-    try {
-      int totalCopies = 0;
-      List<String> poolPaths = new ArrayList<>();
-      for (Path poolRoot : poolRoots) {
-        if (!Files.isDirectory(poolRoot)) {
-          throw new IllegalArgumentException("Provider pool path is not a directory: " + poolRoot);
-        }
-        totalCopies += copyLibraryArtifactsToPool(library, poolRoot, distributionId);
-        poolPaths.add(poolRoot.toString());
+    for (ContentItemEntity item : contentItemRepository.findByLibraryId(libraryId)) {
+      if ("available".equalsIgnoreCase(item.getContentStatus())) {
+        contentLibraryProviderPathBuilder.applyProviderPaths(item);
+        contentItemRepository.save(item);
       }
-      markAllItemDistributionsReady(distributionId, libraryId);
-      mapping.setReplicateStatus("available");
-      mapping.setProgressPercent(100);
-      mapping.setLastReplicatedAt(Instant.now());
-      mapping.setErrorMessage(null);
-      contentLibraryDistributionRepository.save(mapping);
-      taskOrchestrationService.completeTask(
-          job.getId(),
-          Map.of(
-              "libraryId", libraryId.toString(),
-              "datacenterId", datacenterId.toString(),
-              "distributionId", distributionId.toString(),
-              "storageClassName", storageClassName,
-              "poolCount", poolRoots.size(),
-              "fileCopies", totalCopies,
-              "poolPaths", poolPaths));
+    }
+    return new Prepared(
+        null,
+        new PoolCopy(
+            libraryId, distributionId, datacenterId, storageClassName, job.getId(), poolRoots));
+  }
+
+  private ContentReplicateResponse copyToPools(PoolCopy copy) {
+    UUID libraryId = copy.libraryId();
+    try {
+      int totalCopies = copyWithHeartbeat(copy);
+      transactions.executeWithoutResult(tx -> completeCopy(copy, totalCopies));
     } catch (Exception e) {
       log.error(
           "Datacenter replication failed for library {} distribution {}: {}",
           libraryId,
-          distributionId,
+          copy.distributionId(),
           e.getMessage(),
           e);
-      mapping.setReplicateStatus("failed");
-      mapping.setErrorMessage(e.getMessage());
-      contentLibraryDistributionRepository.save(mapping);
-      taskOrchestrationService.failTask(job.getId(), e.getMessage());
+      transactions.executeWithoutResult(tx -> failCopy(copy, e.getMessage()));
       if (e instanceof RuntimeException re) {
         throw re;
       }
@@ -367,11 +394,92 @@ public class ContentLibraryReplicateService {
 
     ContentReplicateResponse response = new ContentReplicateResponse();
     response.setLibraryId(libraryId);
-    response.setDatacenterId(datacenterId);
-    response.setTaskId(job.getId());
+    response.setDatacenterId(copy.datacenterId());
+    response.setTaskId(copy.jobId());
     response.setStatus(ContentReplicateResponse.StatusEnum.ACCEPTED);
     response.setMessage("Datacenter replicate completed");
     return response;
+  }
+
+  /** Running jobs that send no heartbeat for a few minutes are failed as stalled. */
+  private int copyWithHeartbeat(PoolCopy copy) throws IOException {
+    ScheduledExecutorService heartbeat =
+        Executors.newSingleThreadScheduledExecutor(
+            r -> {
+              Thread thread = new Thread(r, "library-copy-heartbeat");
+              thread.setDaemon(true);
+              return thread;
+            });
+    heartbeat.scheduleWithFixedDelay(
+        () -> {
+          try {
+            taskOrchestrationService.heartbeat(copy.jobId());
+          } catch (Exception e) {
+            log.warn("Failed to send heartbeat for job {}: {}", copy.jobId(), e.getMessage());
+          }
+        },
+        HEARTBEAT_SECONDS,
+        HEARTBEAT_SECONDS,
+        TimeUnit.SECONDS);
+    try {
+      int totalCopies = 0;
+      for (Path poolRoot : copy.poolRoots()) {
+        if (!Files.isDirectory(poolRoot)) {
+          throw new IllegalArgumentException("Provider pool path is not a directory: " + poolRoot);
+        }
+        totalCopies += copyLibraryArtifactsToPool(copy, poolRoot);
+      }
+      return totalCopies;
+    } finally {
+      heartbeat.shutdown();
+    }
+  }
+
+  private void stopIfCancelled(UUID jobId) {
+    if (taskOrchestrationService.isCancelled(jobId)) {
+      throw new IllegalStateException("Replication was cancelled");
+    }
+  }
+
+  private void completeCopy(PoolCopy copy, int totalCopies) {
+    stopIfCancelled(copy.jobId());
+    markAllItemDistributionsReady(copy.distributionId(), copy.libraryId());
+    contentLibraryDistributionRepository
+        .findById(copy.distributionId())
+        .ifPresent(
+            mapping -> {
+              mapping.setReplicateStatus("available");
+              mapping.setProgressPercent(100);
+              mapping.setLastReplicatedAt(Instant.now());
+              mapping.setErrorMessage(null);
+              contentLibraryDistributionRepository.save(mapping);
+            });
+    taskOrchestrationService.completeTask(
+        copy.jobId(),
+        Map.of(
+            "libraryId", copy.libraryId().toString(),
+            "datacenterId", copy.datacenterId().toString(),
+            "distributionId", copy.distributionId().toString(),
+            "storageClassName", copy.storageClassName(),
+            "poolCount", copy.poolRoots().size(),
+            "fileCopies", totalCopies,
+            "poolPaths", copy.poolRoots().stream().map(Path::toString).toList()));
+  }
+
+  private void failCopy(PoolCopy copy, String message) {
+    contentLibraryDistributionRepository
+        .findById(copy.distributionId())
+        .ifPresent(
+            mapping -> {
+              mapping.setReplicateStatus("failed");
+              mapping.setErrorMessage(message);
+              contentLibraryDistributionRepository.save(mapping);
+            });
+    if (taskOrchestrationService.isCancelled(copy.jobId())) {
+      taskOrchestrationService.markCancelled(copy.jobId());
+    } else {
+      taskOrchestrationService.failTask(copy.jobId(), message);
+    }
   }
 
   /**
@@ -482,19 +590,23 @@ public class ContentLibraryReplicateService {
   }
 
   private Path resolveArtifactRoot(UUID libraryId) {
+    return contentStoragePathResolver
+        .artifactRootForStorage(storageOf(libraryId))
+        .toAbsolutePath()
+        .normalize();
+  }
+
+  private ContentStorageEntity storageOf(UUID libraryId) {
     ContentLibraryEntity library =
         contentLibraryRepository
             .findById(libraryId)
             .orElseThrow(
                 () -> new EntityNotFoundException("Content library not found: " + libraryId));
-    ContentStorageEntity storage =
-        contentStorageRepository
-            .findById(library.getContentStorageId())
-            .orElseThrow(
-                () ->
-                    new EntityNotFoundException(
-                        "Content storage not found for library: " + libraryId));
-    return contentStoragePathResolver.artifactRootForStorage(storage).toAbsolutePath().normalize();
+    return contentStorageRepository
+        .findById(library.getContentStorageId())
+        .orElseThrow(
+            () ->
+                new EntityNotFoundException("Content storage not found for library: " + libraryId));
   }
 
   /** Queues Proxmox API upload work to the orchestrator (no {@code host_path} on pools). */
@@ -634,16 +746,9 @@ public class ContentLibraryReplicateService {
    * Copies files preserving {@code providerRelativePath} under {@code poolRoot} (same layout as
    * under content-storage).
    */
-  private int copyLibraryArtifactsToPool(
-      ContentLibraryEntity library, Path poolRoot, UUID distributionId) throws IOException {
-    UUID libraryId = library.getId();
-    ContentStorageEntity storage =
-        contentStorageRepository
-            .findById(library.getContentStorageId())
-            .orElseThrow(
-                () ->
-                    new EntityNotFoundException(
-                        "Content storage not found for library: " + libraryId));
+  private int copyLibraryArtifactsToPool(PoolCopy copy, Path poolRoot) throws IOException {
+    UUID libraryId = copy.libraryId();
+    ContentStorageEntity storage = storageOf(libraryId);
     if (contentStorageS3Uploader.isS3(storage)) {
       throw new IllegalArgumentException(
           "Datacenter replication from S3-backed content storage is not supported in this release. "
@@ -655,7 +760,7 @@ public class ContentLibraryReplicateService {
     List<ContentItemEntity> items = contentItemRepository.findByLibraryId(libraryId);
     Map<UUID, String> distStatus =
         contentItemDistributionRepository
-            .findByDistributionIdOrderByContentItemId(distributionId)
+            .findByDistributionIdOrderByContentItemId(copy.distributionId())
             .stream()
             .collect(
                 Collectors.toMap(
@@ -676,7 +781,6 @@ public class ContentLibraryReplicateService {
         }
         continue;
       }
-      contentLibraryProviderPathBuilder.applyProviderPaths(item);
       String rel = item.getProviderRelativePath();
       if (rel == null || rel.isBlank()) {
         throw new IllegalStateException(
@@ -695,7 +799,8 @@ public class ContentLibraryReplicateService {
         throw new IllegalStateException("Refusing to write outside pool root: " + dst);
       }
       Files.createDirectories(dst.getParent());
-      Files.copy(src, dst, StandardCopyOption.REPLACE_EXISTING);
+      stopIfCancelled(copy.jobId());
+      fileCopier.copy(src, dst);
       replicated++;
     }
     return replicated;

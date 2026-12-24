@@ -333,9 +333,28 @@ public class TaskOrchestrationService {
     return savedTask;
   }
 
+  @Transactional(readOnly = true)
+  public boolean isCancelled(UUID taskId) {
+    return jobRepository.isCancelled(taskId);
+  }
+
+  /** Ends a task whose work has stopped because someone asked to cancel it. */
+  @Transactional
+  public void markCancelled(UUID taskId) {
+    JobEntity task =
+        jobRepository
+            .findByIdForUpdate(taskId)
+            .orElseThrow(() -> new IllegalArgumentException("Task not found: " + taskId));
+    task.setStatus(JobStatus.CANCELLED);
+    if (task.getCompletedAt() == null) {
+      task.setCompletedAt(Instant.now());
+    }
+    jobRepository.save(task);
+  }
+
   @Transactional
   public void heartbeat(UUID taskId) {
-    JobEntity task = jobRepository.findById(taskId).orElse(null);
+    JobEntity task = jobRepository.findByIdForUpdate(taskId).orElse(null);
     if (task != null && task.getStatus() == JobStatus.RUNNING) {
       task.setLastHeartbeatAt(Instant.now());
       jobRepository.save(task);

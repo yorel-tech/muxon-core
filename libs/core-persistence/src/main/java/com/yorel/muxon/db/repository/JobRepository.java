@@ -50,6 +50,12 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   @Query("SELECT j FROM JobEntity j WHERE j.id = :id")
   Optional<JobEntity> findByIdForUpdate(@Param("id") UUID id);
 
+  /** Whether someone cancelled the job. Always asks the database, never a loaded entity. */
+  @Query(
+      "SELECT COUNT(j) > 0 FROM JobEntity j WHERE j.id = :id "
+          + "AND (j.status = 'CANCELLED' OR j.cancellationRequested = true)")
+  boolean isCancelled(@Param("id") UUID id);
+
   /** Find jobs on a tenant's resources */
   @Query("SELECT j FROM JobEntity j WHERE " + TARGET_BELONGS_TO_TENANT)
   Page<JobEntity> findByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);

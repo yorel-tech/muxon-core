@@ -47,7 +47,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ContentItemUploadService {
@@ -312,16 +311,18 @@ public class ContentItemUploadService {
     }
   }
 
-  @Transactional
   public void completePlatform(UUID libraryId, UUID itemId, UUID uploadId) {
     complete(libraryId, itemId, null, uploadId);
   }
 
-  @Transactional
   public void completeTenant(UUID tenantId, UUID libraryId, UUID itemId, UUID uploadId) {
     complete(libraryId, itemId, tenantId, uploadId);
   }
 
+  /**
+   * Not transactional: hashing and storing a large file takes minutes, and no database connection
+   * may be held for that long. The item is updated once the file is in place.
+   */
   private void complete(UUID libraryId, UUID itemId, UUID tenantId, UUID uploadId) {
     evictIfExpired();
     UploadSession s = sessions.get(uploadId);
@@ -388,12 +389,7 @@ public class ContentItemUploadService {
     if (contentStorageS3Uploader.isS3(storage)) {
       try {
         contentStorageS3Uploader.uploadObject(storage, s.tempFile, relative);
-        item.setSizeBytes(s.totalSize);
-        item.setChecksum(s.expectedChecksum.toLowerCase(Locale.ROOT));
-        item.setChecksumAlgorithm("sha256");
-        item.setContentStatus("available");
-        item.setLastReplicatedAt(Instant.now());
-        contentItemRepository.save(item);
+        markAvailable(item, s);
         sessions.remove(uploadId);
       } catch (Exception e) {
         if (e instanceof RuntimeException re) {
@@ -415,12 +411,7 @@ public class ContentItemUploadService {
     try {
       Files.createDirectories(dest.getParent());
       moveUploadToDest(s.tempFile, dest);
-      item.setSizeBytes(s.totalSize);
-      item.setChecksum(s.expectedChecksum.toLowerCase(Locale.ROOT));
-      item.setChecksumAlgorithm("sha256");
-      item.setContentStatus("available");
-      item.setLastReplicatedAt(Instant.now());
-      contentItemRepository.save(item);
+      markAvailable(item, s);
       sessions.remove(uploadId);
     } catch (Exception e) {
       if (Files.exists(dest)) {
@@ -435,6 +426,23 @@ public class ContentItemUploadService {
       }
       throw new IllegalStateException("Failed to finalize content item upload", e);
     }
+  }
+
+  /** Updates a fresh copy of the item, which may have been edited while its file was stored. */
+  private void markAvailable(ContentItemEntity stored, UploadSession s) {
+    ContentItemEntity item =
+        contentItemRepository
+            .findById(stored.getId())
+            .orElseThrow(
+                () -> new EntityNotFoundException("Content item not found: " + stored.getId()));
+    item.setMuxonInstanceSegment(stored.getMuxonInstanceSegment());
+    item.setProviderRelativePath(stored.getProviderRelativePath());
+    item.setSizeBytes(s.totalSize);
+    item.setChecksum(s.expectedChecksum.toLowerCase(Locale.ROOT));
+    item.setChecksumAlgorithm("sha256");
+    item.setContentStatus("available");
+    item.setLastReplicatedAt(Instant.now());
+    contentItemRepository.save(item);
   }
 
   private static void moveUploadToDest(Path from, Path to) throws Exception {
