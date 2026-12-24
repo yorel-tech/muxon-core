@@ -134,6 +134,9 @@ components:
           example: "noreply@muxon.example"
         smtpUseTls:
           type: boolean
+          description: >-
+            Require an encrypted connection, implicit TLS on port 465 and STARTTLS on any other
+            port. When false, the connection is not encrypted.
           default: true
           example: true
         slackWebhookUrl:
@@ -597,6 +600,9 @@ paths:
       tags:
         - System Settings
       summary: Send test email
+      description: >-
+        Sends an email with the saved SMTP settings, whether or not email is enabled. Answers 200
+        only after the SMTP server accepts the message.
       operationId: sendTestEmail
       security:
         - BearerAuth: []
@@ -608,13 +614,25 @@ paths:
               $ref: '#/components/schemas/TestEmailRequest'
       responses:
         '200':
-          description: Test email sent
+          description: The SMTP server accepted the test email
         '400':
           $ref: './commons.yaml#/components/responses/BadRequest'
         '401':
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '403':
           $ref: './commons.yaml#/components/responses/Forbidden'
+        '409':
+          description: The saved settings have no SMTP host or no from address
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+        '502':
+          description: The SMTP server could not be reached, or refused the login or the message
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
 
   /api/v1/system-settings/idp:
     get:
