@@ -75,7 +75,8 @@ public class RoleRegistry {
             Permission.VPC_READ,
             Permission.STACK_READ,
             Permission.STACK_EDIT,
-            Permission.STACK_MANAGE));
+            Permission.STACK_MANAGE,
+            Permission.BLUEPRINT_READ));
     fixed.put(
         WORKLOAD_USER,
         List.of(
@@ -84,7 +85,8 @@ public class RoleRegistry {
             Permission.COMPUTE_PROFILE_READ,
             Permission.CONTENT_LIBRARY_READ,
             Permission.VPC_READ,
-            Permission.STACK_READ));
+            Permission.STACK_READ,
+            Permission.BLUEPRINT_READ));
     FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
 
@@ -237,6 +239,13 @@ public class RoleRegistry {
             "create", actions.contains("stack:manage"),
             "update", actions.contains("stack:edit"),
             "delete", actions.contains("stack:manage")));
+
+    out.put(
+        "blueprint",
+        Map.of(
+            "view", actions.contains("blueprint:read"),
+            "manage", actions.contains("blueprint:manage"),
+            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage"))));
 
     out.put(
         "storage",
