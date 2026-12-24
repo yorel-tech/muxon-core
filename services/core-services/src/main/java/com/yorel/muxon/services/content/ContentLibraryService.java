@@ -23,6 +23,7 @@ import com.yorel.muxon.api.model.ContentLibraryUpdate;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.ContentLibraryEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.ContentStorageRepository;
 import jakarta.transaction.Transactional;
@@ -47,16 +48,25 @@ public class ContentLibraryService {
   private final ContentStorageRepository contentStorageRepository;
   private final ContentLibraryApiConverter converter;
   private final ObjectMapper objectMapper;
+  private final ContentItemRepository contentItemRepository;
+  private final ContentItemArtifactDeletionService artifactDeletionService;
+  private final ContentCopyCleanupService copyCleanupService;
 
   public ContentLibraryService(
       ContentLibraryRepository contentLibraryRepository,
       ContentStorageRepository contentStorageRepository,
       ContentLibraryApiConverter converter,
-      ObjectMapper objectMapper) {
+      ObjectMapper objectMapper,
+      ContentItemRepository contentItemRepository,
+      ContentItemArtifactDeletionService artifactDeletionService,
+      ContentCopyCleanupService copyCleanupService) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.contentStorageRepository = contentStorageRepository;
     this.converter = converter;
     this.objectMapper = objectMapper;
+    this.contentItemRepository = contentItemRepository;
+    this.artifactDeletionService = artifactDeletionService;
+    this.copyCleanupService = copyCleanupService;
   }
 
   public ContentLibraryList listPlatform(Integer page, Integer perPage) {
@@ -196,11 +206,16 @@ public class ContentLibraryService {
     return converter.toApi(contentLibraryRepository.save(entity));
   }
 
+  /** Deletes the library, its stored files and the copies on Proxmox storage. */
   @Transactional
   public void delete(UUID id) {
     if (!contentLibraryRepository.existsById(id)) {
       throw new EntityNotFoundException("Content library not found: " + id);
     }
+    copyCleanupService.removeLibraryCopies(id);
+    contentItemRepository
+        .findByLibraryId(id)
+        .forEach(artifactDeletionService::deleteStoredArtifacts);
     contentLibraryRepository.deleteById(id);
   }
 

@@ -29,6 +29,7 @@ import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.ProviderStorageRepository;
+import com.yorel.muxon.providers.proxmox.ProxmoxLibraryCopies;
 import com.yorel.muxon.providers.proxmox.ProxmoxStorageUploader;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -81,6 +82,10 @@ public class ContentTaskExecutor {
     String queueType = entry.queueType();
     if (ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE.equals(queueType)) {
       processContentDatacenterReplicate(entry);
+      return;
+    }
+    if (ProviderQueueCommands.CONTENT_DATACENTER_CLEANUP.equals(queueType)) {
+      processContentDatacenterCleanup(entry);
       return;
     }
 
@@ -330,6 +335,66 @@ public class ContentTaskExecutor {
       publishDistributionFailed(distributionId, entry.id(), msg, 0);
       commandQueue.markFailed(entry.id(), msg);
     }
+  }
+
+  /** Deletes the copies of items that no longer exist, so everything needed is in the command. */
+  private void processContentDatacenterCleanup(CommandMessage entry) {
+    UUID jobId = parseUuid(entry.metadata().get(ProviderQueueMetadataKeys.JOB_ID));
+    if (isCancelled(jobId)) {
+      jobEvents.cancelled(entry.id(), jobId);
+      commandQueue.markFailed(entry.id(), "Cleanup was cancelled");
+      return;
+    }
+    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry.id(), jobId)) {
+      jobEvents.started(entry.id(), jobId, "Deleting library copies from Proxmox storage");
+      UUID libraryId = UUID.fromString(entry.metadata().get(ProviderQueueMetadataKeys.LIBRARY_ID));
+      List<UUID> itemIds =
+          ((List<?>) entry.payload().get(ProviderQueueMetadataKeys.ITEM_IDS))
+              .stream().map(id -> UUID.fromString(id.toString())).toList();
+      ProviderEntity provider =
+          providerRepository
+              .findById(entry.entityId())
+              .orElseThrow(
+                  () -> new IllegalStateException("Provider not found: " + entry.entityId()));
+
+      ProxmoxLibraryCopies.Result result =
+          copiesOn(provider.getEndpoint(), provider.getCredentials()).delete(libraryId, itemIds);
+      logger.info(
+          "Content copy cleanup: jobId={}, libraryId={}, deleted={}, skippedStorages={}, problems={}",
+          jobId,
+          libraryId,
+          result.deleted(),
+          result.skippedStorages(),
+          result.problems());
+      if (!result.problems().isEmpty()) {
+        throw new IllegalStateException(
+            "Some copies may be left on Proxmox: " + String.join("; ", result.problems()));
+      }
+      jobEvents.completed(entry.id(), jobId, cleanupResult(libraryId, result));
+      commandQueue.markCompleted(entry.id());
+    } catch (Exception e) {
+      String msg = e.getMessage() != null ? e.getMessage() : "Content copy cleanup failed";
+      logger.error("Content copy cleanup failed: jobId={}", jobId, e);
+      jobEvents.failed(entry.id(), jobId, msg);
+      commandQueue.markFailed(entry.id(), msg);
+    }
+  }
+
+  ProxmoxLibraryCopies copiesOn(String endpoint, Map<String, String> credentials) {
+    return ProxmoxLibraryCopies.connect(endpoint, credentials);
+  }
+
+  private static String cleanupResult(UUID libraryId, ProxmoxLibraryCopies.Result result) {
+    String skipped =
+        result.skippedStorages().stream()
+            .map(storage -> "\"" + storage + "\"")
+            .collect(Collectors.joining(","));
+    return String.format(
+        Locale.US,
+        "{\"libraryId\":\"%s\",\"deletedCount\":%d,\"skippedStorages\":[%s]}",
+        libraryId,
+        result.deleted(),
+        skipped);
   }
 
   private void publishDistributionItemUpdated(

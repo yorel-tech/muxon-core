@@ -44,5 +44,7 @@ public enum JobType {
   /** Pull remote artifacts into Muxon content store for a remote library. */
   CONTENT_LIBRARY_REPLICATE,
   /** Push library content from content store to provider storage at a datacenter. */
-  CONTENT_DATACENTER_REPLICATE
+  CONTENT_DATACENTER_REPLICATE,
+  /** Delete the copies of removed library content from provider storage. */
+  CONTENT_DATACENTER_CLEANUP
 }

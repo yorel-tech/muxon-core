@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -83,6 +84,28 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
 
   /** Whether any VM is attached to the given subnet (subnet delete guard). */
   boolean existsBySubnetId(UUID subnetId);
+
+  /**
+   * Names of the VMs on these providers that have one of the ISOs in a drive, as an attached ISO or
+   * as the install ISO. VMs that are deleted or were never created on the provider do not count.
+   */
+  @Query(
+      value =
+          "SELECT DISTINCT v.name FROM vms v "
+              + "JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id "
+              + "JOIN datacenters d ON d.id = g.datacenter_id "
+              + "JOIN node_clusters c ON c.id = d.node_cluster_id "
+              + "WHERE c.provider_id IN (:providerIds) "
+              + "AND v.status <> 'DELETED' "
+              + "AND NOT (v.status = 'ERROR' AND v.external_id IS NULL) "
+              + "AND (v.install ->> 'isoItemId' IN (:itemIds) "
+              + "OR EXISTS (SELECT 1 FROM unnest(v.attached_iso_item_ids) AS iso "
+              + "WHERE CAST(iso AS text) IN (:itemIds))) "
+              + "ORDER BY v.name",
+      nativeQuery = true)
+  List<String> findNamesWithIsoAttached(
+      @Param("itemIds") Collection<String> itemIds,
+      @Param("providerIds") Collection<UUID> providerIds);
 
   /** Count VMs by tenant datacenter grant */
   long countByTenantDatacenterGrantId(UUID tenantDatacenterGrantId);

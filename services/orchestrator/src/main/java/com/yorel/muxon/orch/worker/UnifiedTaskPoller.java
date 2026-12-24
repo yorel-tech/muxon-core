@@ -69,7 +69,7 @@ public class UnifiedTaskPoller {
         }
         commands.forEach(cmd -> claimedCommands.add(cmd.id()));
         for (CommandMessage cmd : commands) {
-          if (ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE.equals(cmd.queueType())) {
+          if (ProviderQueueCommands.isContentCopyCommand(cmd.queueType())) {
             claimedCommands.runUpload(cmd.id(), () -> taskRouter.route(cmd));
           } else {
             claimedCommands.run(cmd.id(), () -> taskRouter.route(cmd));

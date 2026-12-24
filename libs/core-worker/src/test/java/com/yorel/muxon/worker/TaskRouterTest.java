@@ -85,20 +85,25 @@ class TaskRouterTest {
   }
 
   @Test
-  void contentReplicationQueuedOnTheProviderRoutesToContentExecutor() throws Exception {
+  void contentCopyCommandsQueuedOnTheProviderRouteToContentExecutor() throws Exception {
     RecordingProviderExecutor providers = new RecordingProviderExecutor();
     RecordingContentExecutor contents = new RecordingContentExecutor();
     TaskRouter router =
         router(new RecordingVmExecutor(), providers, contents, new RecordingNetworkExecutor());
-    router.route(
-        CommandMessage.builder()
-            .queueType(ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE)
-            .entityType(EntityType.PROVIDER)
-            .entityId(UUID.randomUUID())
-            .payload(Map.of())
-            .metadata(Map.of())
-            .build());
-    assertEquals(1, contents.seen.size());
+    for (String queueType :
+        List.of(
+            ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE,
+            ProviderQueueCommands.CONTENT_DATACENTER_CLEANUP)) {
+      router.route(
+          CommandMessage.builder()
+              .queueType(queueType)
+              .entityType(EntityType.PROVIDER)
+              .entityId(UUID.randomUUID())
+              .payload(Map.of())
+              .metadata(Map.of())
+              .build());
+    }
+    assertEquals(2, contents.seen.size());
     assertEquals(0, providers.seen.size());
   }
 

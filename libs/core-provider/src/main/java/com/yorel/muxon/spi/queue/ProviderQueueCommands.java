@@ -35,4 +35,16 @@ public final class ProviderQueueCommands {
 
   /** Push content library artifacts to provider storage via provider API (e.g. Proxmox upload). */
   public static final String CONTENT_DATACENTER_REPLICATE = "CONTENT_DATACENTER_REPLICATE_COMMAND";
+
+  /** Delete the copies of removed library items from provider storage. */
+  public static final String CONTENT_DATACENTER_CLEANUP = "CONTENT_DATACENTER_CLEANUP_COMMAND";
+
+  /**
+   * Whether the command works on library copies. These run one at a time and in order, so that a
+   * cleanup also finds what an upload that was already running has left.
+   */
+  public static boolean isContentCopyCommand(String queueType) {
+    return CONTENT_DATACENTER_REPLICATE.equals(queueType)
+        || CONTENT_DATACENTER_CLEANUP.equals(queueType);
+  }
 }

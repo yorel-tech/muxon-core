@@ -39,6 +39,9 @@ public final class ProviderQueueMetadataKeys {
 
   public static final String LIBRARY_ID = "libraryId";
 
+  /** Payload key: IDs of the content items, as a list of strings. */
+  public static final String ITEM_IDS = "itemIds";
+
   public static final String DATACENTER_ID = "datacenterId";
 
   /**
