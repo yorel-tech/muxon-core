@@ -28,10 +28,12 @@ import com.yorel.muxon.api.model.ProviderUpdate;
 import com.yorel.muxon.api.model.ResourceLimits;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.common.tls.HypervisorTls;
+import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.db.repository.FabricNetworkRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
-import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
@@ -57,7 +59,9 @@ public class ProvidersService {
 
   @Autowired private ProviderRepository providerRepository;
 
-  @Autowired private VmRepository vmRepository;
+  @Autowired private DatacenterRepository datacenterRepository;
+
+  @Autowired private FabricNetworkRepository fabricNetworkRepository;
 
   @Autowired private QueueEntryRepository queueEntryRepository;
 
@@ -324,16 +328,19 @@ public class ProvidersService {
             .findById(providerId)
             .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
 
-    // Check for active VMs
-    long activeVmCount = vmRepository.countByProviderId(providerId);
-    if (activeVmCount > 0) {
+    List<String> datacenters =
+        datacenterRepository.findByNodeCluster_Provider_IdOrderByName(providerId).stream()
+            .map(DatacenterEntity::getName)
+            .toList();
+    if (!datacenters.isEmpty()) {
       throw new IllegalStateException(
-          "Cannot delete provider with " + activeVmCount + " active VMs");
+          String.format(
+              "Provider %s is still used by datacenters: %s. Delete them first.",
+              entity.getName(), String.join(", ", datacenters)));
     }
 
-    // Check for datacenter references
-    // Note: This would require a DatacenterRepository check
-    // For now, we'll skip this check as it requires additional dependencies
+    // Fabric networks are managed through a datacenter, and none is left to do that.
+    fabricNetworkRepository.deleteAllByProviderId(providerId);
 
     // Delete from database
     providerRepository.delete(entity);

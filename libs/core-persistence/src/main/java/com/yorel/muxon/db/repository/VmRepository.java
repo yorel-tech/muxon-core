@@ -110,6 +110,17 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   /** Count VMs by tenant datacenter grant */
   long countByTenantDatacenterGrantId(UUID tenantDatacenterGrantId);
 
+  /** Names of a grant's VMs in any status but this one. */
+  @Query(
+      "SELECT v.name FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+          + "AND v.status <> :status ORDER BY v.name")
+  List<String> findNamesByGrantIdAndStatusNot(
+      @Param("grantId") UUID grantId, @Param("status") VmStatus status);
+
+  @Modifying
+  @Query("DELETE FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId")
+  void deleteAllByGrantId(@Param("grantId") UUID grantId);
+
   /**
    * Specs of the VMs that count against a grant's limits: all except deleted VMs and VMs that
    * failed before the provider created anything ({@code ERROR} with no external ID).
@@ -137,9 +148,6 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   @Query("UPDATE VmEntity v SET v.status = :next WHERE v.id = :vmId AND v.status = :expected")
   int updateStatusIf(
       @Param("vmId") UUID vmId, @Param("expected") VmStatus expected, @Param("next") VmStatus next);
-
-  /** Count VMs by provider */
-  long countByProviderId(UUID providerId);
 
   @Query(
       "SELECT COUNT(v) FROM VmEntity v WHERE v.tenantDatacenterGrantId IN "

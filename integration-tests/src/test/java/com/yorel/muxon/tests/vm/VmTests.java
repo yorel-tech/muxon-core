@@ -117,12 +117,12 @@ public class VmTests extends BaseIntegrationTest {
   @Test
   public void testGrantStorageClassListAndPerClassLimits() {
     String grantPath = "/tenants/" + tenantId + "/datacenters/" + datacenterId;
-    Map<String, Object> restricted =
-        Map.of(
-            "overrideSettings",
-            Map.of("storageClasses", List.of("balanced")),
-            "limits",
-            Map.of("maxVms", 50, "storageClassLimitsGb", Map.of("balanced", 100)));
+    // The API requires id, tenant and datacenter in a PATCH, and empties enabledFeatures when the
+    // body leaves it out, so change the grant as it was read.
+    Map<String, Object> original = readGrant(grantPath);
+    Map<String, Object> restricted = new HashMap<>(original);
+    restricted.put("overrideSettings", Map.of("storageClasses", List.of("balanced")));
+    restricted.put("limits", Map.of("maxVms", 50, "storageClassLimitsGb", Map.of("balanced", 100)));
     assertStatusCode(patchGrant(grantPath, restricted), 200);
     try {
       given()
@@ -153,16 +153,20 @@ public class VmTests extends BaseIntegrationTest {
       assertStatusCode(created, 202);
       assertStatusCode(VmTestUtil.deleteVm(created.jsonPath().getString("id")), 200);
     } finally {
-      assertStatusCode(
-          patchGrant(
-              grantPath,
-              Map.of(
-                  "overrideSettings",
-                  Map.of("storageClasses", List.of()),
-                  "limits",
-                  Map.of("maxCpus", 100, "maxMemoryGb", 100, "maxStorageGb", 1000, "maxVms", 50))),
-          200);
+      // A null field in a PATCH changes nothing, so clear the class list explicitly.
+      Map<String, Object> restored = new HashMap<>(original);
+      if (original.get("overrideSettings") == null) {
+        restored.put("overrideSettings", Map.of("storageClasses", List.of()));
+      }
+      assertStatusCode(patchGrant(grantPath, restored), 200);
     }
+  }
+
+  private static Map<String, Object> readGrant(String grantPath) {
+    Response response =
+        given().header("Authorization", "Bearer " + accessToken).when().get(grantPath);
+    assertStatusCode(response, 200);
+    return response.jsonPath().getMap("$");
   }
 
   private static Response patchGrant(String grantPath, Map<String, Object> body) {
