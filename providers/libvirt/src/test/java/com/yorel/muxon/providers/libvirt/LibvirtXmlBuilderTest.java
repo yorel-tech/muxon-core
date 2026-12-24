@@ -17,7 +17,9 @@ package com.yorel.muxon.providers.libvirt;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class LibvirtXmlBuilderTest {
@@ -47,5 +49,25 @@ class LibvirtXmlBuilderTest {
                     java.util.Map.of())));
 
     assertTrue(xml.indexOf("<boot dev='hd'/>") < xml.indexOf("<boot dev='cdrom'/>"), xml);
+  }
+
+  @Test
+  void attachesEveryDiskInOrder() {
+    List<String> paths = IntStream.range(0, 28).mapToObj(i -> "/pool/" + i + ".qcow2").toList();
+
+    String xml =
+        LibvirtXmlBuilder.buildDomainXml(
+            UUID.randomUUID(), "{}", paths, List.of(), null, false, null);
+
+    assertTrue(xml.contains(disk("/pool/0.qcow2", "vda")), xml);
+    assertTrue(xml.contains(disk("/pool/1.qcow2", "vdb")), xml);
+    assertTrue(xml.contains(disk("/pool/25.qcow2", "vdz")), xml);
+    assertTrue(xml.contains(disk("/pool/26.qcow2", "vdaa")), xml);
+    assertTrue(xml.contains(disk("/pool/27.qcow2", "vdab")), xml);
+    assertTrue(xml.indexOf("'vda'") < xml.indexOf("'vdb'"), xml);
+  }
+
+  private static String disk(String path, String target) {
+    return "<source file='" + path + "'/>\n      <target dev='" + target + "' bus='virtio'/>";
   }
 }

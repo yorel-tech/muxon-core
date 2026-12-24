@@ -159,15 +159,8 @@ public class LibvirtVmProvider implements VmProvider {
 
             connection = multiNodeManager.getConnection(selectedNode.getId());
 
-            String diskPath;
-            if (request.sourceImagePath() != null && !request.sourceImagePath().isBlank()) {
-              diskPath =
-                  createDiskFromTemplate(
-                      connection, request.vmId(), request.sourceImagePath(), request.spec());
-            } else {
-              diskPath = createDiskVolume(connection, request.vmId(), request.spec());
-            }
-            if (diskPath == null) {
+            List<String> diskPaths = createDisks(connection, request);
+            if (diskPaths == null) {
               return VmCreationResult.failure(
                   ProviderError.builder()
                       .code(ProviderError.ErrorCode.PROVIDER_ERROR)
@@ -234,7 +227,7 @@ public class LibvirtVmProvider implements VmProvider {
                 LibvirtXmlBuilder.buildDomainXml(
                     request.vmId(),
                     request.spec(),
-                    diskPath,
+                    diskPaths,
                     resolvedIsos,
                     request.customizationSeed(),
                     request.enableGuestAgent(),
@@ -283,15 +276,67 @@ public class LibvirtVmProvider implements VmProvider {
   }
 
   /**
+   * Creates all disks of a new VM and returns their paths in disk order. Returns null, and removes
+   * the disks already created, if one of them fails.
+   */
+  private List<String> createDisks(Connect connection, VmCreationRequest request) {
+    List<Long> sizes = VmDiskSize.diskSizesMb(request.spec(), 0);
+    List<String> paths = new ArrayList<>();
+    for (int i = 0; i < sizes.size(); i++) {
+      String volName = diskVolumeName(request.vmId(), i);
+      String image = request.diskImagePath(i);
+      String path =
+          image == null
+              ? createDiskVolume(connection, request.vmId(), volName, sizes.get(i))
+              : createDiskFromTemplate(connection, request.vmId(), volName, image, sizes.get(i));
+      if (path == null) {
+        for (int created = 0; created < i; created++) {
+          deleteDiskVolume(connection, diskVolumeName(request.vmId(), created));
+        }
+        return null;
+      }
+      paths.add(path);
+    }
+    return paths;
+  }
+
+  private static String diskVolumeName(UUID vmId, int disk) {
+    return "vm-" + vmId + (disk == 0 ? "" : "-disk-" + disk) + ".qcow2";
+  }
+
+  private void deleteDiskVolume(Connect connection, String volName) {
+    StoragePool pool = null;
+    try {
+      pool = connection.storagePoolLookupByName("default");
+      pool.storageVolLookupByName(volName).delete(0);
+    } catch (LibvirtException e) {
+      logger.warn("Failed to delete disk volume {}: {}", volName, e.getMessage());
+    } finally {
+      if (pool != null) {
+        try {
+          pool.free();
+        } catch (LibvirtException e) {
+          logger.warn("Error freeing pool: {}", e.getMessage());
+        }
+      }
+    }
+  }
+
+  private static long capacityMib(long sizeMb) {
+    return sizeMb > 0 ? sizeMb : LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_MIB;
+  }
+
+  /**
    * Creates a qcow2 disk volume in the default libvirt storage pool and returns its path. The pool
    * must exist (e.g. "default" dir pool at /var/lib/libvirt/images).
    *
    * @param connection Active libvirt connection
    * @param vmId VM UUID
-   * @param spec VM spec, which gives the disk size
+   * @param volName Name of the volume to create
+   * @param sizeMb Disk size, or 0 for the default size
    * @return Absolute path to the created volume, or null on failure
    */
-  private String createDiskVolume(Connect connection, UUID vmId, String spec) {
+  private String createDiskVolume(Connect connection, UUID vmId, String volName, long sizeMb) {
     StoragePool pool = null;
     StorageVol vol = null;
     try {
@@ -299,9 +344,7 @@ public class LibvirtVmProvider implements VmProvider {
       if (pool.isActive() == 0) {
         pool.create(0);
       }
-      String volName = "vm-" + vmId + ".qcow2";
-      long capacityMib = VmDiskSize.firstDiskMb(spec, LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_MIB);
-      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib);
+      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib(sizeMb));
       vol = pool.storageVolCreateXML(volXml, 0);
       String path = vol.getPath();
       logger.debug("Created disk volume {} for VM {} at {}", volName, vmId, path);
@@ -331,7 +374,7 @@ public class LibvirtVmProvider implements VmProvider {
   private static final int VIR_DOMAIN_AFFECT_CONFIG = 2;
 
   private String createDiskFromTemplate(
-      Connect connection, UUID vmId, String templatePath, String spec) {
+      Connect connection, UUID vmId, String volName, String templatePath, long sizeMb) {
     StoragePool pool = null;
     try {
       pool = connection.storagePoolLookupByName("default");
@@ -340,14 +383,12 @@ public class LibvirtVmProvider implements VmProvider {
       }
       String poolPath = poolTargetPath(pool);
       String backing = resolveStoragePath(poolPath, templatePath);
-      String volName = "vm-" + vmId + ".qcow2";
-      long capacityMib = VmDiskSize.firstDiskMb(spec, LibvirtXmlBuilder.DEFAULT_DISK_CAPACITY_MIB);
-      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib);
+      String volXml = LibvirtXmlBuilder.buildVolumeXml(volName, capacityMib(sizeMb));
       StorageVol vol = pool.storageVolCreateXML(volXml, 0);
       String destPath = vol.getPath();
       vol.free();
       vol = null;
-      if (!runQemuImgCreateBacking(backing, destPath, VmDiskSize.firstDiskMb(spec, 0))) {
+      if (!runQemuImgCreateBacking(backing, destPath, sizeMb)) {
         try {
           pool.storageVolLookupByName(volName).delete(0);
         } catch (LibvirtException ignored) {

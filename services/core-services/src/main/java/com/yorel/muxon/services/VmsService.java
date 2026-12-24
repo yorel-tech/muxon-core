@@ -84,6 +84,7 @@ import com.yorel.muxon.grpc.workflow.v1.ResumeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.providers.VmConsoleType;
+import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
@@ -285,6 +286,7 @@ public class VmsService {
       finalSpec = mergeTemplateIntoVmSpec(tpl, finalSpec);
     }
     requireComputeSize(finalSpec);
+    requireDiskCount(finalSpec);
     requireAllowedStorageClasses(tenantId, grant, finalSpec);
     vm.setSpec(vmSpecToJson(finalSpec));
     vm.setStatus(com.yorel.muxon.api.enums.VmStatus.PENDING);
@@ -1299,6 +1301,15 @@ public class VmsService {
     }
   }
 
+  private static void requireDiskCount(VmSpec spec) {
+    if (spec.getStorage() != null
+        && spec.getStorage().getDisks() != null
+        && spec.getStorage().getDisks().size() > VmDiskSize.MAX_DISKS) {
+      throw new IllegalArgumentException(
+          "spec.storage.disks can list at most " + VmDiskSize.MAX_DISKS + " disks");
+    }
+  }
+
   private VmSpec mergeTemplateIntoVmSpec(ContentItemEntity templateItem, VmSpec requestSpec) {
     if (templateItem.getTemplateSpec() == null) {
       throw new IllegalStateException("Template content item is missing template_spec in database");
@@ -1371,6 +1382,10 @@ public class VmsService {
         d.setStorageClass(reqDisks.get(i).getStorageClass());
       }
       disks.add(d);
+    }
+    // Disks beyond the template's are new, empty ones.
+    if (reqDisks != null && reqDisks.size() > tplDisks.size()) {
+      disks.addAll(reqDisks.subList(tplDisks.size(), reqDisks.size()));
     }
     storage.setDisks(disks);
     if (requestSpec != null && requestSpec.getStorage() != null) {

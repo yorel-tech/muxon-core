@@ -90,7 +90,11 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DiskSpec'
-          description: List of disks attached to the VM
+          maxItems: 31
+          description: >
+            Disks of the VM, in the order the guest sees them. The VM boots from the first. With a
+            template, the first disks are copies of the template's disks and any further ones are
+            empty.
         vmStorageClass:
           type: string
           description: Default VM storage class (applies when disk storageClass is not set). Must be one the tenant can use in the datacenter.
