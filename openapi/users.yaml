@@ -56,8 +56,14 @@ components:
           example: "system:admin"
         subject_type:
           type: string
-          description: Whether this entry is a person (user) or a service account (service_account)
+          description: >
+            How the person holds the role: their own (user), a service account's (service_account),
+            or through a directory group (group)
           example: "user"
+        group_name:
+          type: string
+          nullable: true
+          description: The directory group that gives the role, when subject_type is group
         scope_type:
           type: string
           example: "SYSTEM"
@@ -382,7 +388,7 @@ paths:
       operationId: listIdpUsers
       tags: [Users]
       summary: List IDP users
-      description: Lists all users from a specific OIDC identity provider (Keycloak). These users are NOT stored in the database yet - this is a discovery endpoint.
+      description: Searches the users of an OIDC identity provider (Keycloak), including directory users. These users are NOT stored in the database yet - this is a discovery endpoint.
       parameters:
         - $ref: '#/components/parameters/idpId'
         - $ref: './commons.yaml#/components/parameters/page'

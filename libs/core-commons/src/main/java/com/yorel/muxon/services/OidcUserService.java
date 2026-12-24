@@ -44,17 +44,26 @@ public class OidcUserService {
     this.objectMapper = objectMapper;
   }
 
-  public List<OidcUserInfo> getUsers(String issuerUri, String clientId, String clientSecret) {
+  /** One page of the users that match {@code search}, or of all users when it is empty. */
+  public List<OidcUserInfo> getUsers(
+      String issuerUri, String clientId, String clientSecret, String search, int first, int max) {
     String accessToken = getAccessToken(issuerUri, clientId, clientSecret);
-    String realm = extractRealm(issuerUri);
-    String url = issuerUri.replace("/realms/" + realm, "/admin/realms/" + realm + "/users");
+    String url =
+        usersUrl(issuerUri)
+            + "?first="
+            + first
+            + "&max="
+            + max
+            + (hasText(search) ? "&search={s}" : "");
 
     HttpHeaders headers = new HttpHeaders();
     headers.setBearerAuth(accessToken);
     HttpEntity<?> entity = new HttpEntity<>(headers);
 
     ResponseEntity<String> response =
-        restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+        hasText(search)
+            ? restTemplate.exchange(url, HttpMethod.GET, entity, String.class, search)
+            : restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
     try {
       JsonNode users = objectMapper.readTree(response.getBody());
       List<OidcUserInfo> userInfos = new ArrayList<>();
@@ -73,6 +82,28 @@ public class OidcUserService {
     } catch (JacksonException e) {
       throw new RuntimeException("Failed to parse users", e);
     }
+  }
+
+  /** How many users {@link #getUsers} can page through. */
+  public int countUsers(String issuerUri, String clientId, String clientSecret, String search) {
+    HttpHeaders headers = new HttpHeaders();
+    headers.setBearerAuth(getAccessToken(issuerUri, clientId, clientSecret));
+    HttpEntity<?> entity = new HttpEntity<>(headers);
+    String url = usersUrl(issuerUri) + "/count" + (hasText(search) ? "?search={s}" : "");
+    ResponseEntity<String> response =
+        hasText(search)
+            ? restTemplate.exchange(url, HttpMethod.GET, entity, String.class, search)
+            : restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+    return Integer.parseInt(response.getBody().trim());
+  }
+
+  private String usersUrl(String issuerUri) {
+    String realm = extractRealm(issuerUri);
+    return issuerUri.replace("/realms/" + realm, "/admin/realms/" + realm + "/users");
+  }
+
+  private static boolean hasText(String value) {
+    return value != null && !value.isBlank();
   }
 
   public OidcUserInfo getUserByName(

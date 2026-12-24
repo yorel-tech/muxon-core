@@ -173,38 +173,23 @@ public class UsersService {
     // Decrypt client secret before using it
     String decryptedClientSecret = EncryptionUtil.decrypt(oidcMetadata.getClientSecret());
 
-    List<OidcUserInfo> oidcUsers =
+    // The identity provider searches and pages, so that a large directory is not read in one go.
+    String issuerUri = oidcMetadata.resolveServerIssuerUri();
+    List<OidcUserInfo> users =
         oidcUserService.getUsers(
-            oidcMetadata.resolveServerIssuerUri(),
+            issuerUri,
             oidcMetadata.getClientId(),
-            decryptedClientSecret);
-
-    // Filter by query if provided
-    List<OidcUserInfo> filteredUsers;
-    if (query != null && !query.isEmpty()) {
-      String searchPattern = query.toLowerCase();
-      filteredUsers =
-          oidcUsers.stream()
-              .filter(
-                  u ->
-                      (u.getPreferredUsername() != null
-                              && u.getPreferredUsername().toLowerCase().contains(searchPattern))
-                          || (u.getEmail() != null
-                              && u.getEmail().toLowerCase().contains(searchPattern)))
-              .collect(Collectors.toList());
-    } else {
-      filteredUsers = oidcUsers;
-    }
-
-    // Pagination
-    int fromIndex = (page - 1) * perPage;
-    int toIndex = Math.min(fromIndex + perPage, filteredUsers.size());
-    List<OidcUserInfo> paginatedUsers = filteredUsers.subList(fromIndex, toIndex);
+            decryptedClientSecret,
+            query,
+            (page - 1) * perPage,
+            perPage);
+    int total =
+        oidcUserService.countUsers(
+            issuerUri, oidcMetadata.getClientId(), decryptedClientSecret, query);
 
     OidcUserList response = new OidcUserList();
-    response.setItems(
-        paginatedUsers.stream().map(this::mapOidcUserToApi).collect(Collectors.toList()));
-    response.setTotal(filteredUsers.size());
+    response.setItems(users.stream().map(this::mapOidcUserToApi).collect(Collectors.toList()));
+    response.setTotal(total);
     response.setPage(page);
     response.setPerPage(perPage);
     return response;
@@ -490,6 +475,9 @@ public class UsersService {
   }
 
   private static void validateBindingCreateItem(RoleBindingCreateItem item) {
+    if (RoleBindingCreateItem.SubjectTypeEnum.GROUP.equals(item.getSubjectType())) {
+      throw new IllegalArgumentException("Give a group its role in the directory group mappings");
+    }
     if (RoleBindingCreateItem.SubjectTypeEnum.USER.equals(item.getSubjectType())
         && !UuidUtils.isValidUUID(item.getSubjectId())) {
       throw new RuntimeException("Invalid subject ID format: must be a valid UUID");
@@ -667,6 +655,9 @@ public class UsersService {
     user.setUserUpdatedAt(entity.getUserUpdatedAt().atOffset(ZoneOffset.UTC));
     user.setRoleName(entity.getRoleName());
     user.setSubjectType(subjectTypeToApi(RoleBindingSubjectType.valueOf(entity.getSubjectType())));
+    if (RoleBindingSubjectType.GROUP.name().equals(entity.getSubjectType())) {
+      user.setGroupName(entity.getSubjectId());
+    }
     user.setScopeType(entity.getScopeType());
     user.setScopeId(entity.getScopeId());
     user.setExpiresAt(

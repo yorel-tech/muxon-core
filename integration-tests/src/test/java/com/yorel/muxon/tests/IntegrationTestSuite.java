@@ -24,6 +24,7 @@ import org.junit.platform.suite.api.SuiteDisplayName;
 @SuiteDisplayName("Integration Tests Suite")
 @SelectPackages({
   "com.yorel.muxon.tests.deploy",
+  "com.yorel.muxon.tests.identity",
   "com.yorel.muxon.tests.system",
   "com.yorel.muxon.tests.tenant",
   "com.yorel.muxon.tests.vm"

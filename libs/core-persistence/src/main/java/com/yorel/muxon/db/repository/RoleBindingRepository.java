@@ -39,4 +39,8 @@ public interface RoleBindingRepository
 
   List<RoleBindingEntity> findByRoleNameAndScopeTypeAndScopeId(
       String roleName, RoleScopeType scopeType, UUID scopeId);
+
+  java.util.List<RoleBindingEntity> findBySubjectType(RoleBindingSubjectType subjectType);
+
+  boolean existsBySubjectType(RoleBindingSubjectType subjectType);
 }

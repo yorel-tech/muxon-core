@@ -17,6 +17,7 @@ package com.yorel.muxon.security;
 
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
+import com.yorel.muxon.services.GroupMembershipSync;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -30,8 +31,12 @@ public class JwtUserPrincipalConverter implements Converter<Jwt, UserPrincipalAu
 
   private final UserRoleBindingViewRepository userRoleRepo;
 
-  public JwtUserPrincipalConverter(UserRoleBindingViewRepository userRoleRepo) {
+  private final GroupMembershipSync groupSync;
+
+  public JwtUserPrincipalConverter(
+      UserRoleBindingViewRepository userRoleRepo, GroupMembershipSync groupSync) {
     this.userRoleRepo = userRoleRepo;
+    this.groupSync = groupSync;
   }
 
   @Override
@@ -45,6 +50,9 @@ public class JwtUserPrincipalConverter implements Converter<Jwt, UserPrincipalAu
     if (username == null) {
       username = userId; // fallback
     }
+
+    // Roles given to directory groups count for their members.
+    groupSync.sync(jwt);
 
     // Get user roles from database based on external ID
     List<String> roles =
