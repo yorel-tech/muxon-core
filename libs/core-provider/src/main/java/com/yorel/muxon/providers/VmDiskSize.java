@@ -15,26 +15,36 @@
  */
 package com.yorel.muxon.providers;
 
+import java.util.ArrayList;
+import java.util.List;
+import tools.jackson.databind.JsonNode;
+
 /** Disk sizes requested in the {@code storage} part of a VM's spec. */
 public final class VmDiskSize {
+
+  /** Most disks a VM can have: Proxmox numbers them scsi0 to scsi30. */
+  public static final int MAX_DISKS = 31;
 
   private VmDiskSize() {}
 
   /**
-   * Size of the VM's first disk, the only one the providers create.
+   * Sizes of the VM's disks, in the order the guest sees them. A VM always has at least one disk.
    *
    * @param specJson the VM spec as stored on the VM; may be null or blank
-   * @param defaultMb returned when the spec has no size for that disk
-   * @throws IllegalArgumentException if the spec is not JSON
+   * @param defaultMb used for a disk without a size, and for the only disk when none is listed
+   * @throws IllegalArgumentException if the spec is not JSON or lists more than {@link #MAX_DISKS}
+   *     disks
    */
-  public static long firstDiskMb(String specJson, long defaultMb) {
-    long sizeMb =
-        VmComputeSize.readSpec(specJson)
-            .path("storage")
-            .path("disks")
-            .path(0)
-            .path("sizeMb")
-            .asLong(0);
-    return sizeMb > 0 ? sizeMb : defaultMb;
+  public static List<Long> diskSizesMb(String specJson, long defaultMb) {
+    JsonNode disks = VmComputeSize.readSpec(specJson).path("storage").path("disks");
+    if (disks.size() > MAX_DISKS) {
+      throw new IllegalArgumentException("A VM can have at most " + MAX_DISKS + " disks");
+    }
+    List<Long> sizes = new ArrayList<>();
+    for (JsonNode disk : disks) {
+      long sizeMb = disk.path("sizeMb").asLong(0);
+      sizes.add(sizeMb > 0 ? sizeMb : defaultMb);
+    }
+    return sizes.isEmpty() ? List.of(defaultMb) : List.copyOf(sizes);
   }
 }
