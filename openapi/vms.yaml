@@ -512,20 +512,25 @@ components:
               type: string
               format: uuid
               nullable: true
-              description: Provider ID
+              description: >
+                Provider ID. Only returned to callers with the system permission node:read.
             node_id:
               type: string
               format: uuid
               nullable: true
-              description: Node ID where VM is hosted
+              description: >
+                Node ID where VM is hosted. Only returned to callers with the system permission node:read.
             node_name:
               type: string
               nullable: true
-              description: Name of the hypervisor node hosting the VM
+              description: >
+                Name of the hypervisor node hosting the VM. Only returned to callers with the system
+                permission node:read.
             external_id:
               type: string
               nullable: true
-              description: Provider's VM ID
+              description: >
+                Provider's VM ID. Only returned to callers with the system permission node:read.
             ip_addresses:
               type: array
               items:

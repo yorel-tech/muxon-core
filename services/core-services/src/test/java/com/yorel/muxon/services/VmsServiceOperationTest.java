@@ -16,8 +16,10 @@
 package com.yorel.muxon.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,16 +31,28 @@ import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
+import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.Scope;
+import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.customization.model.InstallSpec;
+import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
@@ -50,6 +64,8 @@ class VmsServiceOperationTest {
   private final VmRepository vms = mock(VmRepository.class);
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
+  private final NodeRepository nodes = mock(NodeRepository.class);
+  private final AuthorizationService authorization = mock(AuthorizationService.class);
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final VmsService service = new VmsService();
   private final VmEntity vm = new VmEntity();
@@ -60,6 +76,8 @@ class VmsServiceOperationTest {
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
     ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
+    ReflectionTestUtils.setField(service, "nodeRepository", nodes);
+    ReflectionTestUtils.setField(service, "authorizationService", authorization);
     vm.setId(UUID.randomUUID());
     vm.setTenantDatacenterGrantId(UUID.randomUUID());
     vm.setStatus(VmStatus.ACTIVE);
@@ -106,6 +124,63 @@ class VmsServiceOperationTest {
 
     assertEquals(4, shown.getSpec().getCompute().getCpus());
     assertEquals(8192, shown.getSpec().getCompute().getMemorySizeMb());
+  }
+
+  @Test
+  void tenantUserDoesNotSeeWhereTheVmRuns() {
+    placeOnNode();
+    signIn(false);
+
+    assertHidesInfrastructure(service.getVm(tenantId, vm.getId()));
+    assertHidesInfrastructure(listedVm());
+  }
+
+  @Test
+  void systemAdministratorSeesWhereTheVmRuns() {
+    placeOnNode();
+    signIn(true);
+
+    for (Vm shown : List.of(service.getVm(tenantId, vm.getId()), listedVm())) {
+      assertEquals("proxmox1", shown.getNodeName());
+      assertEquals("102", shown.getExternalId());
+      assertEquals(vm.getNodeId(), shown.getNodeId());
+      assertEquals(vm.getProviderId(), shown.getProviderId());
+    }
+  }
+
+  @AfterEach
+  void signOut() {
+    SecurityContextHolder.clearContext();
+  }
+
+  private void placeOnNode() {
+    vm.setNodeId(UUID.randomUUID());
+    vm.setProviderId(UUID.randomUUID());
+    vm.setExternalId("102");
+    NodeEntity node = new NodeEntity();
+    node.setName("proxmox1");
+    when(nodes.findById(vm.getNodeId())).thenReturn(Optional.of(node));
+    when(vms.findAllByTenantId(eq(tenantId), any(Pageable.class)))
+        .thenReturn(new PageImpl<>(List.of(vm)));
+  }
+
+  private void signIn(boolean mayReadNodes) {
+    UserPrincipal user = new UserPrincipal("user", "user", List.of());
+    SecurityContextHolder.getContext()
+        .setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+    when(authorization.isAllowed(user, Permission.NODE_READ.getAction(), Scope.SYSTEM, null))
+        .thenReturn(mayReadNodes);
+  }
+
+  private Vm listedVm() {
+    return service.listVms(tenantId, 1, 20, null, null, null, null, null).getItems().get(0);
+  }
+
+  private static void assertHidesInfrastructure(Vm shown) {
+    assertNull(shown.getProviderId());
+    assertNull(shown.getNodeId());
+    assertNull(shown.getNodeName());
+    assertNull(shown.getExternalId());
   }
 
   private VmOperationResponse ejectInstallIso() {

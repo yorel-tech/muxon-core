@@ -42,6 +42,7 @@ import com.yorel.muxon.api.model.VmUpdateRequest;
 import com.yorel.muxon.api.util.LinkUtil;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EntityNotFoundException;
@@ -469,7 +470,11 @@ public class VmsService {
       // entityPage = vmRepository.findByStatus(...);
     }
 
-    List<Vm> vms = entityPage.getContent().stream().map(this::mapEntityToApi).toList();
+    boolean showsInfrastructure = mayReadInfrastructure();
+    List<Vm> vms =
+        entityPage.getContent().stream()
+            .map(entity -> mapEntityToApi(entity, showsInfrastructure))
+            .toList();
     vmRelatedDataService.addTo(vms);
 
     // Calculate total pages
@@ -511,7 +516,7 @@ public class VmsService {
   }
 
   private Vm withRelatedData(VmEntity entity) {
-    Vm vm = mapEntityToApi(entity);
+    Vm vm = mapEntityToApi(entity, mayReadInfrastructure());
     vmRelatedDataService.addTo(List.of(vm));
     return vm;
   }
@@ -1047,7 +1052,19 @@ public class VmsService {
     return Sort.by(direction, property);
   }
 
-  private Vm mapEntityToApi(VmEntity entity) {
+  /**
+   * Whether the caller may see where a VM runs. {@code node:read} is a system action, so a role in
+   * a tenant never grants it.
+   */
+  private boolean mayReadInfrastructure() {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    return authentication != null
+        && authentication.getPrincipal() instanceof UserPrincipal user
+        && authorizationService.isAllowed(
+            user, Permission.NODE_READ.getAction(), Scope.SYSTEM, null);
+  }
+
+  private Vm mapEntityToApi(VmEntity entity, boolean showsInfrastructure) {
     Vm vm = new Vm();
     vm.setId(entity.getId());
     vm.setName(entity.getName());
@@ -1056,12 +1073,14 @@ public class VmsService {
     vm.setPowerState(VmPowerState.valueOf(entity.getPowerState().name()));
     vm.setTenantDatacenterGrantId(entity.getTenantDatacenterGrantId());
     vm.setSpec(readSpec(entity));
-    vm.setProviderId(entity.getProviderId());
-    vm.setNodeId(entity.getNodeId());
-    if (entity.getNodeId() != null && nodeRepository != null) {
-      nodeRepository.findById(entity.getNodeId()).ifPresent(n -> vm.setNodeName(n.getName()));
+    if (showsInfrastructure) {
+      vm.setProviderId(entity.getProviderId());
+      vm.setNodeId(entity.getNodeId());
+      if (entity.getNodeId() != null && nodeRepository != null) {
+        nodeRepository.findById(entity.getNodeId()).ifPresent(n -> vm.setNodeName(n.getName()));
+      }
+      vm.setExternalId(entity.getExternalId());
     }
-    vm.setExternalId(entity.getExternalId());
     vm.setContentItemId(entity.getContentItemId());
     if (entity.getAttachedIsoItemIds() != null && !entity.getAttachedIsoItemIds().isEmpty()) {
       vm.setAttachedIsoItemIds(new ArrayList<>(entity.getAttachedIsoItemIds()));
