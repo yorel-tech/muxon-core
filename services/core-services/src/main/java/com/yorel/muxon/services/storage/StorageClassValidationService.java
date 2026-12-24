@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services.storage;
 
+import com.yorel.muxon.api.model.DatacenterSettings;
 import com.yorel.muxon.api.model.StorageClassValidationResult;
 import com.yorel.muxon.api.model.StorageClassWarning;
 import com.yorel.muxon.db.model.DatacenterEntity;
@@ -66,36 +67,34 @@ public class StorageClassValidationService {
     return effectiveClasses.contains(storageClassName);
   }
 
+  /**
+   * Storage classes a tenant can use in a datacenter, by name.
+   *
+   * <p>These are the registered classes on both the datacenter's list and the grant's override
+   * list. A missing or empty list does not restrict anything. A tenant without a grant can use
+   * none.
+   */
   public List<String> getEffectiveStorageClasses(UUID tenantId, UUID datacenterId) {
     DatacenterEntity datacenter = datacenterRepository.findById(datacenterId).orElse(null);
-    if (datacenter == null) {
-      return Collections.emptyList();
-    }
-
-    List<String> datacenterClasses =
-        datacenter.getSettings() != null ? datacenter.getSettings().getStorageClasses() : null;
-
     TenantDatacenterGrantEntity grant =
         tenantDatacenterGrantRepository
             .findByTenant_IdAndDatacenter_Id(tenantId, datacenterId)
             .orElse(null);
-
-    if (grant == null) {
-      return datacenterClasses != null ? datacenterClasses : Collections.emptyList();
+    if (datacenter == null || grant == null) {
+      return Collections.emptyList();
     }
 
-    if (grant.getOverrideSettings() != null
-        && grant.getOverrideSettings().getStorageClasses() != null) {
-      List<String> tenantClasses = grant.getOverrideSettings().getStorageClasses();
-      if (datacenterClasses == null || datacenterClasses.isEmpty()) {
-        return tenantClasses;
-      }
-      return tenantClasses.stream()
-          .filter(datacenterClasses::contains)
-          .collect(Collectors.toList());
-    }
+    return storageClassRepository.findAll().stream()
+        .map(StorageClassEntity::getName)
+        .filter(name -> isListed(datacenter.getSettings(), name))
+        .filter(name -> isListed(grant.getOverrideSettings(), name))
+        .sorted()
+        .toList();
+  }
 
-    return datacenterClasses != null ? datacenterClasses : Collections.emptyList();
+  private static boolean isListed(DatacenterSettings settings, String storageClassName) {
+    List<String> listed = settings != null ? settings.getStorageClasses() : null;
+    return listed == null || listed.isEmpty() || listed.contains(storageClassName);
   }
 
   public Map<String, Long> getStorageClassLimits(UUID tenantId, UUID datacenterId) {

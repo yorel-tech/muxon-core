@@ -53,13 +53,22 @@ public record VmCreationRequest(
     /** ISO the VM installs from, booted while the disk is empty; null otherwise. */
     IsoAttachment installIso,
     /** Images for the disks after the first, in disk order. Disks beyond the list start empty. */
-    List<String> extraDiskImagePaths) {
+    List<String> extraDiskImagePaths,
+    /** Storage for each disk, in disk order. A blank or missing entry means the default. */
+    List<String> diskStorageNames) {
   public VmCreationRequest {
     isoAttachments = isoAttachments == null ? List.of() : List.copyOf(isoAttachments);
     securityGroupIds = securityGroupIds == null ? List.of() : List.copyOf(securityGroupIds);
     nicAttachments = nicAttachments == null ? List.of() : List.copyOf(nicAttachments);
     extraDiskImagePaths =
         extraDiskImagePaths == null ? List.of() : List.copyOf(extraDiskImagePaths);
+    diskStorageNames = diskStorageNames == null ? List.of() : List.copyOf(diskStorageNames);
+  }
+
+  /** Storage the disk goes on, counting from 0; null for the provider's default. */
+  public String diskStorageName(int disk) {
+    String name = disk < diskStorageNames.size() ? diskStorageNames.get(disk) : null;
+    return name == null || name.isBlank() ? null : name;
   }
 
   /** Image to copy the disk from, counting from 0; null when the disk starts empty. */
@@ -95,6 +104,7 @@ public record VmCreationRequest(
     private List<ResolvedNicAttachment> nicAttachments = Collections.emptyList();
     private IsoAttachment installIso;
     private List<String> extraDiskImagePaths = Collections.emptyList();
+    private List<String> diskStorageNames = Collections.emptyList();
 
     public VmCreationRequestBuilder vmId(UUID vmId) {
       this.vmId = vmId;
@@ -191,6 +201,11 @@ public record VmCreationRequest(
       return this;
     }
 
+    public VmCreationRequestBuilder diskStorageNames(List<String> diskStorageNames) {
+      this.diskStorageNames = diskStorageNames;
+      return this;
+    }
+
     public VmCreationRequest build() {
       return new VmCreationRequest(
           vmId,
@@ -211,7 +226,8 @@ public record VmCreationRequest(
           stackId,
           nicAttachments,
           installIso,
-          extraDiskImagePaths);
+          extraDiskImagePaths,
+          diskStorageNames);
     }
   }
 }

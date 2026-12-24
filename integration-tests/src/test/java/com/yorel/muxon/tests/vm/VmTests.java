@@ -17,6 +17,7 @@ package com.yorel.muxon.tests.vm;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
@@ -99,6 +100,78 @@ public class VmTests extends BaseIntegrationTest {
 
     String vmId = response.jsonPath().getString("id");
     assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+  }
+
+  @Test
+  public void testCreateVmInUnknownStorageClassIsRejected() {
+    VmSpec spec = VmTestUtil.createBasicVmSpec();
+    spec.getStorage().getDisks().get(0).setStorageClass("no-such-class");
+
+    Response response =
+        VmTestUtil.createVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId, spec);
+
+    assertStatusCode(response, 422);
+    response.then().body("message", containsString("no-such-class"));
+  }
+
+  @Test
+  public void testGrantStorageClassListAndPerClassLimits() {
+    String grantPath = "/tenants/" + tenantId + "/datacenters/" + datacenterId;
+    Map<String, Object> restricted =
+        Map.of(
+            "overrideSettings",
+            Map.of("storageClasses", List.of("balanced")),
+            "limits",
+            Map.of("maxVms", 50, "storageClassLimitsGb", Map.of("balanced", 100)));
+    assertStatusCode(patchGrant(grantPath, restricted), 200);
+    try {
+      given()
+          .header("Authorization", "Bearer " + accessToken)
+          .when()
+          .get(grantPath + "/storage-classes")
+          .then()
+          .statusCode(200)
+          .body("", contains("balanced"));
+
+      // createBasicVmSpec asks for fast-ssd, which the grant no longer lists.
+      assertStatusCode(
+          VmTestUtil.createBasicVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId),
+          422);
+
+      VmSpec noClass = VmTestUtil.createBasicVmSpec();
+      noClass.getStorage().setVmStorageClass(null);
+      noClass.getStorage().getDisks().get(0).setStorageClass(null);
+      assertStatusCode(
+          VmTestUtil.createVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId, noClass),
+          422);
+
+      VmSpec allowed = VmTestUtil.createBasicVmSpec();
+      allowed.getStorage().setVmStorageClass("balanced");
+      allowed.getStorage().getDisks().get(0).setStorageClass("balanced");
+      Response created =
+          VmTestUtil.createVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId, allowed);
+      assertStatusCode(created, 202);
+      assertStatusCode(VmTestUtil.deleteVm(created.jsonPath().getString("id")), 200);
+    } finally {
+      assertStatusCode(
+          patchGrant(
+              grantPath,
+              Map.of(
+                  "overrideSettings",
+                  Map.of("storageClasses", List.of()),
+                  "limits",
+                  Map.of("maxCpus", 100, "maxMemoryGb", 100, "maxStorageGb", 1000, "maxVms", 50))),
+          200);
+    }
+  }
+
+  private static Response patchGrant(String grantPath, Map<String, Object> body) {
+    return given()
+        .header("Authorization", "Bearer " + accessToken)
+        .contentType("application/json")
+        .body(body)
+        .when()
+        .patch(grantPath);
   }
 
   @Test

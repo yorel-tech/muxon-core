@@ -662,11 +662,17 @@ public class ProxmoxVmProvider implements VmProvider {
             .scsihw("virtio-scsi-pci");
     List<Long> diskSizes = VmDiskSize.diskSizesMb(request.spec(), DEFAULT_EMPTY_DISK_MB);
     for (int i = 0; i < diskSizes.size(); i++) {
+      String classStorage = request.diskStorageName(i);
       builder =
           builder.scsi(
               i,
               buildDiskConfig(
-                  diskStoragePool, importSourcePool, request.diskImagePath(i), diskSizes.get(i)));
+                  classStorage != null ? classStorage : diskStoragePool,
+                  // A storage picked by class can be of any type, so Proxmox picks its format.
+                  classStorage != null ? null : diskFormat(diskStoragePool),
+                  importSourcePool,
+                  request.diskImagePath(i),
+                  diskSizes.get(i)));
     }
     List<ResolvedNicAttachment> nics = request.nicAttachments();
     if (nics == null || nics.isEmpty()) {
@@ -739,17 +745,23 @@ public class ProxmoxVmProvider implements VmProvider {
   /** Size of a new empty disk when the VM's spec does not give one. */
   private static final long DEFAULT_EMPTY_DISK_MB = 32 * 1024L;
 
+  private static String diskFormat(String storage) {
+    return storage != null && storage.toLowerCase(Locale.ROOT).contains("lvm") ? "raw" : "qcow2";
+  }
+
   private String buildDiskConfig(
-      String diskStoragePool, String importSourceStorage, String imagePath, long sizeMb) {
-    String normalizedDisk = diskStoragePool != null ? diskStoragePool.toLowerCase(Locale.ROOT) : "";
+      String diskStoragePool,
+      String format,
+      String importSourceStorage,
+      String imagePath,
+      long sizeMb) {
     // With import-from, 0 means "as large as the source image"; createVm grows the disk afterwards.
     // The size is in GiB and may have decimals.
     String sizeGib =
         imagePath != null
             ? "0"
             : BigDecimal.valueOf(sizeMb).divide(BigDecimal.valueOf(1024)).toPlainString();
-    String format = normalizedDisk.contains("lvm") ? "raw" : "qcow2";
-    String base = diskStoragePool + ":" + sizeGib + ",format=" + format;
+    String base = diskStoragePool + ":" + sizeGib + (format == null ? "" : ",format=" + format);
     if (imagePath != null) {
       String importVolId = resolveProxmoxImportFromVolumeId(importSourceStorage, imagePath.trim());
       return base + ",import-from=" + importVolId;
