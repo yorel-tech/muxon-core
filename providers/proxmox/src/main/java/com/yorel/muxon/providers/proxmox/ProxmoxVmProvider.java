@@ -167,11 +167,11 @@ public class ProxmoxVmProvider implements VmProvider {
                 .waitForCompletion(client)
                 .execute();
 
-            if (hasSourceImage(request)) {
-              long diskMb = VmDiskSize.firstDiskMb(request.spec(), 0);
-              if (diskMb > 0) {
+            List<Long> diskSizes = VmDiskSize.diskSizesMb(request.spec(), 0);
+            for (int i = 0; i < diskSizes.size(); i++) {
+              if (request.diskImagePath(i) != null && diskSizes.get(i) > 0) {
                 ProxmoxDiskResizer.connect(context.getClusterEndpoint(), context.getCredentials())
-                    .growTo(nodeName, nextVmId, "scsi0", diskMb);
+                    .growTo(nodeName, nextVmId, "scsi" + i, diskSizes.get(i));
               }
             }
 
@@ -647,7 +647,6 @@ public class ProxmoxVmProvider implements VmProvider {
         importSrc != null && !importSrc.toString().isBlank()
             ? importSrc.toString().trim()
             : diskStoragePool;
-    String diskConfig = buildDiskConfig(diskStoragePool, importSourcePool, request);
     VmComputeSize size = VmComputeSize.fromSpec(request.spec());
     var builder =
         PveQemuCreateOptions.builder()
@@ -660,8 +659,15 @@ public class ProxmoxVmProvider implements VmProvider {
             // boots, so the installer does not run again.
             .boot(request.installIso() == null ? "order=scsi0;net0" : "order=scsi0;ide0;net0")
             // The default LSI controller has no driver in current cloud images.
-            .scsihw("virtio-scsi-pci")
-            .scsi(0, diskConfig);
+            .scsihw("virtio-scsi-pci");
+    List<Long> diskSizes = VmDiskSize.diskSizesMb(request.spec(), DEFAULT_EMPTY_DISK_MB);
+    for (int i = 0; i < diskSizes.size(); i++) {
+      builder =
+          builder.scsi(
+              i,
+              buildDiskConfig(
+                  diskStoragePool, importSourcePool, request.diskImagePath(i), diskSizes.get(i)));
+    }
     List<ResolvedNicAttachment> nics = request.nicAttachments();
     if (nics == null || nics.isEmpty()) {
       if (request.subnetId() != null) {
@@ -733,27 +739,19 @@ public class ProxmoxVmProvider implements VmProvider {
   /** Size of a new empty disk when the VM's spec does not give one. */
   private static final long DEFAULT_EMPTY_DISK_MB = 32 * 1024L;
 
-  private static boolean hasSourceImage(VmCreationRequest request) {
-    return request.sourceImagePath() != null && !request.sourceImagePath().isBlank();
-  }
-
   private String buildDiskConfig(
-      String diskStoragePool, String importSourceStorage, VmCreationRequest request) {
+      String diskStoragePool, String importSourceStorage, String imagePath, long sizeMb) {
     String normalizedDisk = diskStoragePool != null ? diskStoragePool.toLowerCase(Locale.ROOT) : "";
-    String importFromPath = request.sourceImagePath();
     // With import-from, 0 means "as large as the source image"; createVm grows the disk afterwards.
     // The size is in GiB and may have decimals.
     String sizeGib =
-        hasSourceImage(request)
+        imagePath != null
             ? "0"
-            : BigDecimal.valueOf(VmDiskSize.firstDiskMb(request.spec(), DEFAULT_EMPTY_DISK_MB))
-                .divide(BigDecimal.valueOf(1024))
-                .toPlainString();
+            : BigDecimal.valueOf(sizeMb).divide(BigDecimal.valueOf(1024)).toPlainString();
     String format = normalizedDisk.contains("lvm") ? "raw" : "qcow2";
     String base = diskStoragePool + ":" + sizeGib + ",format=" + format;
-    if (hasSourceImage(request)) {
-      String importVolId =
-          resolveProxmoxImportFromVolumeId(importSourceStorage, importFromPath.trim());
+    if (imagePath != null) {
+      String importVolId = resolveProxmoxImportFromVolumeId(importSourceStorage, imagePath.trim());
       return base + ",import-from=" + importVolId;
     }
     return base;

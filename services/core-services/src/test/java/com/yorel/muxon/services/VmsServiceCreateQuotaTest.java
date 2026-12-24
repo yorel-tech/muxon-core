@@ -29,15 +29,21 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.Link;
 import com.yorel.muxon.api.model.NetworkSpec;
 import com.yorel.muxon.api.model.NicSpec;
+import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmJob;
 import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.db.model.ContentItemEntity;
+import com.yorel.muxon.db.model.ContentLibraryEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRepository;
 import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
@@ -47,6 +53,7 @@ import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -76,6 +83,8 @@ class VmsServiceCreateQuotaTest {
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
 
+  private final ContentItemRepository contentItems = mock(ContentItemRepository.class);
+  private final ContentLibraryRepository contentLibraries = mock(ContentLibraryRepository.class);
   private final StackRepository stacks = mock(StackRepository.class);
   private final SubnetRepository subnets = mock(SubnetRepository.class);
   private final SecurityGroupRepository securityGroups = mock(SecurityGroupRepository.class);
@@ -102,6 +111,8 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
     ReflectionTestUtils.setField(service, "computeProfileService", profiles);
+    ReflectionTestUtils.setField(service, "contentItemRepository", contentItems);
+    ReflectionTestUtils.setField(service, "contentLibraryRepository", contentLibraries);
     ReflectionTestUtils.setField(service, "stackRepository", stacks);
     ReflectionTestUtils.setField(service, "subnetRepository", subnets);
     ReflectionTestUtils.setField(service, "securityGroupRepository", securityGroups);
@@ -260,6 +271,66 @@ class VmsServiceCreateQuotaTest {
     verify(quota).checkVmFits(eq(grantId), argThat(spec -> fromProfile.equals(spec.getCompute())));
     verify(vms).save(argThat(vm -> vm.getSpec().contains("\"memorySizeMb\":8192")));
     verify(workflow).createVM(argThat(r -> r.getSpecJson().contains("\"cpus\":4")));
+  }
+
+  @Test
+  void disksBeyondTheTemplatesAreCheckedStoredAndDispatched() {
+    ContentItemEntity template = template();
+    when(contentItems.findById(template.getId())).thenReturn(Optional.of(template));
+    when(workflow.createVM(any())).thenReturn(job);
+    request.setContentItemId(template.getId());
+    request
+        .getSpec()
+        .setStorage(
+            new StorageSpec()
+                .disks(
+                    List.of(
+                        new DiskSpec().sizeMb(20480),
+                        new DiskSpec().sizeMb(102400).storageClass("hdd"))));
+
+    service.createVm(tenantId, request);
+
+    verify(quota)
+        .checkVmFits(
+            eq(grantId),
+            argThat(
+                spec ->
+                    spec.getStorage().getDisks().stream()
+                        .map(DiskSpec::getSizeMb)
+                        .toList()
+                        .equals(List.of(20480, 102400))));
+    verify(vms).save(argThat(vm -> vm.getSpec().contains("\"sizeMb\":102400")));
+    verify(workflow).createVM(argThat(r -> r.getSpecJson().contains("\"sizeMb\":102400")));
+  }
+
+  @Test
+  void rejectsMoreDisksThanAVmCanHave() {
+    request
+        .getSpec()
+        .setStorage(new StorageSpec().disks(Collections.nCopies(32, new DiskSpec().sizeMb(1024))));
+
+    assertThrows(IllegalArgumentException.class, () -> service.createVm(tenantId, request));
+
+    verifyNoInteractions(quota, workflow);
+  }
+
+  private ContentItemEntity template() {
+    ContentLibraryEntity library = new ContentLibraryEntity();
+    library.setId(UUID.randomUUID());
+    library.setTenantId(tenantId);
+    when(contentLibraries.findById(library.getId())).thenReturn(Optional.of(library));
+    ContentItemEntity template = new ContentItemEntity();
+    template.setLibraryId(library.getId());
+    template.setId(UUID.randomUUID());
+    template.setContentType("vm_template");
+    template.setContentStatus("available");
+    template.setTemplateSpec(
+        Map.of(
+            "spec",
+            Map.of(
+                "compute", Map.of("cpuCores", 1, "memoryMB", 1024),
+                "disks", List.of(Map.of("id", "root", "sizeBytes", 1073741824L)))));
+    return template;
   }
 
   @Test

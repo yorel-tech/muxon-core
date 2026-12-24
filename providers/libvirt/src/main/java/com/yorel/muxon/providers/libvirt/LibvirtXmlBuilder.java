@@ -85,20 +85,21 @@ public class LibvirtXmlBuilder {
       CustomizationSeed customizationSeed,
       boolean enableGuestAgent) {
     return buildDomainXml(
-        vmId, spec, diskPath, isoAttachments, customizationSeed, enableGuestAgent, null);
+        vmId, spec, List.of(diskPath), isoAttachments, customizationSeed, enableGuestAgent, null);
   }
 
   /**
    * Full builder with subnet-resolved NIC attachment. When {@code resolvedNic} is non-null, uses
    * the resolved network/bridge instead of 'default'.
    *
+   * @param diskPaths The VM's disks in guest order; it boots from the first.
    * @param resolvedNic Resolved NIC attachment from NetworkProvider.resolveNicAttachment(); falls
    *     back to {@code <source network='default'/>} if null (legacy path for VMs without subnet_id)
    */
   public static String buildDomainXml(
       UUID vmId,
       String spec,
-      String diskPath,
+      List<String> diskPaths,
       List<IsoAttachment> isoAttachments,
       CustomizationSeed customizationSeed,
       boolean enableGuestAgent,
@@ -141,14 +142,17 @@ public class LibvirtXmlBuilder {
     xml.append("  <on_crash>restart</on_crash>\n");
     xml.append("  <devices>\n");
 
-    xml.append("    <disk type='file' device='disk'>\n");
-    xml.append("      <driver name='qemu' type='qcow2' cache='writeback'/>\n");
-    xml.append("      <source file='").append(escapeXmlAttr(diskPath)).append("'/>\n");
-    xml.append("      <target dev='vda' bus='virtio'/>\n");
-    xml.append("    </disk>\n");
-
     List<String> usedTargets = new ArrayList<>();
-    usedTargets.add("vda");
+    for (int i = 0; i < diskPaths.size(); i++) {
+      String target = diskTarget(i);
+      usedTargets.add(target);
+      xml.append("    <disk type='file' device='disk'>\n");
+      xml.append("      <driver name='qemu' type='qcow2' cache='writeback'/>\n");
+      xml.append("      <source file='").append(escapeXmlAttr(diskPaths.get(i))).append("'/>\n");
+      xml.append("      <target dev='").append(target).append("' bus='virtio'/>\n");
+      xml.append("    </disk>\n");
+    }
+
     int autoIdx = 0;
     String[] fallbackDevs = {"sdc", "sdd", "sde", "sdf"};
     for (IsoAttachment iso : isos) {
@@ -219,6 +223,12 @@ public class LibvirtXmlBuilder {
     xml.append("</domain>\n");
 
     return xml.toString();
+  }
+
+  /** Name of the n-th disk: vda to vdz, then vdaa, vdab and so on. */
+  private static String diskTarget(int index) {
+    String last = String.valueOf((char) ('a' + index % 26));
+    return "vd" + (index < 26 ? "" : (char) ('a' + index / 26 - 1)) + last;
   }
 
   public static String cdromAttachXml(String isoPath, String targetDev) {
