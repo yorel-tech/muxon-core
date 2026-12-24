@@ -52,8 +52,15 @@ final class VpnRenderer {
   private static final String IKE_PROPOSALS =
       "aes256gcm16-prfsha384-ecp384,aes256-sha256-ecp256,aes256-sha256-modp2048,"
           + "aes128-sha256-modp2048";
+
+  /**
+   * The last two have no forward secrecy. Without them, a gateway that does not offer it connects,
+   * because the first network needs no key exchange of its own, and then fails for the second
+   * network and at the first renewal of the keys.
+   */
   private static final String ESP_PROPOSALS =
-      "aes256gcm16-ecp384,aes256-sha256-ecp256,aes256-sha256-modp2048,aes128-sha256-modp2048";
+      "aes256gcm16-ecp384,aes256-sha256-ecp256,aes256-sha256-modp2048,aes128-sha256-modp2048,"
+          + "aes256gcm16,aes256-sha256";
 
   private VpnRenderer() {}
 
@@ -181,7 +188,7 @@ final class VpnRenderer {
             children {
         """
             .formatted(
-                name(tunnel.tunnelId()),
+                connection(tunnel),
                 tunnel.localIp(),
                 tunnel.peerIp(),
                 IKE_PROPOSALS,
@@ -208,6 +215,14 @@ final class VpnRenderer {
                   ESP_PROPOSALS));
     }
     script.append("    }\n  }\n");
+  }
+
+  /**
+   * A new key gives the connection a new name. strongSwan then closes the old one, which would
+   * otherwise stay up with the old key.
+   */
+  static String connection(EdgeVpnTunnel tunnel) {
+    return name(tunnel.tunnelId()) + "-key" + tunnel.pskVersion();
   }
 
   static String child(EdgeVpnTunnel tunnel, String remoteCidr) {

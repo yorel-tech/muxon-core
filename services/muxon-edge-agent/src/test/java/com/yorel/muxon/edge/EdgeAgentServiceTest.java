@@ -21,7 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -92,9 +95,12 @@ class EdgeAgentServiceTest {
   }
 
   @Test
-  void restartReinstallsSavedStateAndKeepsTheGeneration(@TempDir Path directory) {
+  void restartReinstallsSavedStateAndKeepsTheGeneration(@TempDir Path directory)
+      throws IOException {
     Path file = directory.resolve("generations.json");
     agent(file, runner).apply("edge-trusted", state(4));
+    // The file can hold pre-shared keys.
+    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
     RecordingRunner afterRestart = new RecordingRunner();
     EdgeAgentService restarted = agent(file, afterRestart);
     restarted.restore();

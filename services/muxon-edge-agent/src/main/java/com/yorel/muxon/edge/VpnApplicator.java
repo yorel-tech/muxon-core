@@ -35,6 +35,9 @@ import java.util.regex.Pattern;
  */
 final class VpnApplicator {
 
+  /** Each start takes up to a second, and the caller waits for the answer. */
+  private static final int MAX_STARTS = 10;
+
   private final CommandRunner runner;
   private final Path directory;
 
@@ -83,7 +86,7 @@ final class VpnApplicator {
     String loaded = swanctl("strongSwan does not answer", "--list-conns", "--raw");
     for (EdgeDesiredState state : states) {
       for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
-        if (!loaded.contains(VpnRenderer.name(tunnel.tunnelId()) + " {")) {
+        if (!loaded.contains(VpnRenderer.connection(tunnel) + " {")) {
           apply(states, tables);
           return;
         }
@@ -91,24 +94,69 @@ final class VpnApplicator {
     }
   }
 
-  /** A tunnel is up when each of its remote networks has an installed IPsec connection. */
+  /**
+   * A tunnel is up when each of its remote networks has an installed IPsec connection.
+   *
+   * <p>strongSwan can leave a network waiting for its first packet after it connected to the peer.
+   * Such a network is connected here, so that the answer does not depend on traffic.
+   */
   List<EdgeTunnelState> observe(List<EdgeDesiredState> states) {
-    String connections = swanctl("strongSwan does not answer", "--list-sas", "--raw");
+    String associations = associations();
+    int started = 0;
+    for (EdgeDesiredState state : states) {
+      for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
+        String connection = VpnRenderer.connection(tunnel);
+        if (!has(associations, connection + " {", "ESTABLISHED")) {
+          continue;
+        }
+        for (String remote : tunnel.remoteCidrs()) {
+          String child = VpnRenderer.child(tunnel, remote);
+          if (started < MAX_STARTS && !installed(associations, child)) {
+            // A refusal by the peer is not an error of this call: the tunnel stays down.
+            runner.run(
+                List.of(
+                    "swanctl",
+                    "--initiate",
+                    "--ike",
+                    connection,
+                    "--child",
+                    child,
+                    "--timeout",
+                    "1"),
+                null);
+            started++;
+          }
+        }
+      }
+    }
+    if (started > 0) {
+      associations = associations();
+    }
     List<EdgeTunnelState> observed = new ArrayList<>();
     for (EdgeDesiredState state : states) {
       for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
-        boolean up =
-            tunnel.remoteCidrs().stream()
-                .allMatch(remote -> installed(connections, VpnRenderer.child(tunnel, remote)));
+        boolean up = true;
+        for (String remote : tunnel.remoteCidrs()) {
+          up &= installed(associations, VpnRenderer.child(tunnel, remote));
+        }
         observed.add(new EdgeTunnelState(tunnel.tunnelId(), up));
       }
     }
     return observed;
   }
 
-  private static boolean installed(String connections, String child) {
-    return Pattern.compile("\\bname=" + Pattern.quote(child) + " [^{}]*\\bstate=INSTALLED\\b")
-        .matcher(connections)
+  private String associations() {
+    return swanctl("strongSwan does not answer", "--list-sas", "--raw");
+  }
+
+  /** The old connection still carries traffic while its keys are renewed. */
+  private static boolean installed(String associations, String child) {
+    return has(associations, "name=" + child + " ", "(INSTALLED|REKEYING|REKEYED)");
+  }
+
+  private static boolean has(String associations, String start, String state) {
+    return Pattern.compile("\\b" + Pattern.quote(start) + "[^{}]*\\bstate=" + state + "\\b")
+        .matcher(associations)
         .find();
   }
 

@@ -99,6 +99,8 @@ class EdgeVpnTest {
     assertTrue(config.contains("if_id_in = " + EdgeNames.tableId(VPC)));
     assertTrue(config.contains("id-remote = branch.example.net"));
     assertTrue(config.contains(DEV + "-192-168-1-0_24 {"));
+    // A gateway without forward secrecy must also match, or the second network never connects.
+    assertTrue(config.contains(",aes256gcm16,aes256-sha256\n"));
     assertTrue(config.contains(DEV + "-192-168-2-0_24 {"));
     assertEquals(
         config.chars().filter(c -> c == '{').count(), config.chars().filter(c -> c == '}').count());
@@ -163,13 +165,33 @@ class EdgeVpnTest {
   void aTunnelIsUpWhenEveryRemoteNetworkIsConnected() {
     EdgeAgentService service = service();
     service.apply("cp", state(1, tunnel(1)));
-    runner.connections = DEV + " {";
+    runner.connections = DEV + "-key1 {";
     runner.associations = sa("192-168-1-0_24", "INSTALLED") + sa("192-168-2-0_24", "INSTALLED");
     assertEquals(List.of(new EdgeTunnelState(TUNNEL, true)), service.observeTunnels("cp"));
 
     runner.associations = sa("192-168-1-0_24", "INSTALLED") + sa("192-168-2-0_24", "CREATED");
     assertEquals(List.of(new EdgeTunnelState(TUNNEL, false)), service.observeTunnels("cp"));
     assertThrows(EdgeAgentException.class, () -> service.observeTunnels("intruder"));
+  }
+
+  @Test
+  void aNetworkThatWaitsForItsFirstPacketIsConnected() {
+    EdgeAgentService service = service();
+    service.apply("cp", state(1, tunnel(1)));
+    runner.connections = DEV + "-key1 {";
+    runner.associations = sa("192-168-1-0_24", "REKEYING");
+    service.observeTunnels("cp");
+    assertTrue(runner.calls.stream().noneMatch(call -> call.contains("--initiate")));
+
+    runner.associations = DEV + "-key1 {uniqueid=1 state=ESTABLISHED child-sas {";
+    runner.associations += sa("192-168-1-0_24", "REKEYING");
+    runner.afterStart = runner.associations + sa("192-168-2-0_24", "INSTALLED");
+    assertEquals(List.of(new EdgeTunnelState(TUNNEL, true)), service.observeTunnels("cp"));
+    assertEquals(
+        List.of(
+            "swanctl --initiate --ike "
+                + (DEV + "-key1 --child " + DEV + "-192-168-2-0_24 --timeout 1")),
+        runner.calls.stream().filter(call -> call.contains("--initiate")).toList());
   }
 
   @Test
@@ -289,6 +311,7 @@ class EdgeVpnTest {
     private String permissions;
     private String connections = "";
     private String associations = "";
+    private String afterStart = "";
     private String failing = "-";
 
     @Override
@@ -307,6 +330,9 @@ class EdgeVpnTest {
         } catch (java.io.IOException e) {
           throw new java.io.UncheckedIOException(e);
         }
+      }
+      if (argv.contains("--initiate")) {
+        associations = afterStart;
       }
       if (argv.contains("--list-conns")) {
         return new Result(0, connections, "");
