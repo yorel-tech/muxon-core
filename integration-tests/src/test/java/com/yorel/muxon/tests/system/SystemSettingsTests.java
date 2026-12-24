@@ -17,6 +17,7 @@ package com.yorel.muxon.tests.system;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.anyOf;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
@@ -299,7 +300,20 @@ public class SystemSettingsTests extends BaseIntegrationTest {
   }
 
   @Test
-  public void testSendTestEmail() {
+  public void testSendTestEmailReportsAnUnreachableServer() {
+    given()
+        .header("Authorization", "Bearer " + accessToken)
+        .contentType("application/json")
+        .body(
+            """
+            {
+                "smtpHost": "smtp.invalid",
+                "smtpFromEmail": "noreply@muxon.example"
+            }
+            """)
+        .when()
+        .patch("/system-settings/notifications");
+
     Response response =
         given()
             .header("Authorization", "Bearer " + accessToken)
@@ -307,15 +321,14 @@ public class SystemSettingsTests extends BaseIntegrationTest {
             .body(
                 """
                 {
-                    "to": "test@example.com",
-                    "subject": "Muxon Test Email",
-                    "body": "This is a test email from Muxon"
+                    "to": "test@example.com"
                 }
                 """)
             .when()
             .post("/system-settings/notifications/test-email");
 
-    assertStatusCode(response, 200);
+    assertStatusCode(response, 502);
+    response.then().body("message", containsString("smtp.invalid"));
   }
 
   // ==================== IdP Settings ====================
