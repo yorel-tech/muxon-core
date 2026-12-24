@@ -37,33 +37,74 @@ Build the distribution:
 
 The layout is `services/muxon-edge-agent/build/install/muxon-edge-agent/`. Copy that directory to the appliance as `/opt/muxon-edge-agent`.
 
-Generate the listener material on the appliance (do not reuse the unit-test CA):
+The agent needs Java 25. On Ubuntu 24.04:
 
 ```bash
+apt-get install -y openjdk-25-jre-headless iproute2 nftables linux-modules-extra-$(uname -r)
+useradd --system --home-dir /var/lib/muxon-edge --shell /usr/sbin/nologin muxon-edge
+```
+
+The cloud image of Ubuntu does not contain the `vrf` kernel module. It is in `linux-modules-extra`, which must match every kernel that the appliance boots, so install it again with each kernel update.
+
+Generate the listener material on the appliance (do not reuse the unit-test CA). `EDGE_STORE_PASS` is the password of all the stores:
+
+```bash
+umask 077
+mkdir -p /etc/muxon-edge
+export EDGE_STORE_PASS="$(openssl rand -hex 24)"
 keytool -genkeypair -alias ca -dname CN=muxon-edge-ca -ext bc:c \
   -keyalg RSA -keysize 2048 -validity 825 -storetype PKCS12 \
-  -keystore /etc/muxon-edge/ca.p12 -storepass "$EDGE_STORE_PASS"
+  -keystore /etc/muxon-edge/ca.p12 -storepass:env EDGE_STORE_PASS
 keytool -exportcert -rfc -alias ca -keystore /etc/muxon-edge/ca.p12 \
-  -storepass "$EDGE_STORE_PASS" -file /etc/muxon-edge/ca.crt
+  -storepass:env EDGE_STORE_PASS -file /etc/muxon-edge/ca.crt
 keytool -genkeypair -alias server -dname CN=muxon-edge-agent \
   -keyalg RSA -keysize 2048 -validity 825 -storetype PKCS12 \
-  -keystore /etc/muxon-edge/server.p12 -storepass "$EDGE_STORE_PASS"
+  -keystore /etc/muxon-edge/server.p12 -storepass:env EDGE_STORE_PASS
 keytool -certreq -alias server -keystore /etc/muxon-edge/server.p12 \
-  -storepass "$EDGE_STORE_PASS" -file /tmp/server.csr
+  -storepass:env EDGE_STORE_PASS -file /tmp/server.csr
 keytool -gencert -rfc -alias ca -keystore /etc/muxon-edge/ca.p12 \
-  -storepass "$EDGE_STORE_PASS" -infile /tmp/server.csr \
+  -storepass:env EDGE_STORE_PASS -infile /tmp/server.csr \
   -outfile /tmp/server.crt -ext san=dns:edge-1.example.net
 keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/server.p12 \
-  -storepass "$EDGE_STORE_PASS" -file /etc/muxon-edge/ca.crt
+  -storepass:env EDGE_STORE_PASS -file /etc/muxon-edge/ca.crt
 keytool -importcert -noprompt -alias server -keystore /etc/muxon-edge/server.p12 \
-  -storepass "$EDGE_STORE_PASS" -file /tmp/server.crt
+  -storepass:env EDGE_STORE_PASS -file /tmp/server.crt
 keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/clients.p12 \
-  -storepass "$EDGE_STORE_PASS" -file /etc/muxon-edge/ca.crt
+  -storepass:env EDGE_STORE_PASS -file /etc/muxon-edge/ca.crt
 ```
 
 The name in `san=dns:` must be the `agentIdentity` of the edge node record. The control plane checks the server certificate against it.
 
-Issue a separate client certificate for the control plane with the common name `muxon-control-plane`, and import that client CA into `clients.p12`. The control-plane credential is not a Proxmox API token.
+The control plane needs a client certificate with the common name `muxon-control-plane`, and the CA of the agents as its truststore. The control-plane credential is not a Proxmox API token.
+
+```bash
+keytool -genkeypair -alias control-plane -dname CN=muxon-control-plane \
+  -keyalg RSA -keysize 2048 -validity 825 -storetype PKCS12 \
+  -keystore /etc/muxon-edge/control-plane.p12 -storepass:env EDGE_STORE_PASS
+keytool -certreq -alias control-plane -keystore /etc/muxon-edge/control-plane.p12 \
+  -storepass:env EDGE_STORE_PASS -file /tmp/control-plane.csr
+keytool -gencert -rfc -alias ca -keystore /etc/muxon-edge/ca.p12 \
+  -storepass:env EDGE_STORE_PASS -infile /tmp/control-plane.csr -outfile /tmp/control-plane.crt
+keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/control-plane.p12 \
+  -storepass:env EDGE_STORE_PASS -file /etc/muxon-edge/ca.crt
+keytool -importcert -noprompt -alias control-plane -keystore /etc/muxon-edge/control-plane.p12 \
+  -storepass:env EDGE_STORE_PASS -file /tmp/control-plane.crt
+keytool -importcert -noprompt -alias ca -keystore /etc/muxon-edge/agents.p12 \
+  -storepass:env EDGE_STORE_PASS -file /etc/muxon-edge/ca.crt
+```
+
+Move `control-plane.p12` and `agents.p12` to the Muxon host (see [Connect the control plane](#connect-the-control-plane)). Move `ca.p12` off the appliance too: whoever holds it can issue a certificate that every agent accepts.
+
+Save the password for the service and let the agent read its two stores:
+
+```bash
+printf 'EDGE_STORE_PASS=%s\n' "$EDGE_STORE_PASS" > /etc/muxon-edge/agent.env
+chgrp muxon-edge /etc/muxon-edge /etc/muxon-edge/server.p12 /etc/muxon-edge/clients.p12
+chmod 750 /etc/muxon-edge
+chmod 640 /etc/muxon-edge/server.p12 /etc/muxon-edge/clients.p12
+```
+
+The agent reads the password only from the environment variable `EDGE_STORE_PASS`. It is not an argument, because every local user can see the arguments of a process.
 
 Start:
 
@@ -72,7 +113,6 @@ Start:
   --port 7443 \
   --keystore /etc/muxon-edge/server.p12 \
   --truststore /etc/muxon-edge/clients.p12 \
-  --password "$EDGE_STORE_PASS" \
   --state-dir /var/lib/muxon-edge \
   --identity muxon-control-plane
 ```
@@ -83,7 +123,7 @@ Start:
 
 ## Prepare the appliance
 
-- Install `iproute2` and `nftables`. Load the kernel modules `vrf` and `8021q`.
+- Install the packages listed under [Install](#install). The systemd unit loads the kernel modules `vrf` and `8021q`; for the container, load them on the host.
 - Rename the public uplink NIC to `muxonpub`, for example with a systemd `.link` file that matches its MAC address. All VPCs share this NIC.
 - Give the uplink an address only if the machine itself needs one. Muxon adds the public addresses.
 - Do not name or configure the tenant NICs. The agent finds them by MAC address and names them.
@@ -117,7 +157,7 @@ Both files must be readable by the user the services run as. Without them every 
 
 ## systemd
 
-`services/muxon-edge-agent/packaging/muxon-edge-agent.service` runs the same binary as user `muxon-edge` with `CAP_NET_ADMIN` only. That capability is what `nft` and `ip link` need. The unit sets `NoNewPrivileges`, `ProtectSystem=strict`, and a writable state directory.
+`services/muxon-edge-agent/packaging/muxon-edge-agent.service` runs the same binary as user `muxon-edge` with `CAP_NET_ADMIN` only. That capability is what `nft` and `ip link` need. The password comes from `/etc/muxon-edge/agent.env`. The unit sets `NoNewPrivileges`, `ProtectSystem=strict`, and a writable state directory.
 
 ## Container
 
@@ -134,10 +174,10 @@ Run it with host networking, `NET_ADMIN` as the only capability, and writable ne
 ```bash
 docker run -d --name muxon-edge-agent --restart unless-stopped --network host \
   --cap-drop ALL --cap-add NET_ADMIN --security-opt systempaths=unconfined \
-  -v /etc/muxon-edge:/etc/muxon-edge:ro -v muxon-edge-state:/var/lib/muxon-edge \
+  -e EDGE_STORE_PASS -v /etc/muxon-edge:/etc/muxon-edge:ro -v muxon-edge-state:/var/lib/muxon-edge \
   muxon-edge-agent:0.1.0 --port 7443 \
   --keystore /etc/muxon-edge/server.p12 --truststore /etc/muxon-edge/clients.p12 \
-  --password "$EDGE_STORE_PASS" --state-dir /var/lib/muxon-edge \
+  --state-dir /var/lib/muxon-edge \
   --identity muxon-control-plane
 ```
 

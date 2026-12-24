@@ -9,12 +9,12 @@ Type=simple
 ExecStartPre=+/usr/sbin/modprobe -a vrf 8021q
 User=muxon-edge
 Group=muxon-edge
-EnvironmentFile=-/etc/muxon-edge/agent.env
+# Sets EDGE_STORE_PASS, the password of both stores. Owner root, mode 600.
+EnvironmentFile=/etc/muxon-edge/agent.env
 ExecStart=/opt/muxon-edge-agent/bin/muxon-edge-agent \
   --port 7443 \
   --keystore /etc/muxon-edge/server.p12 \
   --truststore /etc/muxon-edge/clients.p12 \
-  --password ${EDGE_STORE_PASS} \
   --state-dir /var/lib/muxon-edge \
   --identity muxon-control-plane
 AmbientCapabilities=CAP_NET_ADMIN

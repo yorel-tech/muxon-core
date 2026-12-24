@@ -22,4 +22,4 @@ When `error_category` is `FIREWALL_DRIFT` or reconciliation reports `MISSING_OWN
 
 ## Safe cleanup
 
-Delete only objects whose ownership comment matches the Muxon provider and subnet. The reconcile endpoint is the cleanup trigger for missing owned objects. Do not run `nft flush ruleset`, or delete a VNet whose alias is empty or belongs to another owner. Disabling `muxon.proxmox.networking.enabled` stops new mutations and leaves existing provider objects in place.
+Delete only objects whose ownership comment matches the Muxon provider and subnet. The reconcile endpoint is the cleanup trigger for missing owned objects. Do not run `nft flush ruleset`, or delete a VNet whose alias is empty or belongs to another owner.
