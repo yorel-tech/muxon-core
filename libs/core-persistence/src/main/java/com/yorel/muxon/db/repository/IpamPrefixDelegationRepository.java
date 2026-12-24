@@ -20,6 +20,7 @@ import com.yorel.muxon.db.model.IpamPrefixDelegationEntity.IpamDelegationStatus;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -34,6 +35,15 @@ public interface IpamPrefixDelegationRepository
       UUID subnetId, IpamDelegationStatus status);
 
   List<IpamPrefixDelegationEntity> findByStatus(IpamDelegationStatus status);
+
+  /** Deletes the delegations to a grant's VMs or stacks. */
+  @Modifying
+  @Query(
+      "DELETE FROM IpamPrefixDelegationEntity d WHERE d.nodeVmId IN "
+          + "(SELECT v.id FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId) "
+          + "OR d.stack.id IN "
+          + "(SELECT s.id FROM StackEntity s WHERE s.tenantDatacenterGrant.id = :grantId)")
+  void deleteAllByGrantId(@Param("grantId") UUID grantId);
 
   /** Check for CIDR overlap in active delegations within the same subnet. */
   @Query(

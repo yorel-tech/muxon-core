@@ -336,6 +336,12 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The tenant still has VMs or stacks in a datacenter
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
   /tenants/{tenantId}/settings:
     get:
       tags:

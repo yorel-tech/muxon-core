@@ -16,6 +16,7 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -23,6 +24,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -44,6 +46,15 @@ public interface TenantDatacenterGrantRepository
   List<GrantDatacenterName> findDatacenterNames(@Param("grantIds") Collection<UUID> grantIds);
 
   Page<TenantDatacenterGrantEntity> findByTenant_Id(UUID tenantId, Pageable pageable);
+
+  List<TenantDatacenterGrantEntity> findByTenant_Id(UUID tenantId);
+
+  List<TenantDatacenterGrantEntity> findByDatacenter_Id(UUID datacenterId);
+
+  /** Find a grant and lock its row, as creating a VM does. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT g FROM TenantDatacenterGrantEntity g WHERE g.id = :id")
+  Optional<TenantDatacenterGrantEntity> findByIdForUpdate(@Param("id") UUID id);
 
   Optional<TenantDatacenterGrantEntity> findByTenant_IdAndDatacenter_Id(
       UUID tenantId, UUID datacenterId);

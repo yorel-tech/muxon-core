@@ -32,6 +32,8 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
 
   long countByVpcId(UUID vpcId);
 
+  boolean existsByDatacenterId(UUID datacenterId);
+
   /** True if the subnet is in a VPC of the grant's tenant and in the grant's datacenter. */
   @Query(
       "SELECT COUNT(s) > 0 FROM SubnetEntity s, TenantDatacenterGrantEntity g "

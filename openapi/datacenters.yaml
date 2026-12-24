@@ -998,6 +998,7 @@ paths:
     delete:
       tags: [Datacenters]
       summary: Delete datacenter
+      description: Deletes the datacenter and every tenant's access to it.
       operationId: deleteDatacenter
       security:
         - BearerAuth: []
@@ -1008,6 +1009,12 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: "A tenant still has VMs or stacks in the datacenter, or it still has subnets, floating IPs, public IP pools or edge nodes"
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
 
   # Datacenter settings
   /datacenters/{datacenterId}/settings:
@@ -1334,6 +1341,7 @@ paths:
     delete:
       tags: [TenantDatacenters]
       summary: Revoke tenant access to datacenter
+      description: Also removes the records of the VMs and stacks the tenant deleted in this datacenter.
       operationId: deleteTenantDatacenterGrant
       security:
         - BearerAuth: []
@@ -1344,6 +1352,12 @@ paths:
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The tenant still has VMs or stacks in the datacenter
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
 
   /tenants/{tenantId}/datacenters/{datacenterId}/effective:
     parameters:

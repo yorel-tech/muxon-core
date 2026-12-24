@@ -138,9 +138,9 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
   public static void disconnectProxmox() {
     if (datacenterId != null) {
       signIn();
-      ProviderTestUtil.deleteTenantDatacenterGrant(tenantId, datacenterId);
-      ProviderTestUtil.deleteDatacenter(datacenterId);
-      ProviderTestUtil.deleteProvider(providerId);
+      assertStatusCode(ProviderTestUtil.deleteTenantDatacenterGrant(tenantId, datacenterId), 204);
+      assertStatusCode(ProviderTestUtil.deleteDatacenter(datacenterId), 204);
+      assertStatusCode(ProviderTestUtil.deleteProvider(providerId), 204);
     }
   }
 
