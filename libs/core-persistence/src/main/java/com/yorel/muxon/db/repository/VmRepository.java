@@ -82,8 +82,8 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   /** Find VM by external ID */
   Optional<VmEntity> findByProviderIdAndExternalId(UUID providerId, String externalId);
 
-  /** Whether any VM is attached to the given subnet (subnet delete guard). */
-  boolean existsBySubnetId(UUID subnetId);
+  /** Whether a VM with another status is attached to the subnet (subnet delete guard). */
+  boolean existsBySubnetIdAndStatusNot(UUID subnetId, VmStatus status);
 
   /**
    * Names of the VMs on these providers that have one of the ISOs in a drive, as an attached ISO or

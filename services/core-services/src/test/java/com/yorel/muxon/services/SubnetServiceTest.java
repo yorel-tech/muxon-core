@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
@@ -103,7 +104,11 @@ class SubnetServiceTest {
     SubnetRbacRepository rbacRepository =
         proxy(SubnetRbacRepository.class, Map.of("save", args -> args[0]));
     VmRepository vmRepository =
-        proxy(VmRepository.class, Map.of("existsBySubnetId", args -> vmsAttached));
+        proxy(
+            VmRepository.class,
+            Map.of(
+                "existsBySubnetIdAndStatusNot",
+                args -> vmsAttached && args[1] == VmStatus.DELETED));
     FabricNetworksService fabrics =
         new FabricNetworksService() {
           @Override

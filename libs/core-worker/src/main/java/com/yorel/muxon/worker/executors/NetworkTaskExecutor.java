@@ -518,38 +518,44 @@ public class NetworkTaskExecutor {
   private ProviderEntity providerFor(SubnetEntity subnet, CommandMessage entry) {
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     if (fabric == null) {
-      String message = "Subnet " + subnet.getId() + " has no fabric network";
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+      return withoutProvider(
+          subnet,
+          entry,
+          "INVALID_CONFIGURATION",
+          "Subnet " + subnet.getId() + " has no fabric network");
     }
     ProviderEntity provider =
         fabric.getNodeCluster() != null ? fabric.getNodeCluster().getProvider() : null;
     if (provider == null) {
-      String message = "Fabric network " + fabric.getId() + " has no provider";
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+      return withoutProvider(
+          subnet,
+          entry,
+          "INVALID_CONFIGURATION",
+          "Fabric network " + fabric.getId() + " has no provider");
     }
     if (provider.getType() != ProviderType.PROXMOX) {
-      String message =
+      return withoutProvider(
+          subnet,
+          entry,
+          "UNSUPPORTED",
           "Subnet provisioning is not supported for provider type "
               + provider.getType()
               + " (subnet "
               + subnet.getId()
-              + ")";
-      recordOperation(
-          subnet.getId(),
-          entry.queueType(),
-          parseAttempt(entry),
-          "FAILED",
-          "UNSUPPORTED",
-          message,
-          null);
-      subnet.setStatus(SubnetStatus.ERROR);
-      subnetRepository.save(subnet);
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+              + ")");
     }
     return provider;
+  }
+
+  /** Ends the command with a visible reason, so the subnet does not wait forever. */
+  private ProviderEntity withoutProvider(
+      SubnetEntity subnet, CommandMessage entry, String category, String message) {
+    recordOperation(
+        subnet.getId(), entry.queueType(), parseAttempt(entry), "FAILED", category, message, null);
+    subnet.setStatus(SubnetStatus.ERROR);
+    subnetRepository.save(subnet);
+    commandQueue.markFailed(entry.id(), message);
+    return null;
   }
 
   private Integer reserveBridgeVlan(SubnetEntity subnet) {

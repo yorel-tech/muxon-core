@@ -15,12 +15,13 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.RouteTable;
+import com.yorel.muxon.api.model.RouteTableEntry;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.RouteTableEntity;
-import com.yorel.muxon.db.model.RouteTableEntryEntity;
 import com.yorel.muxon.db.model.RouteTableEntryEntity.RouteTargetType;
 import com.yorel.muxon.services.RouteTablesService;
+import com.yorel.muxon.services.VpcService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,60 +39,75 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/route-tables")
 public class RouteTablesController {
 
+  @Autowired private VpcService vpcService;
+
   @Autowired private RouteTablesService routeTablesService;
 
   @GetMapping
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<RouteTableEntity>> listRouteTables(
+  public ResponseEntity<List<RouteTable>> listRouteTables(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    return ResponseEntity.ok(routeTablesService.listByVpc(vpcId));
+    vpcService.getByIdAndTenant(vpcId, tenantId);
+    return ResponseEntity.ok(
+        routeTablesService.listByVpc(vpcId).stream().map(VpcResourceModels::toModel).toList());
   }
 
   @PostMapping
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<RouteTableEntity> createRouteTable(
+  public ResponseEntity<RouteTable> createRouteTable(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
-    return ResponseEntity.status(201).body(routeTablesService.create(vpcId, name));
+    vpcService.getByIdAndTenant(vpcId, tenantId);
+    return ResponseEntity.status(201)
+        .body(VpcResourceModels.toModel(routeTablesService.create(vpcId, name)));
   }
 
   @GetMapping("/{routeTableId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<RouteTableEntity> getRouteTable(
+  public ResponseEntity<RouteTable> getRouteTable(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
-    return ResponseEntity.ok(routeTablesService.getById(routeTableId));
+    return ResponseEntity.ok(
+        VpcResourceModels.toModel(routeTablesService.getInVpc(tenantId, vpcId, routeTableId)));
   }
 
   @DeleteMapping("/{routeTableId}")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteRouteTable(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
+    routeTablesService.getInVpc(tenantId, vpcId, routeTableId);
     routeTablesService.delete(routeTableId);
     return ResponseEntity.noContent().build();
   }
 
   @GetMapping("/{routeTableId}/entries")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<RouteTableEntryEntity>> listEntries(
+  public ResponseEntity<List<RouteTableEntry>> listEntries(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID routeTableId) {
-    return ResponseEntity.ok(routeTablesService.listEntries(routeTableId));
+    routeTablesService.getInVpc(tenantId, vpcId, routeTableId);
+    return ResponseEntity.ok(
+        routeTablesService.listEntries(routeTableId).stream()
+            .map(VpcResourceModels::toModel)
+            .toList());
   }
 
   @PostMapping("/{routeTableId}/entries")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<RouteTableEntryEntity> addEntry(
+  public ResponseEntity<RouteTableEntry> addEntry(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @PathVariable UUID routeTableId,
       @RequestBody Map<String, Object> body) {
+    routeTablesService.getInVpc(tenantId, vpcId, routeTableId);
     String destinationCidr = (String) body.get("destinationCidr");
     RouteTargetType targetType = RouteTargetType.valueOf((String) body.get("targetType"));
     UUID targetId =
         body.get("targetId") != null ? UUID.fromString((String) body.get("targetId")) : null;
     return ResponseEntity.status(201)
-        .body(routeTablesService.addEntry(routeTableId, destinationCidr, targetType, targetId));
+        .body(
+            VpcResourceModels.toModel(
+                routeTablesService.addEntry(routeTableId, destinationCidr, targetType, targetId)));
   }
 
   @DeleteMapping("/{routeTableId}/entries/{entryId}")
@@ -101,7 +117,8 @@ public class RouteTablesController {
       @PathVariable UUID vpcId,
       @PathVariable UUID routeTableId,
       @PathVariable UUID entryId) {
-    routeTablesService.deleteEntry(entryId);
+    routeTablesService.getInVpc(tenantId, vpcId, routeTableId);
+    routeTablesService.deleteEntry(routeTableId, entryId);
     return ResponseEntity.noContent().build();
   }
 }

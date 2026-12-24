@@ -105,7 +105,7 @@ public class IpamPrefixDelegationService {
                     entity.getNodeVmId().equals(e.getTargetId())
                         && entity.getDelegatedCidr().equals(e.getDestinationCidr()))
             .findFirst()
-            .ifPresent(e -> routeTablesService.deleteEntry(e.getId()));
+            .ifPresent(e -> routeTablesService.deleteEntry(e.getRouteTable().getId(), e.getId()));
       } catch (Exception ignored) {
       }
     }

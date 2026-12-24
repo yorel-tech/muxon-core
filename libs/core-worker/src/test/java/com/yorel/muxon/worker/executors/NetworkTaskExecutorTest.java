@@ -328,6 +328,27 @@ class NetworkTaskExecutorTest {
   }
 
   @Test
+  void aSubnetWithoutFabricOrProviderEndsInErrorWithAReason() {
+    SubnetEntity noFabric = subnet(SubnetStatus.PENDING, null);
+    noFabric.setFabricNetwork(null);
+    SubnetEntity noProvider = subnet(SubnetStatus.PENDING, null);
+    noProvider.setFabricNetwork(new FabricNetworkEntity());
+
+    for (SubnetEntity subnet : List.of(noFabric, noProvider)) {
+      CommandMessage cmd = command(NetworkQueueCommands.SUBNET_PROVISION, subnet.getId(), 1);
+
+      executor.execute(cmd);
+
+      assertEquals(SubnetStatus.ERROR, subnets.get(subnet.getId()).getStatus());
+      NetworkOperationEntity op = operations.get(operations.size() - 1);
+      assertEquals("FAILED", op.getStatus());
+      assertEquals("INVALID_CONFIGURATION", op.getErrorCategory());
+      assertEquals(failed.get(cmd.id()), op.getErrorMessage());
+    }
+    assertEquals(2, operations.size());
+  }
+
+  @Test
   void provisionRetryableFailureReenqueuesAndStaysPending() {
     createBehavior.set(
         spec ->

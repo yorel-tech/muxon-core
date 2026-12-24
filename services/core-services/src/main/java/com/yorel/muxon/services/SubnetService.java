@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
@@ -158,6 +159,15 @@ public class SubnetService {
         .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
   }
 
+  /** The subnet, if it belongs to this VPC and the VPC to this tenant. */
+  public SubnetEntity getInVpc(UUID tenantId, UUID vpcId, UUID subnetId) {
+    return subnetRepository
+        .findById(subnetId)
+        .filter(subnet -> subnet.getVpc().getId().equals(vpcId))
+        .filter(subnet -> vpcRepository.existsByIdAndTenantId(vpcId, tenantId))
+        .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
+  }
+
   @Transactional
   public SubnetEntity updateStatus(UUID subnetId, SubnetStatus status, String providerHandle) {
     SubnetEntity entity = getById(subnetId);
@@ -184,7 +194,7 @@ public class SubnetService {
         subnetRepository
             .findById(subnetId)
             .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
-    if (vmRepository.existsBySubnetId(subnetId)) {
+    if (vmRepository.existsBySubnetIdAndStatusNot(subnetId, VmStatus.DELETED)) {
       throw new IllegalStateException(
           "CONFLICT: Subnet " + subnetId + " still has VMs attached; detach them first");
     }

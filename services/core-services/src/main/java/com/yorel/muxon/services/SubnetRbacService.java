@@ -66,11 +66,13 @@ public class SubnetRbacService {
   }
 
   @Transactional
-  public void delete(UUID rbacId) {
-    if (!rbacRepository.existsById(rbacId)) {
-      throw new EntityNotFoundException("RBAC binding not found: " + rbacId);
-    }
-    rbacRepository.deleteById(rbacId);
+  public void delete(UUID subnetId, UUID rbacId) {
+    SubnetRbacEntity binding =
+        rbacRepository
+            .findById(rbacId)
+            .filter(found -> found.getSubnet().getId().equals(subnetId))
+            .orElseThrow(() -> new EntityNotFoundException("RBAC binding not found: " + rbacId));
+    rbacRepository.delete(binding);
   }
 
   public boolean hasPermission(UUID subnetId, UUID principalId, String permission) {
