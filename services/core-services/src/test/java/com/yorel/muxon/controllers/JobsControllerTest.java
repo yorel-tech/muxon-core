@@ -70,6 +70,7 @@ class JobsControllerTest {
             ListJobsResponse.newBuilder()
                 .addJobs(
                     job("VM", VM, "VM_START")
+                        .setProgressPercentage(100)
                         .setStartedAt("2026-12-23T10:00:00Z")
                         .setCompletedAt("2026-12-23T10:00:05Z"))
                 .addJobs(job("PROVIDER", DELETED_PROVIDER, "PROVIDER_SYNC"))
@@ -86,6 +87,9 @@ class JobsControllerTest {
     assertEquals("2026-12-23T10:00:00Z", jobs.get(0).get("startedAt"));
     assertEquals("2026-12-23T10:00:05Z", jobs.get(0).get("completedAt"));
 
+    assertEquals(100, jobs.get(0).get("progressPercentage"));
+
+    assertNull(jobs.get(1).get("currentStep"));
     assertNull(jobs.get(1).get("entityName"));
     assertNull(jobs.get(1).get("startedAt"));
     assertNull(jobs.get(1).get("completedAt"));
@@ -93,11 +97,12 @@ class JobsControllerTest {
 
   @Test
   void tenantListAsksForThatTenantOnly() {
-    controller.listTenantJobs(TENANT, "FAILED", 1, 50);
+    controller.listTenantJobs(TENANT, VM, "FAILED", 1, 50);
 
     ArgumentCaptor<ListJobsRequest> request = ArgumentCaptor.forClass(ListJobsRequest.class);
     verify(stub).listJobs(request.capture());
     assertEquals(TENANT.toString(), request.getValue().getTenantId());
+    assertEquals(VM.toString(), request.getValue().getEntityId());
     assertEquals("FAILED", request.getValue().getStatus());
     assertEquals(1, request.getValue().getPage());
     assertEquals(50, request.getValue().getSize());

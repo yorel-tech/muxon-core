@@ -21,6 +21,7 @@ import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.db.model.JobEntity;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -69,6 +70,27 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   @Query("SELECT j FROM JobEntity j WHERE j.status = :status AND " + TARGET_BELONGS_TO_TENANT)
   Page<JobEntity> findByTenantIdAndStatus(
       @Param("tenantId") UUID tenantId, @Param("status") JobStatus status, Pageable pageable);
+
+  /** Find jobs on one of a tenant's resources; finds none if the resource is not the tenant's */
+  @Query(
+      "SELECT j FROM JobEntity j WHERE j.targetEntityId = :entityId AND "
+          + TARGET_BELONGS_TO_TENANT)
+  Page<JobEntity> findByTenantIdAndTargetEntityId(
+      @Param("tenantId") UUID tenantId, @Param("entityId") UUID entityId, Pageable pageable);
+
+  /** Find jobs on one of a tenant's resources by status */
+  @Query(
+      "SELECT j FROM JobEntity j WHERE j.targetEntityId = :entityId AND j.status = :status AND "
+          + TARGET_BELONGS_TO_TENANT)
+  Page<JobEntity> findByTenantIdAndTargetEntityIdAndStatus(
+      @Param("tenantId") UUID tenantId,
+      @Param("entityId") UUID entityId,
+      @Param("status") JobStatus status,
+      Pageable pageable);
+
+  /** Find jobs on these entities in any of the given states, oldest first */
+  List<JobEntity> findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
+      Collection<UUID> entityIds, Collection<JobStatus> statuses);
 
   /** Find jobs by target entity */
   Page<JobEntity> findByTargetEntityTypeAndTargetEntityId(

@@ -492,6 +492,16 @@ components:
               type: string
               format: uuid
               description: Tenant datacenter grant ID
+            datacenter_name:
+              type: string
+              nullable: true
+              description: Name of the datacenter the VM is in
+            current_task:
+              $ref: '#/components/schemas/VmTask'
+              nullable: true
+              description: >
+                The job that is waiting or running on this VM, the oldest one if there are several.
+                Null when the VM is not busy.
             spec:
               $ref: '#/components/schemas/VmSpec'
             status:
@@ -533,17 +543,30 @@ components:
               format: uuid
               nullable: true
               description: Content library item used as VM image/template source.
+            content_item_name:
+              type: string
+              nullable: true
+              description: Name of the image or template. Null when it no longer exists.
             attached_iso_item_ids:
               type: array
               items:
                 type: string
                 format: uuid
               description: Content library ISO items attached to this VM.
+            attached_iso_names:
+              type: array
+              items:
+                type: string
+              description: Names of the attached ISOs that still exist in a content library.
             install_iso_content_item_id:
               type: string
               format: uuid
               nullable: true
               description: ISO the VM installs from, until it is detached.
+            install_iso_name:
+              type: string
+              nullable: true
+              description: Name of the install ISO. Null when it no longer exists.
             answer_file_format:
               type: string
               nullable: true
@@ -580,6 +603,10 @@ components:
           minLength: 1
           maxLength: 63
           description: VM name
+        description:
+          type: string
+          maxLength: 255
+          description: VM description
         spec:
           $ref: '#/components/schemas/VmSpec'
         tenant_datacenter_grant_id:
@@ -748,6 +775,34 @@ components:
         _links:
           $ref: './commons.yaml#/components/schemas/Links'
 
+    VmTask:
+      type: object
+      description: A job in progress on a VM.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Job ID, as the tenant job endpoints report it
+        jobType:
+          type: string
+          example: VM_DETACH_ISO
+        status:
+          type: string
+          enum: [PENDING, RUNNING]
+        progressPercentage:
+          type: integer
+          description: 0 until the worker reports progress
+        currentStep:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+
     VmOperationResponse:
       type: object
       properties:
@@ -757,7 +812,7 @@ components:
         operation_id:
           type: string
           format: uuid
-          description: Operation ID for tracking
+          description: ID of the job that carries out the operation
 
     VmConsoleResponse:
       type: object
@@ -832,6 +887,10 @@ components:
         content_item_id:
           type: string
           format: uuid
+        operation_id:
+          type: string
+          format: uuid
+          description: ID of the job that publishes the template
         message:
           type: string
 

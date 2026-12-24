@@ -25,6 +25,9 @@ import java.util.UUID;
  */
 public record InstallSpec(UUID isoItemId, AnswerFile answerFile) {
 
+  /** Device name by which the install ISO is detached. */
+  public static final String DEVICE_NAME = "install";
+
   /**
    * @param format which installer reads the file
    * @param content the file, encrypted with the instance key

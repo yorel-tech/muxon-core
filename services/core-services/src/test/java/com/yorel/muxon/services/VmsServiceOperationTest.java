@@ -1,0 +1,119 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.yorel.muxon.api.enums.VmPowerState;
+import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmIsoDetachRequest;
+import com.yorel.muxon.api.model.VmOperationResponse;
+import com.yorel.muxon.customization.model.InstallSpec;
+import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.grpc.workflow.v1.JobResponse;
+import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.ObjectMapper;
+
+/** What a caller needs to follow an operation and to show the VM. */
+class VmsServiceOperationTest {
+
+  private final UUID tenantId = UUID.randomUUID();
+  private final UUID jobId = UUID.randomUUID();
+  private final VmRepository vms = mock(VmRepository.class);
+  private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
+      mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
+  private final ObjectMapper objectMapper = new ObjectMapper();
+  private final VmsService service = new VmsService();
+  private final VmEntity vm = new VmEntity();
+
+  @BeforeEach
+  void setUp() {
+    ReflectionTestUtils.setField(service, "vmRepository", vms);
+    ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
+    ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
+    ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
+    vm.setId(UUID.randomUUID());
+    vm.setTenantDatacenterGrantId(UUID.randomUUID());
+    vm.setStatus(VmStatus.ACTIVE);
+    vm.setPowerState(VmPowerState.ON);
+    vm.setCreatedAt(Instant.now());
+    vm.setUpdatedAt(Instant.now());
+    when(vms.findByIdAndTenantId(vm.getId(), tenantId)).thenReturn(Optional.of(vm));
+    when(workflow.detachIso(any()))
+        .thenReturn(JobResponse.newBuilder().setJobId(jobId.toString()).build());
+  }
+
+  @Test
+  void operationIdIsTheJob() {
+    vm.setInstall(installFrom(UUID.randomUUID()));
+
+    VmOperationResponse response = ejectInstallIso();
+
+    assertEquals(jobId, response.getOperationId());
+  }
+
+  @Test
+  void installIsoStaysRecordedUntilTheWorkerHasEjectedIt() {
+    UUID isoId = UUID.randomUUID();
+    vm.setInstall(installFrom(isoId));
+
+    ejectInstallIso();
+
+    verify(vms, never()).save(any());
+    assertEquals(isoId, service.getVm(tenantId, vm.getId()).getInstallIsoContentItemId());
+  }
+
+  @Test
+  void ejectingWithoutAnInstallIsoIsRefused() {
+    assertThrows(IllegalArgumentException.class, this::ejectInstallIso);
+
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void vmShowsItsStoredSize() {
+    vm.setSpec("{\"compute\":{\"cpus\":4,\"memorySizeMb\":8192}}");
+
+    Vm shown = service.getVm(tenantId, vm.getId());
+
+    assertEquals(4, shown.getSpec().getCompute().getCpus());
+    assertEquals(8192, shown.getSpec().getCompute().getMemorySizeMb());
+  }
+
+  private VmOperationResponse ejectInstallIso() {
+    return service.detachVmIso(
+        tenantId, vm.getId(), new VmIsoDetachRequest().deviceName(InstallSpec.DEVICE_NAME));
+  }
+
+  private String installFrom(UUID isoId) {
+    return objectMapper.writeValueAsString(new InstallSpec(isoId, null));
+  }
+}

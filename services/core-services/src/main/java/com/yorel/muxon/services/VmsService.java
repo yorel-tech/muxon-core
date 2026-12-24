@@ -129,6 +129,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -137,6 +138,7 @@ public class VmsService {
   private static final Logger log = LoggerFactory.getLogger(VmsService.class);
 
   @Autowired private VmRepository vmRepository;
+  @Autowired private VmRelatedDataService vmRelatedDataService;
   @Autowired private ComputeProfileService computeProfileService;
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   @Autowired private TenantQuotaService tenantQuotaService;
@@ -265,6 +267,7 @@ public class VmsService {
     VmEntity vm = new VmEntity();
     vm.setTenantDatacenterGrantId(grant.getId());
     vm.setName(request.getName());
+    vm.setDescription(request.getDescription());
     VmSpec finalSpec = request.getSpec();
     if (request.getComputeProfileId() != null) {
       if (finalSpec == null) {
@@ -467,6 +470,7 @@ public class VmsService {
     }
 
     List<Vm> vms = entityPage.getContent().stream().map(this::mapEntityToApi).toList();
+    vmRelatedDataService.addTo(vms);
 
     // Calculate total pages
     int totalPages = (int) Math.ceil((double) entityPage.getTotalElements() / perPage);
@@ -481,7 +485,7 @@ public class VmsService {
   }
 
   public Vm getVm(UUID tenantId, UUID vmId) {
-    return mapEntityToApi(requireVmForTenant(tenantId, vmId));
+    return withRelatedData(requireVmForTenant(tenantId, vmId));
   }
 
   public Vm patchVm(UUID tenantId, UUID vmId, VmUpdateRequest request) {
@@ -503,7 +507,13 @@ public class VmsService {
     vm.setUpdatedAt(Instant.now());
     VmEntity saved = vmRepository.save(vm);
 
-    return mapEntityToApi(saved);
+    return withRelatedData(saved);
+  }
+
+  private Vm withRelatedData(VmEntity entity) {
+    Vm vm = mapEntityToApi(entity);
+    vmRelatedDataService.addTo(List.of(vm));
+    return vm;
   }
 
   public VmOperationResponse startVm(UUID tenantId, UUID vmId) {
@@ -523,7 +533,7 @@ public class VmsService {
         vm.getTenantDatacenterGrantId(),
         vm.getExternalId() != null && !vm.getExternalId().isBlank());
     JobResponse job = vmWorkflowStub.powerOnVM(grpc);
-    return buildOperationResponse(vmId, "VM start initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM start initiated — job: ");
   }
 
   public VmOperationResponse stopVm(UUID tenantId, UUID vmId) {
@@ -543,7 +553,7 @@ public class VmsService {
                 .setExternalId(vm.getExternalId() != null ? vm.getExternalId() : "")
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .build());
-    return buildOperationResponse(vmId, "VM stop initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM stop initiated — job: ");
   }
 
   public VmOperationResponse restartVm(UUID tenantId, UUID vmId) {
@@ -555,7 +565,7 @@ public class VmsService {
                 .setExternalId(vm.getExternalId() != null ? vm.getExternalId() : "")
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .build());
-    return buildOperationResponse(vmId, "VM restart initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM restart initiated — job: ");
   }
 
   public VmOperationResponse suspendVm(UUID tenantId, UUID vmId) {
@@ -570,7 +580,7 @@ public class VmsService {
                 .setExternalId(vm.getExternalId() != null ? vm.getExternalId() : "")
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .build());
-    return buildOperationResponse(vmId, "VM suspend initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM suspend initiated — job: ");
   }
 
   public VmOperationResponse resumeVm(UUID tenantId, UUID vmId) {
@@ -585,7 +595,7 @@ public class VmsService {
                 .setExternalId(vm.getExternalId() != null ? vm.getExternalId() : "")
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .build());
-    return buildOperationResponse(vmId, "VM resume initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM resume initiated — job: ");
   }
 
   public VmOperationResponse deleteVm(UUID tenantId, UUID vmId) {
@@ -602,7 +612,7 @@ public class VmsService {
                 .setExternalId(vm.getExternalId() != null ? vm.getExternalId() : "")
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .build());
-    return buildOperationResponse(vmId, "VM deletion initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "VM deletion initiated — job: ");
   }
 
   public VmConsoleResponse getVmConsole(UUID tenantId, UUID vmId) {
@@ -927,18 +937,6 @@ public class VmsService {
     if (!"available".equalsIgnoreCase(iso.getContentStatus())) {
       throw new IllegalArgumentException("ISO content item must be available in the content store");
     }
-    List<UUID> attached = vm.getAttachedIsoItemIds();
-    if (attached == null) {
-      attached = new ArrayList<>();
-    } else {
-      attached = new ArrayList<>(attached);
-    }
-    if (!attached.contains(isoId)) {
-      attached.add(isoId);
-    }
-    vm.setAttachedIsoItemIds(attached);
-    vm.setUpdatedAt(Instant.now());
-    vmRepository.save(vm);
     log.debug(
         "VM attachIso gRPC: vmId={}, isoContentItemId={}, grantId={}, externalIdSet={}",
         vmId,
@@ -953,31 +951,16 @@ public class VmsService {
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .setIsoContentId(isoId.toString())
                 .build());
-    return buildOperationResponse(vmId, "ISO attach initiated — job: " + job.getJobId());
+    return buildOperationResponse(job, "ISO attach initiated — job: ");
   }
 
   public VmOperationResponse detachVmIso(UUID tenantId, UUID vmId, VmIsoDetachRequest request) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
     String deviceName = request.getDeviceName();
     InstallSpec install = readInstall(vm);
-    if ("install".equals(deviceName)) {
-      if (install == null || install.isoItemId() == null) {
-        throw new IllegalArgumentException("This VM has no install ISO attached");
-      }
-      vm.setInstall(objectMapper.writeValueAsString(new InstallSpec(null, install.answerFile())));
-      vm.setUpdatedAt(Instant.now());
-      vmRepository.save(vm);
-    }
-    UUID toRemove = findAttachedIsoIdByDeviceName(vm, deviceName);
-    if (toRemove != null) {
-      List<UUID> attached = vm.getAttachedIsoItemIds();
-      if (attached != null) {
-        List<UUID> next = new ArrayList<>(attached);
-        next.remove(toRemove);
-        vm.setAttachedIsoItemIds(next.isEmpty() ? null : next);
-        vm.setUpdatedAt(Instant.now());
-        vmRepository.save(vm);
-      }
+    if (InstallSpec.DEVICE_NAME.equals(deviceName)
+        && (install == null || install.isoItemId() == null)) {
+      throw new IllegalArgumentException("This VM has no install ISO attached");
     }
     log.debug(
         "VM detachIso gRPC: vmId={}, deviceName={}, grantId={}, externalIdSet={}",
@@ -993,7 +976,7 @@ public class VmsService {
                 .setGrantId(vm.getTenantDatacenterGrantId().toString())
                 .setDeviceName(deviceName)
                 .build());
-    return buildOperationResponse(vmId, "ISO detach initiated — job: " + detachJob.getJobId());
+    return buildOperationResponse(detachJob, "ISO detach initiated — job: ");
   }
 
   public VmPublishTemplateResponse publishVmAsTemplate(
@@ -1039,6 +1022,7 @@ public class VmsService {
 
     VmPublishTemplateResponse response = new VmPublishTemplateResponse();
     response.setContentItemId(saved.getId());
+    response.setOperationId(UUID.fromString(publishJob.getJobId()));
     response.setMessage("Template publishing initiated — job: " + publishJob.getJobId());
     return response;
   }
@@ -1071,8 +1055,7 @@ public class VmsService {
     vm.setStatus(VmStatus.valueOf(entity.getStatus().name()));
     vm.setPowerState(VmPowerState.valueOf(entity.getPowerState().name()));
     vm.setTenantDatacenterGrantId(entity.getTenantDatacenterGrantId());
-    // Note: spec is stored as JSON string in entity, would need proper deserialization
-    vm.setSpec(null);
+    vm.setSpec(readSpec(entity));
     vm.setProviderId(entity.getProviderId());
     vm.setNodeId(entity.getNodeId());
     if (entity.getNodeId() != null && nodeRepository != null) {
@@ -1146,10 +1129,10 @@ public class VmsService {
     }
   }
 
-  private VmOperationResponse buildOperationResponse(UUID vmId, String message) {
+  private VmOperationResponse buildOperationResponse(JobResponse job, String message) {
     VmOperationResponse response = new VmOperationResponse();
-    response.setMessage(message);
-    response.setOperationId(UUID.randomUUID());
+    response.setMessage(message + job.getJobId());
+    response.setOperationId(UUID.fromString(job.getJobId()));
     return response;
   }
 
@@ -1226,6 +1209,19 @@ public class VmsService {
     status.setPhase(com.yorel.muxon.customization.model.CustomizationPhase.PENDING);
     status.setStartedAt(Instant.now());
     return objectMapper.writeValueAsString(status);
+  }
+
+  /** The stored size, disks and network cards, or null if they cannot be read. */
+  private VmSpec readSpec(VmEntity vm) {
+    if (vm.getSpec() == null) {
+      return null;
+    }
+    try {
+      return objectMapper.readValue(vm.getSpec(), VmSpec.class);
+    } catch (JacksonException e) {
+      log.warn("Failed to parse the spec of VM {}: {}", vm.getId(), e.getMessage());
+      return null;
+    }
   }
 
   private InstallSpec readInstall(VmEntity vm) {
@@ -1583,28 +1579,6 @@ public class VmsService {
     if (!visible) {
       throw new EntityNotFoundException("Content item not found: " + item.getId());
     }
-  }
-
-  private UUID findAttachedIsoIdByDeviceName(VmEntity vm, String deviceName) {
-    if (deviceName == null || deviceName.isBlank()) {
-      return null;
-    }
-    List<UUID> ids = vm.getAttachedIsoItemIds();
-    if (ids == null) {
-      return null;
-    }
-    for (UUID id : ids) {
-      ContentItemEntity e = contentItemRepository.findById(id).orElse(null);
-      if (e == null) {
-        continue;
-      }
-      Map<String, String> meta = e.getMetadata();
-      String dn = meta != null ? meta.get("deviceName") : null;
-      if (deviceName.equals(dn)) {
-        return id;
-      }
-    }
-    return null;
   }
 
   private UUID getCurrentUserId() {
