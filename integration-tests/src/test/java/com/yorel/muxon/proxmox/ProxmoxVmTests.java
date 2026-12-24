@@ -176,6 +176,48 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
   }
 
   @Test
+  public void diskGoesOnTheStorageNamedForItsClass() {
+    String storage = "its-" + UUID.randomUUID().toString().substring(0, 8);
+    proxmox.addDiskStorage(storage);
+    try {
+      setOverrides(
+          List.of(Map.of("providerType", "PROXMOX", "providerStorageNames", List.of(storage))));
+
+      CreatedVm vm =
+          createVm(
+              null,
+              List.of(
+                  Map.of("sizeMb", 1024, "storageClass", storageClass), Map.of("sizeMb", 2048)));
+
+      JsonNode config = proxmox.config(vm.node(), vm.vmid());
+      String classed = config.path("scsi0").asString("").split(",")[0];
+      String unclassed = config.path("scsi1").asString("").split(",")[0];
+      assertEquals(
+          GIB, proxmox.volumes(vm.node(), vm.vmid(), storage).get(classed), "scsi0 is " + classed);
+      assertEquals(2 * GIB, proxmox.volumes(vm.node(), vm.vmid()).get(unclassed));
+
+      deleteVm(vm.id());
+      assertEquals(Map.of(), proxmox.volumes(vm.node(), vm.vmid(), storage));
+    } finally {
+      // The disks have to be gone before the storage that holds them.
+      for (String vmId : List.copyOf(createdVms)) {
+        deleteVm(vmId);
+      }
+      setOverrides(List.of());
+      proxmox.removeStorage(storage);
+    }
+  }
+
+  private static void setOverrides(List<Map<String, Object>> overrides) {
+    signIn();
+    assertStatusCode(
+        as(accessToken)
+            .body(Map.of("storageClassName", storageClass, "overrides", overrides))
+            .put("/storage-classes/{name}/storage-overrides", storageClass),
+        200);
+  }
+
+  @Test
   public void vmFromTemplateGetsEveryTemplateDiskAndTheExtraOne() throws Exception {
     String templateId = publishTemplate(1, 2);
 
@@ -189,8 +231,14 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
 
   /** Creates a VM with disks of these sizes and waits until it runs. */
   private CreatedVm createVm(String templateId, int... diskSizesGib) {
-    List<Map<String, Integer>> disks =
-        Arrays.stream(diskSizesGib).mapToObj(gib -> Map.of("sizeMb", gib * 1024)).toList();
+    return createVm(
+        templateId,
+        Arrays.stream(diskSizesGib)
+            .mapToObj(gib -> Map.<String, Object>of("sizeMb", gib * 1024))
+            .toList());
+  }
+
+  private CreatedVm createVm(String templateId, List<Map<String, Object>> disks) {
     Map<String, Object> request = new HashMap<>();
     request.put("name", VmTestUtil.generateUniqueVmName());
     request.put("tenant_datacenter_grant_id", grantId);

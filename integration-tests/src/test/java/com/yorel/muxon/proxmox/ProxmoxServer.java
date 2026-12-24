@@ -92,11 +92,29 @@ final class ProxmoxServer {
 
   /** Size in bytes of every volume the VM has in the disk pool, by volume ID. */
   Map<String, Long> volumes(String node, String vmid) {
+    return volumes(node, vmid, DISK_POOL);
+  }
+
+  /** Size in bytes of every volume the VM has in one storage, by volume ID. */
+  Map<String, Long> volumes(String node, String vmid, String storage) {
     Map<String, Long> sizes = new TreeMap<>();
-    String path = "/nodes/" + node + "/storage/" + DISK_POOL + "/content?vmid=" + vmid;
+    String path = "/nodes/" + node + "/storage/" + storage + "/content?vmid=" + vmid;
     for (JsonNode volume : client.get(path)) {
       sizes.put(volume.path("volid").asString(""), volume.path("size").asLong(0));
     }
     return sizes;
+  }
+
+  /** Adds a directory storage for VM disks, so that there is a second place to put them. */
+  void addDiskStorage(String storage) {
+    client.postForm(
+        "/storage",
+        Map.of(
+            "storage", storage, "type", "dir", "path", "/var/lib/" + storage, "content", "images"));
+  }
+
+  /** Removes the storage from the configuration. Its directory stays on the server. */
+  void removeStorage(String storage) {
+    client.delete("/storage/" + storage);
   }
 }
