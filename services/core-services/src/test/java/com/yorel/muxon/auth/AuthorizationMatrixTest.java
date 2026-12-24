@@ -163,6 +163,10 @@ class AuthorizationMatrixTest {
     {"POST", "/api/v1/tenants/{tenantId}/content-libraries", ADMINS},
     // caller-only and public
     {"GET", "/api/v1/me/capabilities", EVERYONE},
+    {"GET", "/api/v1/me/temporary-roles", EVERYONE},
+    {"GET", "/api/v1/tenants/{tenantId}/role-changes", ADMINS},
+    {"GET", "/api/v1/tenants/{tenantId}/overview", EVERYONE},
+    {"GET", "/api/v1/system-overview", SYSTEM_ONLY},
     {"GET", "/api/v1/tenants/current", EVERYONE},
     {"GET", "/api/v1/ui/extensions", EVERYONE},
   };

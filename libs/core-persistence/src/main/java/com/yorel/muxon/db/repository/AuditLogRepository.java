@@ -16,8 +16,18 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.AuditLogEntity;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 @Repository
-public interface AuditLogRepository extends JpaRepository<AuditLogEntity, java.util.UUID> {}
+public interface AuditLogRepository extends JpaRepository<AuditLogEntity, UUID> {
+
+  /** Entries of one tenant whose action starts with the prefix, newest first. */
+  @EntityGraph(attributePaths = "actorUser")
+  List<AuditLogEntity> findByTenant_IdAndActionStartingWithOrderByCreatedAtDesc(
+      UUID tenantId, String actionPrefix, Limit limit);
+}

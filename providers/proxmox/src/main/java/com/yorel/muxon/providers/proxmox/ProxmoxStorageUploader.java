@@ -32,6 +32,7 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 import javax.net.ssl.HttpsURLConnection;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -215,10 +216,12 @@ public final class ProxmoxStorageUploader {
     }
   }
 
-  /** Uploads a local file; returns the task UPID string. */
   /**
+   * Uploads a local file; returns the task UPID string.
+   *
    * @param catalogContentType Muxon catalog {@code contentType} for multipart file {@code
    *     Content-Type} when the upload filename lacks a recognizable extension; may be {@code null}.
+   * @param onBytesSent called often during the upload with the number of file bytes sent so far
    */
   public String upload(
       String endpoint,
@@ -228,7 +231,8 @@ public final class ProxmoxStorageUploader {
       String proxmoxContent,
       String uploadFilename,
       Path localFile,
-      String catalogContentType)
+      String catalogContentType,
+      LongConsumer onBytesSent)
       throws IOException {
     Objects.requireNonNull(localFile, "localFile");
     if (!Files.isRegularFile(localFile)) {
@@ -269,7 +273,7 @@ public final class ProxmoxStorageUploader {
     try (OutputStream out = conn.getOutputStream()) {
       out.write(part1);
       try (InputStream fileIn = Files.newInputStream(localFile.toAbsolutePath())) {
-        copyStream(fileIn, out, UPLOAD_COPY_BUFFER);
+        copyStream(fileIn, out, UPLOAD_COPY_BUFFER, onBytesSent);
       }
       out.write(closing);
     } catch (IOException e) {
@@ -487,13 +491,16 @@ public final class ProxmoxStorageUploader {
     return (HttpURLConnection) url.openConnection();
   }
 
-  private static void copyStream(InputStream in, OutputStream out, int bufferSize)
+  static void copyStream(InputStream in, OutputStream out, int bufferSize, LongConsumer onBytesSent)
       throws IOException {
     byte[] buf = new byte[bufferSize];
+    long sent = 0;
     int n;
     while ((n = in.read(buf)) >= 0) {
       if (n > 0) {
         out.write(buf, 0, n);
+        sent += n;
+        onBytesSent.accept(sent);
       }
     }
   }

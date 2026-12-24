@@ -150,8 +150,8 @@ tables:
   audit_logs:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }
-      tenant_id: { type: uuid, nullable: true, references: tenants.id }
-      actor_user_id: { type: uuid, nullable: true, references: idp_users.id }
+      tenant_id: { type: uuid, nullable: true, references: tenants.id, on_delete: set null }
+      actor_user_id: { type: uuid, nullable: true, references: idp_users.id, on_delete: set null }
       action: { type: text, nullable: false }
       payload: { type: jsonb, nullable: true }
       created_at: { type: timestamptz, nullable: false }

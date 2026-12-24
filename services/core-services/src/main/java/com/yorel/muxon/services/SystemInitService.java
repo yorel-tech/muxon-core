@@ -58,6 +58,7 @@ public class SystemInitService {
   private final IdpUserRepository idpUserRepository;
   private final RoleBindingRepository roleBindingRepository;
   private final TenantRepository tenantRepository;
+  private final RoleBindingAudit roleBindingAudit;
 
   /** Matches legacy system-admin binding scope_id used when roles lived in DB. */
   private static final UUID SYSTEM_ADMIN_BINDING_SCOPE_ID =
@@ -277,6 +278,7 @@ public class SystemInitService {
       roleBinding.setScopeId(SYSTEM_ADMIN_BINDING_SCOPE_ID);
       roleBinding.setCreatedAt(Instant.now());
       roleBindingRepository.save(roleBinding);
+      roleBindingAudit.created(roleBinding);
       log.info("Created role binding for user {} with system:admin role", savedUser.getUsername());
     }
 

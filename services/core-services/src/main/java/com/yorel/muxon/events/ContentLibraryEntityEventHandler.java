@@ -67,7 +67,27 @@ public class ContentLibraryEntityEventHandler {
                     "No content_item_distribution row for distribution {} item {}",
                     distributionId,
                     contentItemId));
-    recomputeDistributionProgress(distributionId);
+    if (!(p.get("progressPercent") instanceof Number)) {
+      recomputeDistributionProgress(distributionId);
+      return;
+    }
+    onProgress(event);
+  }
+
+  /** Applies the progress the worker measured while the library is still being replicated. */
+  @Transactional
+  public void onProgress(EntityEventMessage event) {
+    if (!(event.payload().get("progressPercent") instanceof Number percent)) {
+      return;
+    }
+    distributionRepository
+        .findById(event.entityId())
+        .filter(d -> "replicating".equals(d.getReplicateStatus()))
+        .ifPresent(
+            d -> {
+              d.setProgressPercent(Math.min(100, Math.max(0, percent.intValue())));
+              distributionRepository.save(d);
+            });
   }
 
   private static void applyItemRow(

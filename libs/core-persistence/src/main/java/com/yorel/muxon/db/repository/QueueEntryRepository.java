@@ -154,6 +154,13 @@ public interface QueueEntryRepository extends JpaRepository<QueueEntryEntity, UU
       "UPDATE QueueEntryEntity q SET q.status = 'COMPLETED', q.processedAt = :processedAt, q.updatedAt = :processedAt WHERE q.id = :id")
   int markCompleted(@Param("id") UUID id, @Param("processedAt") Instant processedAt);
 
+  /** Restart the stall clock of an entry that is still being processed */
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Transactional
+  @Query(
+      "UPDATE QueueEntryEntity q SET q.processedAt = :now, q.updatedAt = :now WHERE q.id = :id AND q.status = 'PROCESSING'")
+  int renewClaim(@Param("id") UUID id, @Param("now") Instant now);
+
   interface QueueStatusErrorProjection {
     QueueStatus getStatus();
 

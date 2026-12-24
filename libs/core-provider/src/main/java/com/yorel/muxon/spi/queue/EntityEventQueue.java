@@ -85,6 +85,7 @@ public interface EntityEventQueue {
 
     // Content library distribution (replication to a datacenter)
     String CL_DISTRIBUTION_ITEM_UPDATED = "content_library_distribution.item_updated";
+    String CL_DISTRIBUTION_PROGRESS = "content_library_distribution.progress";
     String CL_DISTRIBUTION_COMPLETED = "content_library_distribution.completed";
     String CL_DISTRIBUTION_FAILED = "content_library_distribution.failed";
 

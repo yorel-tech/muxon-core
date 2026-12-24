@@ -46,7 +46,10 @@ import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -85,6 +88,8 @@ public class UsersService {
   @Autowired private AuthorizationService authorizationService;
 
   @Autowired private OidcUserService oidcUserService;
+
+  @Autowired private RoleBindingAudit roleBindingAudit;
 
   /** List system users. Returns users who have system-level role bindings. */
   public UserList listSystemUsers(Integer page, Integer perPage, String query) {
@@ -254,6 +259,7 @@ public class UsersService {
     }
 
     roleBindingRepository.deleteAll(systemBindings);
+    systemBindings.forEach(roleBindingAudit::deleted);
     evictCachesForUser(userId);
   }
 
@@ -278,6 +284,7 @@ public class UsersService {
     }
 
     roleBindingRepository.deleteAll(tenantBindings);
+    tenantBindings.forEach(roleBindingAudit::deleted);
     evictCachesForUser(userId);
   }
 
@@ -295,6 +302,8 @@ public class UsersService {
             .orElseThrow(
                 () -> new RuntimeException("No system role binding found for user: " + userId));
 
+    String previousRole = systemBinding.getRoleName();
+    Instant previousExpiry = systemBinding.getExpiresAt();
     systemBinding.setRoleName(request.getRoleName());
     if (request.getExpiresAt() != null) {
       systemBinding.setExpiresAt(request.getExpiresAt().toInstant());
@@ -303,6 +312,7 @@ public class UsersService {
     }
 
     RoleBindingEntity saved = roleBindingRepository.save(systemBinding);
+    roleBindingAudit.updated(saved, previousRole, previousExpiry);
     evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
@@ -329,14 +339,21 @@ public class UsersService {
                             + " in tenant: "
                             + tenantId));
 
+    Instant expiresAt = request.getExpiresAt() != null ? request.getExpiresAt().toInstant() : null;
+    idpUserRepository
+        .findById(userId)
+        .ifPresent(
+            user ->
+                requireExpiryForOwnTenantRole(
+                    user.getExternalId(), RoleScopeType.TENANT, expiresAt));
+
+    String previousRole = tenantBinding.getRoleName();
+    Instant previousExpiry = tenantBinding.getExpiresAt();
     tenantBinding.setRoleName(request.getRoleName());
-    if (request.getExpiresAt() != null) {
-      tenantBinding.setExpiresAt(request.getExpiresAt().toInstant());
-    } else {
-      tenantBinding.setExpiresAt(null);
-    }
+    tenantBinding.setExpiresAt(expiresAt);
 
     RoleBindingEntity saved = roleBindingRepository.save(tenantBinding);
+    roleBindingAudit.updated(saved, previousRole, previousExpiry);
     evictCachesForUser(userId);
     return mapRoleBindingEntityToApi(saved);
   }
@@ -345,6 +362,8 @@ public class UsersService {
     List<RoleBindingEntity> entities = new ArrayList<>();
     UUID createdBy = resolveCurrentUserIdOrNull();
     List<String> externalIds = new ArrayList<>();
+    Set<UUID> createdIds = new HashSet<>();
+    Map<UUID, Instant> previousExpiries = new HashMap<>();
     for (RoleBindingCreateItem item : request.getBindings()) {
       validateBindingCreateItem(item);
       RoleBindingSubjectType subjectType =
@@ -357,6 +376,10 @@ public class UsersService {
       if (SIGN_IN_SUBJECTS.contains(subjectType)) {
         IdpUserEntity subject = resolveSubject(subjectType, subjectId);
         externalIds.add(subject.getExternalId());
+        requireExpiryForOwnTenantRole(
+            subject.getExternalId(),
+            scopeType,
+            item.getExpiresAt() != null ? item.getExpiresAt().toInstant() : null);
         subjectId = subject.getId().toString();
       }
       // Requests carry no scope ID for the system scope. It is stored as the system tenant.
@@ -370,6 +393,7 @@ public class UsersService {
               .orElseGet(RoleBindingEntity::new);
       if (entity.getId() == null) {
         entity.setId(UUID.randomUUID());
+        createdIds.add(entity.getId());
         entity.setRoleName(item.getRoleName());
         entity.setSubjectType(subjectType);
         entity.setSubjectId(subjectId);
@@ -377,17 +401,49 @@ public class UsersService {
         entity.setScopeId(scopeId);
         entity.setCreatedBy(createdBy);
         entity.setCreatedAt(Instant.now());
+      } else {
+        previousExpiries.putIfAbsent(entity.getId(), entity.getExpiresAt());
       }
       entity.setExpiresAt(item.getExpiresAt() != null ? item.getExpiresAt().toInstant() : null);
       entities.add(entity);
     }
     List<RoleBindingEntity> saved = roleBindingRepository.saveAll(entities);
+    for (RoleBindingEntity binding : saved) {
+      if (createdIds.contains(binding.getId())) {
+        roleBindingAudit.created(binding);
+      } else {
+        roleBindingAudit.updated(
+            binding, binding.getRoleName(), previousExpiries.get(binding.getId()));
+      }
+    }
     externalIds.forEach(this::evictCachesForExternalId);
     RoleBindingList result = new RoleBindingList();
     result.setItems(
         saved.stream().map(this::mapRoleBindingEntityToApi).collect(Collectors.toList()));
     result.setTotal(saved.size());
     return result;
+  }
+
+  /**
+   * Rejects a permanent tenant role that a caller gives themselves, when the edition wants such
+   * access to be temporary.
+   *
+   * @param subjectExternalId identity provider ID of the user who receives the role
+   */
+  public void requireExpiryForOwnTenantRole(
+      String subjectExternalId, RoleScopeType scopeType, Instant expiresAt) {
+    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+    if (scopeType == RoleScopeType.SYSTEM
+        || auth == null
+        || !(auth.getPrincipal() instanceof UserPrincipal caller)
+        || !caller.id().equals(subjectExternalId)
+        || !authorizationService.ownTenantRolesMustExpire(caller.id())) {
+      return;
+    }
+    if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
+      throw new IllegalArgumentException(
+          "A system administrator who takes a tenant role needs an expiry date in the future");
+    }
   }
 
   private Optional<RoleBindingEntity> findBinding(
