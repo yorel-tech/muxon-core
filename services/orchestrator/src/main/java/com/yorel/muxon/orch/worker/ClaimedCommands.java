@@ -35,10 +35,7 @@ import org.springframework.stereotype.Component;
  * up other commands.
  */
 @Component
-@ConditionalOnProperty(
-    name = "muxon.enterprise.enabled",
-    havingValue = "false",
-    matchIfMissing = true)
+@ConditionalOnProperty(name = "muxon.worker.enabled", havingValue = "true", matchIfMissing = true)
 public class ClaimedCommands {
 
   private static final Logger log = LoggerFactory.getLogger(ClaimedCommands.class);
