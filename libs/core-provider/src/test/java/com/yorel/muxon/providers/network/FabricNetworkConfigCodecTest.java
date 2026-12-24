@@ -48,6 +48,17 @@ class FabricNetworkConfigCodecTest {
   }
 
   @Test
+  void proxmoxDhcpIsOnlyForSimpleZones() {
+    String vxlan = SDN_JSON.replace("simple", "vxlan");
+    FabricConfigException failure =
+        assertThrows(FabricConfigException.class, () -> FabricNetworkConfigCodec.parse(vxlan));
+    assertEquals("addressService", failure.getField());
+
+    String withoutService = vxlan.replace("\"addressService\":\"PROXMOX_DHCP\",", "");
+    assertEquals("NONE", FabricNetworkConfigCodec.parse(withoutService).addressService());
+  }
+
+  @Test
   void validBridgeVlanExampleDecodes() {
     FabricNetworkConfig config = FabricNetworkConfigCodec.parse(BRIDGE_VLAN_JSON);
     FabricNetworkConfig.BridgeVlan vlan =

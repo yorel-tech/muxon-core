@@ -13,12 +13,14 @@ closed at attach time with a clear message).
 | Cluster IP sets | yes | stable | SG remote-IP-set rules |
 | QEMU NIC hot-rewire via `/config` | yes | stable | subnet re-attachment |
 
-## API paths used (PVE 8)
+## API paths used (PVE 8 and 9)
 
 - `GET /version` — version gate.
 - `GET /nodes/{node}/network` — fabric discovery (bridges, bonds, VLAN-aware flags).
 - `GET/POST /cluster/sdn/zones[/{zone}]`, `GET/POST/DELETE /cluster/sdn/vnets[/{vnet}]`,
-  `GET/POST/DELETE /cluster/sdn/subnets[/{id}]`, `PUT /cluster/sdn` — SDN lifecycle.
+  `GET/POST/PUT/DELETE /cluster/sdn/vnets/{vnet}/subnets[/{id}]`, `PUT /cluster/sdn` — SDN
+  lifecycle.
+- `GET /nodes/{node}/sdn/zones/{zone}/content` — whether a VNet works on a node.
 - `GET /nodes/{node}/tasks/{upid}/status` — UPID waiter.
 - `GET/POST/DELETE /cluster/firewall/groups[/{group}[/{pos}]]`,
   `GET/POST/DELETE /cluster/firewall/ipset[/{name}[/{cidr}]]` — SG/IP-set enforcement.
