@@ -20,11 +20,13 @@ import java.util.List;
 /**
  * One reading of a hypervisor node. The measurements are meaningful only when {@code online}.
  *
+ * @param cpuSockets physical CPU sockets, or 0 when the reading does not say
  * @param cpuUsed CPUs in use, fractional
  */
 public record NodeUsage(
     boolean online,
     int cpuTotal,
+    int cpuSockets,
     double cpuUsed,
     long memoryTotalBytes,
     long memoryUsedBytes,
@@ -35,6 +37,11 @@ public record NodeUsage(
   }
 
   public static NodeUsage offline() {
-    return new NodeUsage(false, 0, 0, 0, 0, List.of());
+    return new NodeUsage(false, 0, 0, 0, 0, 0, List.of());
+  }
+
+  public NodeUsage withCpuSockets(int sockets) {
+    return new NodeUsage(
+        online, cpuTotal, sockets, cpuUsed, memoryTotalBytes, memoryUsedBytes, storage);
   }
 }

@@ -54,6 +54,10 @@ public class NodeEntity extends BaseEntity {
   @Column(name = "cpu_total")
   private Integer cpuTotal;
 
+  /** Physical CPU sockets, or null until the hypervisor has reported them. */
+  @Column(name = "cpu_sockets")
+  private Integer cpuSockets;
+
   @Column(name = "mem_mb")
   private Integer memMb;
 
@@ -128,6 +132,14 @@ public class NodeEntity extends BaseEntity {
 
   public void setCpuTotal(Integer cpuTotal) {
     this.cpuTotal = cpuTotal;
+  }
+
+  public Integer getCpuSockets() {
+    return cpuSockets;
+  }
+
+  public void setCpuSockets(Integer cpuSockets) {
+    this.cpuSockets = cpuSockets;
   }
 
   public Integer getMemMb() {
