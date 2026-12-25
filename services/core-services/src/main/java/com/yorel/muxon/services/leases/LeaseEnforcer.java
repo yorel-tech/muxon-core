@@ -98,13 +98,18 @@ public class LeaseEnforcer {
     forEach("stop", store.findVmsToStop(lease.target(), now, retryAfter), vms::stopVm);
 
     Instant deletesAt = policy.deletesAt(lease);
-    if (deletesAt == null) {
+    if (deletesAt == null || now.isBefore(deletesAt.minus(DELETION_WARNING))) {
       return;
     }
-    if (now.isBefore(deletesAt)) {
-      if (!now.isBefore(deletesAt.minus(DELETION_WARNING))) {
-        store.queueNotice(lease.id(), DELETING, deletesAt, DELETION_WARNING, now);
-      }
+    // Nothing is deleted without a full day of warning, also when the job did not run for a while.
+    Instant announced = store.findAnnouncedDeletion(lease.id(), deletesAt).orElse(null);
+    if (announced == null) {
+      Instant earliest = now.plus(DELETION_WARNING);
+      Instant deletion = deletesAt.isAfter(earliest) ? deletesAt : earliest;
+      store.queueNotice(lease.id(), DELETING, deletion, DELETION_WARNING, now);
+      return;
+    }
+    if (now.isBefore(announced)) {
       return;
     }
     forEach("delete", store.findVmsToDelete(lease.target(), now, retryAfter), vms::deleteVm);

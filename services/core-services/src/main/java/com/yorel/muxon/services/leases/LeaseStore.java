@@ -213,6 +213,19 @@ public class LeaseStore {
         Timestamp.from(now));
   }
 
+  /** The deletion time that was announced, unless it is before the one that now applies. */
+  Optional<Instant> findAnnouncedDeletion(UUID leaseId, Instant deletesAt) {
+    return db
+        .query(
+            "SELECT about FROM lease_notices WHERE lease_id = ? AND kind = 'DELETING'"
+                + " AND about >= ? ORDER BY about LIMIT 1",
+            (row, i) -> row.getTimestamp("about").toInstant(),
+            leaseId,
+            Timestamp.from(deletesAt))
+        .stream()
+        .findFirst();
+  }
+
   List<DueNotice> findDueNotices(Instant now) {
     return db.query(
         "SELECT l.*, g.tenant_id, n.id AS notice_id, n.kind, n.about, n.attempts,"

@@ -129,11 +129,32 @@ class LeaseEnforcerTest {
   }
 
   @Test
+  void anOverdueDeletionStillGetsAFullDayOfWarning() {
+    Lease lease = expired(vm, Duration.ofDays(400));
+    Instant deletesAt = NOW.minus(DAY);
+    when(policy.isEnforced()).thenReturn(true);
+    when(policy.deletesAt(lease)).thenReturn(deletesAt);
+    when(store.findVmsToDelete(eq(vm), any(), any()))
+        .thenReturn(List.of(new LeasedVm(vm.id(), tenantId)));
+
+    enforcer.run(NOW);
+    verify(store).queueNotice(lease.id(), LeaseEnforcer.DELETING, NOW.plus(DAY), DAY, NOW);
+
+    when(store.findAnnouncedDeletion(lease.id(), deletesAt)).thenReturn(Optional.of(NOW.plus(DAY)));
+    enforcer.run(NOW.plus(DAY).minusSeconds(1));
+    verify(vms, never()).deleteVm(any(), any());
+
+    enforcer.run(NOW.plus(DAY));
+    verify(vms).deleteVm(tenantId, vm.id());
+  }
+
+  @Test
   void aStackIsDeletedAfterItsLastVm() {
     Lease lease = expired(stack, WEEK);
     UUID member = UUID.randomUUID();
     when(policy.isEnforced()).thenReturn(true);
     when(policy.deletesAt(lease)).thenReturn(NOW);
+    when(store.findAnnouncedDeletion(lease.id(), NOW)).thenReturn(Optional.of(NOW));
     when(store.findVmsToDelete(eq(stack), any(), any()))
         .thenReturn(List.of(new LeasedVm(member, tenantId)))
         .thenReturn(List.of());
