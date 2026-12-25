@@ -118,6 +118,33 @@ public interface VmProvider {
    */
   CompletableFuture<ValidationResult> validateVmSpec(String spec);
 
+  /** Change the CPUs, memory or disk sizes of an existing VM. */
+  default CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    return CompletableFuture.completedFuture(
+        VmResizeResult.failure("Resize is not supported by this provider"));
+  }
+
+  /** Take a snapshot of the VM's disks and, when asked, its memory. */
+  default CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
+  /** Delete a snapshot. Succeeds when the VM has no snapshot of that name. */
+  default CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
+  /**
+   * Return the VM to a snapshot. The result's {@code vmInfo} gives the power state the VM is left
+   * in: running when the snapshot holds memory, otherwise stopped.
+   */
+  default CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
   /** Attach an ISO (file path on provider storage) to a running or defined VM. */
   CompletableFuture<VmOperationResult> attachIso(VmIsoAttachProviderRequest request);
 
