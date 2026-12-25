@@ -478,4 +478,17 @@ class VmsServiceCreateQuotaTest {
 
     verifyNoInteractions(quota, workflow);
   }
+
+  @Test
+  void previewsTheSizeAProfileGivesWithoutSaving() {
+    UUID profileId = UUID.randomUUID();
+    ComputeSpec small = new ComputeSpec().cpus(1).memorySizeMb(2048);
+    when(profiles.applyProfile(eq(profileId), eq(grantId), any())).thenReturn(small);
+    request.setComputeProfileId(profileId);
+
+    assertEquals(small, service.previewSpecs(tenantId, List.of(request)).get(0).getCompute());
+
+    verify(vms, never()).save(any());
+    verifyNoInteractions(quota, workflow);
+  }
 }

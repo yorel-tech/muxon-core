@@ -237,6 +237,12 @@ public class VmsService {
     return vms;
   }
 
+  /** The specs that these requests would give their VMs, with profile and template applied. */
+  @Transactional(readOnly = true)
+  public List<VmSpec> previewSpecs(UUID tenantId, List<VmCreateRequest> requests) {
+    return requests.stream().map(request -> prepareVm(tenantId, request).spec()).toList();
+  }
+
   private void requireFreeNames(UUID grantId, List<String> names) {
     List<String> used = vmRepository.findNamesInUse(grantId, names);
     if (!used.isEmpty()) {
