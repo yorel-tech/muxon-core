@@ -558,6 +558,15 @@ components:
               type: string
               format: uuid
               description: Tenant datacenter grant ID
+            stackId:
+              type: string
+              format: uuid
+              nullable: true
+              description: Stack this VM belongs to
+            lease:
+              $ref: './leases.yaml#/components/schemas/LeaseInfo'
+              nullable: true
+              description: When the VM expires. Null when it does not.
             datacenter_name:
               type: string
               nullable: true
@@ -688,6 +697,13 @@ components:
           type: string
           format: uuid
           description: Stack this VM belongs to
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >
+            When the VM expires and is stopped. Leave it out for a VM that does not expire. Refused
+            when the stack has an expiry date, because the VM follows that one.
         content_item_id:
           type: string
           format: uuid
