@@ -73,6 +73,30 @@ public class TenantIsolationTests extends BaseIntegrationTest {
     as(tenantAdminToken).get("/tenants/{id}/users", tenantId).then().statusCode(200);
   }
 
+  @Test
+  public void currentTenantFollowsTheSlug() {
+    String name = nameOf(tenantId);
+    as(tenantAdminToken)
+        .get("/tenants/current?slug={slug}", name)
+        .then()
+        .statusCode(200)
+        .body("id", equalTo(tenantId));
+    // A system administrator has no role in the tenant, and can still open it.
+    as(accessToken)
+        .get("/tenants/current?slug={slug}", name)
+        .then()
+        .statusCode(200)
+        .body("id", equalTo(tenantId));
+    as(tenantAdminToken)
+        .get("/tenants/current?slug={slug}", nameOf(otherTenantId))
+        .then()
+        .statusCode(404);
+  }
+
+  private static String nameOf(String id) {
+    return as(accessToken).get("/tenants/{id}", id).jsonPath().getString("name");
+  }
+
   @ParameterizedTest
   @CsvSource({"GET, /vms", "POST, /vms", "GET, /users", "POST, /users", "GET, /vpcs"})
   public void tenantAdminCannotReachAnotherTenant(String method, String path) {

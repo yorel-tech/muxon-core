@@ -48,6 +48,7 @@ class UnifiedTaskPollerTest {
   private final TaskRouter router = mock(TaskRouter.class);
   private final ClaimedCommands claimed = new ClaimedCommands(queue);
   private final UnifiedTaskPoller poller = new UnifiedTaskPoller();
+  private final VmCommandSlots vmCommands = new VmCommandSlots(2);
   private final CountDownLatch uploadMayEnd = new CountDownLatch(1);
 
   private final CommandMessage upload = command(ProviderQueueCommands.CONTENT_DATACENTER_REPLICATE);
@@ -58,6 +59,7 @@ class UnifiedTaskPollerTest {
     ReflectionTestUtils.setField(poller, "commandQueue", queue);
     ReflectionTestUtils.setField(poller, "taskRouter", router);
     ReflectionTestUtils.setField(poller, "claimedCommands", claimed);
+    ReflectionTestUtils.setField(poller, "vmCommands", vmCommands);
     ReflectionTestUtils.setField(poller, "pollBatchSize", 10);
     when(queue.pollCommands(any(), anyInt())).thenReturn(List.of());
     when(queue.pollCommands(eq(EntityType.PROVIDER), anyInt())).thenReturn(List.of(upload, sync));
@@ -68,6 +70,7 @@ class UnifiedTaskPollerTest {
   void tearDown() {
     uploadMayEnd.countDown();
     claimed.stop();
+    vmCommands.stop();
   }
 
   @Test
@@ -91,6 +94,12 @@ class UnifiedTaskPollerTest {
   }
 
   @Test
+  void edgeCommandsOfVpcsAreClaimed() {
+    poller.pollAllQueues();
+    verify(queue).pollCommands(eq(EntityType.VPC), anyInt());
+  }
+
+  @Test
   void aCleanupWaitsForTheUploadBeforeIt() {
     CommandMessage cleanup = command(ProviderQueueCommands.CONTENT_DATACENTER_CLEANUP);
     when(queue.pollCommands(eq(EntityType.PROVIDER), anyInt()))
@@ -102,6 +111,50 @@ class UnifiedTaskPollerTest {
 
     uploadMayEnd.countDown();
     verify(router, timeout(2000)).route(cleanup);
+  }
+
+  @Test
+  @Timeout(5)
+  void vmCommandsRunSideBySideAndTheNextOneIsTakenAsSoonAsASlotFrees() throws Exception {
+    CommandMessage first = vmCommand(UUID.randomUUID());
+    CommandMessage second = vmCommand(UUID.randomUUID());
+    CommandMessage third = vmCommand(UUID.randomUUID());
+    CountDownLatch bothRunning = new CountDownLatch(2);
+    CountDownLatch firstMayEnd = new CountDownLatch(1);
+    when(queue.pollCommands(eq(EntityType.VM), eq(2))).thenReturn(List.of(first, second));
+    when(queue.pollCommands(eq(EntityType.VM), eq(1))).thenReturn(List.of(third), List.of());
+    doAnswer(
+            call -> {
+              bothRunning.countDown();
+              return firstMayEnd.await(10, TimeUnit.SECONDS);
+            })
+        .when(router)
+        .route(first);
+    doAnswer(
+            call -> {
+              bothRunning.countDown();
+              return uploadMayEnd.await(10, TimeUnit.SECONDS);
+            })
+        .when(router)
+        .route(second);
+
+    poller.pollAllQueues();
+    assertTrue(bothRunning.await(2, TimeUnit.SECONDS), "both run at once");
+    verify(router, never()).route(third);
+
+    firstMayEnd.countDown();
+    verify(router, timeout(2000)).route(third);
+  }
+
+  private static CommandMessage vmCommand(UUID vmId) {
+    return CommandMessage.builder()
+        .id(UUID.randomUUID())
+        .queueType("VM_CREATE_COMMAND")
+        .entityType(EntityType.VM)
+        .entityId(vmId)
+        .payload(Map.of())
+        .metadata(Map.of())
+        .build();
   }
 
   private static CommandMessage command(String queueType) {

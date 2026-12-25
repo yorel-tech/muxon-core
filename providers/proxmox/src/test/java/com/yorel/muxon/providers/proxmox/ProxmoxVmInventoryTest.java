@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.api.model.VmPowerState;
 import com.yorel.muxon.api.model.VmStatus;
+import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.Disk;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.ListedVm;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.VmDetails;
 import java.util.List;
@@ -97,8 +98,9 @@ class ProxmoxVmInventoryTest {
     assertEquals(8, vm.cpus());
     assertEquals(6144, vm.memoryMb());
     // The boot disk, then scsi2 before scsi10. A part of a MB counts as a whole one.
-    assertEquals(List.of(32 * 1024, 2, 1024 * 1024), vm.diskSizesMb());
-    assertEquals(2, vm.networkCards());
+    assertEquals(
+        List.of(32 * 1024, 2, 1024 * 1024), vm.disks().stream().map(Disk::sizeMb).toList());
+    assertEquals(2, vm.nicSlots().size());
     assertEquals("windows", vm.osType());
     assertEquals(List.of("10.0.0.5"), vm.ipAddresses());
     assertEquals("web.lan", vm.hostname());
@@ -114,7 +116,7 @@ class ProxmoxVmInventoryTest {
     assertEquals("vm-100", vm.name());
     assertEquals(1, vm.cpus());
     assertEquals(512, vm.memoryMb());
-    assertEquals(List.of(2048, 1024), vm.diskSizesMb());
+    assertEquals(List.of(2048, 1024), vm.disks().stream().map(Disk::sizeMb).toList());
     assertNull(vm.osType());
     assertEquals(List.of(), vm.ipAddresses());
     assertEquals(0, pve.countRequests("GET", VM + "/agent/network-get-interfaces"));
@@ -129,6 +131,41 @@ class ProxmoxVmInventoryTest {
     assertTrue(vm.template());
     assertEquals("clone", vm.lock());
     assertEquals(VmStatus.STOPPED, vm.status());
+  }
+
+  @Test
+  void keepsTheDeviceNumbersOfDisksAndNetworkCards() {
+    stub(
+        "stopped",
+        "{\"scsi0\":\"a:d0,size=1G\",\"scsi2\":\"a:d2,size=2G\",\"boot\":\"order=scsi0\","
+            + "\"net3\":\"virtio\",\"net1\":\"virtio\"}");
+
+    VmDetails vm = inventory.read(100);
+
+    assertEquals(List.of(new Disk(0, 1024, false), new Disk(2, 2048, false)), vm.disks());
+    assertEquals(List.of(1, 3), vm.nicSlots());
+  }
+
+  @Test
+  void aBootDiskThatIsNotScsi0IsFixed() {
+    stub(
+        "stopped",
+        "{\"scsi0\":\"a:d0,size=1G\",\"scsi1\":\"a:d1,size=2G\",\"boot\":\"order=scsi1\"}");
+
+    assertEquals(
+        List.of(new Disk(1, 2048, true), new Disk(0, 1024, false)), inventory.read(100).disks());
+  }
+
+  @Test
+  void disksOnOtherBusesAreFixedAndGetANumberThatNoScsiDiskHas() {
+    stub(
+        "stopped",
+        "{\"virtio0\":\"a:d0,size=1G\",\"scsi1\":\"a:d1,size=2G\",\"sata0\":\"a:d2,size=3G\","
+            + "\"boot\":\"order=virtio0\"}");
+
+    assertEquals(
+        List.of(new Disk(0, 1024, true), new Disk(1, 2048, false), new Disk(2, 3072, true)),
+        inventory.read(100).disks());
   }
 
   @Test

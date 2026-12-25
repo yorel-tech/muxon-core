@@ -24,11 +24,14 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -75,7 +78,8 @@ public final class ProxmoxVmInventory {
   /**
    * A VM with its configuration.
    *
-   * @param diskSizesMb data disks, the boot disk first
+   * @param disks data disks, the boot disk first
+   * @param nicSlots the N of each netN, in order
    * @param osType {@code linux}, {@code windows}, or null when Proxmox does not say
    * @param ipAddresses from the guest agent; empty when it does not answer
    */
@@ -87,13 +91,21 @@ public final class ProxmoxVmInventory {
       VmPowerState powerState,
       int cpus,
       int memoryMb,
-      List<Integer> diskSizesMb,
-      int networkCards,
+      List<Disk> disks,
+      List<Integer> nicSlots,
       String osType,
       List<String> ipAddresses,
       String hostname,
       String lock,
       boolean template) {}
+
+  /**
+   * @param slot the N of {@code scsiN}, which is how Muxon addresses disks; for a fixed disk, a
+   *     number that no scsi disk of the VM has
+   * @param fixed whether a change to the disk in this slot would not reach this disk, or would
+   *     treat the boot disk as a data disk
+   */
+  public record Disk(int slot, int sizeMb, boolean fixed) {}
 
   /** Every VM on the cluster except templates and containers, by VMID. */
   public List<ListedVm> list() {
@@ -139,9 +151,12 @@ public final class ProxmoxVmInventory {
         info.powerState(),
         config.path("sockets").asInt(1) * config.path("cores").asInt(1),
         memoryMb(config),
-        diskSizesMb(config),
-        (int)
-            config.propertyNames().stream().filter(key -> NIC_SLOT.matcher(key).matches()).count(),
+        disks(config),
+        config.propertyNames().stream()
+            .filter(key -> NIC_SLOT.matcher(key).matches())
+            .map(ProxmoxVmInventory::slotNumber)
+            .sorted()
+            .toList(),
         osType(config.path("ostype").asString("")),
         guest.ipAddresses() == null ? List.of() : guest.ipAddresses(),
         guest.hostname(),
@@ -178,7 +193,41 @@ public final class ProxmoxVmInventory {
     return memory.isBlank() ? DEFAULT_MEMORY_MB : Integer.parseInt(memory.trim());
   }
 
-  private static List<Integer> diskSizesMb(JsonNode config) {
+  private static List<Disk> disks(JsonNode config) {
+    List<String> devices = diskDevices(config);
+    Set<Integer> taken =
+        devices.stream()
+            .filter(ProxmoxVmInventory::isScsi)
+            .map(ProxmoxVmInventory::slotNumber)
+            .collect(Collectors.toCollection(HashSet::new));
+    List<Disk> disks = new ArrayList<>();
+    for (String device : devices) {
+      int slot = isScsi(device) ? slotNumber(device) : lowestFree(taken);
+      taken.add(slot);
+      boolean boots = device.equals(devices.getFirst());
+      disks.add(
+          new Disk(
+              slot,
+              sizeMb(device, config.path(device).asString("")),
+              !isScsi(device) || (boots && slot != 0)));
+    }
+    return disks;
+  }
+
+  private static boolean isScsi(String device) {
+    return device.startsWith("scsi");
+  }
+
+  private static int lowestFree(Set<Integer> taken) {
+    int slot = 0;
+    while (taken.contains(slot)) {
+      slot++;
+    }
+    return slot;
+  }
+
+  /** The devices that hold data disks, such as {@code scsi0}, the boot disk first. */
+  static List<String> diskDevices(JsonNode config) {
     List<String> slots =
         new ArrayList<>(
             config.propertyNames().stream()
@@ -196,7 +245,7 @@ public final class ProxmoxVmInventory {
               slots.remove(boot);
               slots.addFirst(boot);
             });
-    return slots.stream().map(slot -> sizeMb(slot, config.path(slot).asString(""))).toList();
+    return slots;
   }
 
   private static boolean isDisk(String value) {

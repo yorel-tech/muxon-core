@@ -1,0 +1,133 @@
+openapi: 3.0.3
+info:
+  title: API tokens
+  version: "1.0.0"
+  description: >
+    Personal API tokens. A token is sent as `Authorization: Bearer mxn_...` and acts as the user who
+    created it. These operations themselves need an interactive sign-in, not a token.
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    ApiToken:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        tokenPrefix: { type: string, description: "The first characters of the secret, to tell tokens apart." }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        owner: { type: string, nullable: true, description: "Username of the owner, in the list of all tokens." }
+
+    ApiTokenList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiToken"
+        total: { type: integer }
+
+    ApiTokenCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 100 }
+        expiresAt:
+          type: string
+          format: date-time
+          description: At most 365 days from now. 90 days when left out.
+
+    ApiTokenCreated:
+      type: object
+      properties:
+        token: { type: string, description: "The secret. It cannot be read again." }
+        apiToken:
+          $ref: "#/components/schemas/ApiToken"
+
+paths:
+  /me/api-tokens:
+    get:
+      operationId: listMyApiTokens
+      tags: [ApiTokens]
+      summary: List your API tokens
+      responses:
+        '401':
+          description: Not signed in
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTokenList"
+    post:
+      operationId: createMyApiToken
+      tags: [ApiTokens]
+      summary: Create an API token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiTokenCreate"
+      responses:
+        '401':
+          description: Not signed in
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTokenCreated"
+
+  /me/api-tokens/{tokenId}:
+    delete:
+      operationId: revokeMyApiToken
+      tags: [ApiTokens]
+      summary: Revoke one of your API tokens
+      parameters:
+        - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '401':
+          description: Not signed in
+        '204':
+          description: Revoked
+        '404':
+          description: No such token
+
+  /api-tokens:
+    get:
+      operationId: listApiTokens
+      tags: [ApiTokens]
+      summary: List every user's API tokens
+      responses:
+        '401':
+          description: Not signed in
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiTokenList"
+
+  /api-tokens/{tokenId}:
+    delete:
+      operationId: revokeApiToken
+      tags: [ApiTokens]
+      summary: Revoke any user's API token
+      parameters:
+        - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '401':
+          description: Not signed in
+        '204':
+          description: Revoked
+        '404':
+          description: No such token

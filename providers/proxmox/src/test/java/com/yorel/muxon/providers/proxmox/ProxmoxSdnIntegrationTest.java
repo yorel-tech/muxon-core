@@ -85,7 +85,7 @@ class ProxmoxSdnIntegrationTest {
                 "underlayBridge",
                 "vmbr0",
                 "addressService",
-                "PROXMOX_DHCP",
+                zoneType.equals("simple") ? "PROXMOX_DHCP" : "NONE",
                 "manageZone",
                 false),
             List.of(),

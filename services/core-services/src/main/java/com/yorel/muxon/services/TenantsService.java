@@ -119,17 +119,19 @@ public class TenantsService {
    *     not found / no access)
    */
   public Tenant getCurrentTenantForUser(String externalId, String slugOptional) {
-    List<String> allowedTenantIds = authorizationService.getTenantsForExternalId(externalId);
-    if (allowedTenantIds == null || allowedTenantIds.isEmpty()) {
-      throw new EntityNotFoundException("No tenant found for current user");
-    }
     if (slugOptional != null && !slugOptional.isBlank()) {
       String slug = slugOptional.trim().toLowerCase();
       TenantEntity byName = tenantRepository.findByNameIgnoreCase(slug).orElse(null);
-      if (byName == null || !allowedTenantIds.contains(byName.getId().toString())) {
+      // The same rule as for the tenant's sub-resources, so platform roles count too.
+      if (byName == null
+          || !authorizationService.hasAccessToTenant(externalId, byName.getId().toString())) {
         throw new EntityNotFoundException("Tenant not found or access denied");
       }
       return mapEntityToApi(byName);
+    }
+    List<String> allowedTenantIds = authorizationService.getTenantsForExternalId(externalId);
+    if (allowedTenantIds == null || allowedTenantIds.isEmpty()) {
+      throw new EntityNotFoundException("No tenant found for current user");
     }
     if (allowedTenantIds.size() == 1) {
       UUID tenantId = UUID.fromString(allowedTenantIds.get(0));

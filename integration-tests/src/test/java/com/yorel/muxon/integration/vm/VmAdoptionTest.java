@@ -72,7 +72,8 @@ class VmAdoptionTest extends StorageIntegrationTestBase {
           "/api2/json/nodes/pve1/qemu/100/config",
           """
           {"name":"web","cores":2,"memory":"2048","ostype":"l26","boot":"order=scsi0",
-           "scsi0":"local-lvm:vm-100-disk-0,size=10G","net0":"virtio,bridge=vmbr0"}
+           "scsi0":"local-lvm:vm-100-disk-0,size=10G",
+           "scsi2":"local-lvm:vm-100-disk-1,size=1G","net0":"virtio,bridge=vmbr0"}
           """);
 
   @Autowired private JdbcTemplate db;
@@ -144,6 +145,7 @@ class VmAdoptionTest extends StorageIntegrationTestBase {
     var vm = vmsService.getVm(tenantId, adopted.getId());
     assertEquals("web", vm.getName());
     assertEquals(10 * 1024, vm.getSpec().getStorage().getDisks().getFirst().getSizeMb());
+    assertEquals(2, vm.getSpec().getStorage().getDisks().get(1).getSlot());
     assertEquals(2, quota.getUsage(grantId).cpus());
     assertEquals(1, auditEntries("vm:adopt"));
 

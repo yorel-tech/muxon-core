@@ -25,4 +25,9 @@ public final class VmQueueCommands {
    * orchestrator fills {@code payload} result fields and marks the row completed.
    */
   public static final String CONSOLE_RESOLVE = "VM_CONSOLE_RESOLVE_COMMAND";
+
+  public static final String RESIZE = "VM_RESIZE_COMMAND";
+  public static final String SNAPSHOT_CREATE = "VM_SNAPSHOT_CREATE_COMMAND";
+  public static final String SNAPSHOT_DELETE = "VM_SNAPSHOT_DELETE_COMMAND";
+  public static final String SNAPSHOT_REVERT = "VM_SNAPSHOT_REVERT_COMMAND";
 }

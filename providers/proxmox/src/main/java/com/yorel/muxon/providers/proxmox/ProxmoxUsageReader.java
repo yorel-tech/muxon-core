@@ -76,6 +76,7 @@ public final class ProxmoxUsageReader {
           new NodeUsage(
               true,
               cpus,
+              0, // Only the node's own status has them; see ProxmoxNodeSockets.
               // Proxmox reports the load of a node as a fraction of all its CPUs.
               row.path("cpu").asDouble(0) * cpus,
               row.path("maxmem").asLong(0),

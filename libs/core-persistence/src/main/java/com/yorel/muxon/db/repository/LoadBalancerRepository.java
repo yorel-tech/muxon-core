@@ -19,10 +19,26 @@ import com.yorel.muxon.db.model.LoadBalancerEntity;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public interface LoadBalancerRepository extends JpaRepository<LoadBalancerEntity, UUID> {
 
   List<LoadBalancerEntity> findByVpcId(UUID vpcId);
+
+  boolean existsByFloatingIpId(UUID floatingIpId);
+
+  @Modifying
+  @Query("UPDATE LoadBalancerEntity e SET e.status = :status WHERE e.id = :id")
+  void updateStatus(@Param("id") UUID id, @Param("status") String status);
+
+  /** Only resources that never worked become {@code ERROR}; an active one keeps running. */
+  @Modifying
+  @Query(
+      "UPDATE LoadBalancerEntity e SET e.status = 'ERROR' "
+          + "WHERE e.vpc.id = :vpcId AND e.status = 'PENDING'")
+  void markPendingFailed(@Param("vpcId") UUID vpcId);
 }

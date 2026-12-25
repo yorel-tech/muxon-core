@@ -31,6 +31,8 @@ public class OidcUserInfo {
   @JsonProperty("name")
   private String name;
 
+  private boolean enabled = true;
+
   // Constructors
   public OidcUserInfo() {}
 
@@ -65,5 +67,14 @@ public class OidcUserInfo {
 
   public void setName(String name) {
     this.name = name;
+  }
+
+  /** False when the identity provider reports the account as disabled. */
+  public boolean isEnabled() {
+    return enabled;
+  }
+
+  public void setEnabled(boolean enabled) {
+    this.enabled = enabled;
   }
 }

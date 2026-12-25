@@ -59,6 +59,11 @@ public class VmEntity {
   @JdbcTypeCode(SqlTypes.JSON)
   private String spec;
 
+  /** What the VM counts as against its grant while a resize or revert is in progress. */
+  @Column(name = "reserved_spec", nullable = true, columnDefinition = "JSONB")
+  @JdbcTypeCode(SqlTypes.JSON)
+  private String reservedSpec;
+
   // Runtime state (mutable)
   @JdbcTypeCode(SqlTypes.NAMED_ENUM)
   @Column(name = "status", nullable = false)
@@ -234,6 +239,14 @@ public class VmEntity {
 
   public void setSpec(String spec) {
     this.spec = spec;
+  }
+
+  public String getReservedSpec() {
+    return reservedSpec;
+  }
+
+  public void setReservedSpec(String reservedSpec) {
+    this.reservedSpec = reservedSpec;
   }
 
   public VmStatus getStatus() {

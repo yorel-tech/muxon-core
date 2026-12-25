@@ -24,6 +24,7 @@ import com.yorel.muxon.providers.network.NetworkReconciler.Action;
 import com.yorel.muxon.providers.network.NetworkReconciler.Decision;
 import com.yorel.muxon.providers.network.NetworkReconciler.Desired;
 import com.yorel.muxon.providers.network.NetworkReconciler.Observed;
+import com.yorel.muxon.spi.queue.NetworkQueueCommands;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -139,10 +140,11 @@ class NetworkReconcileTest {
     assertTrue(text.contains("SYSTEM_SETTINGS"));
     assertTrue(text.contains("SDN_APPLY_FAILED"));
     assertTrue(text.contains("VLAN_EXHAUSTED"));
-    assertTrue(text.contains("EDGE_OUTAGE"));
+    assertTrue(text.contains(NetworkQueueCommands.EDGE_STATE_RECONCILE));
+    assertTrue(text.contains("UNAVAILABLE"));
+    assertTrue(text.contains("has no active edge node"));
     assertTrue(text.contains("FIREWALL_DRIFT"));
     assertTrue(text.contains("UNOWNED_COLLISION"));
-    assertTrue(text.contains("ipvsadm -C"));
     assertTrue(text.contains("nft flush ruleset"));
   }
 

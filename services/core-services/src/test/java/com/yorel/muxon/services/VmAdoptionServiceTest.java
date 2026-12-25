@@ -34,6 +34,7 @@ import static org.mockito.Mockito.when;
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.AdoptedVm;
 import com.yorel.muxon.api.model.DiskSpec;
+import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.OsSpec;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.api.model.UnmanagedVm;
@@ -57,6 +58,7 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.proxmox.ProxmoxApiException;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory;
+import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.Disk;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.ListedVm;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmInventory.VmDetails;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -196,6 +198,12 @@ class VmAdoptionServiceTest {
     assertEquals(
         List.of(1024, 2048),
         spec.getStorage().getDisks().stream().map(DiskSpec::getSizeMb).toList());
+    assertEquals(
+        List.of(3, 1), spec.getStorage().getDisks().stream().map(DiskSpec::getSlot).toList());
+    assertEquals(true, spec.getStorage().getDisks().get(0).getFixed());
+    assertNull(spec.getStorage().getDisks().get(1).getFixed());
+    assertEquals(
+        List.of(0, 2), spec.getNetwork().getNics().stream().map(NicSpec::getSlot).toList());
     assertEquals("fast", spec.getStorage().getVmStorageClass());
     assertEquals(OsSpec.TypeEnum.LINUX, spec.getOs().getType());
     assertEquals(2, spec.getNetwork().getNics().size());
@@ -235,8 +243,7 @@ class VmAdoptionServiceTest {
 
   @Test
   void refusesANameInUse() {
-    when(vms.findByTenantDatacenterGrantIdAndName(grantId, "web"))
-        .thenReturn(Optional.of(vm("web")));
+    when(vms.findNamesInUse(grantId, List.of("web"))).thenReturn(List.of("web"));
 
     assertRefused(IllegalStateException.class);
   }
@@ -373,8 +380,8 @@ class VmAdoptionServiceTest {
         VmPowerState.ON,
         4,
         8192,
-        List.of(1024, 2048),
-        2,
+        List.of(new Disk(3, 1024, true), new Disk(1, 2048, false)),
+        List.of(0, 2),
         "linux",
         List.of("10.0.0.5"),
         "web.lan",

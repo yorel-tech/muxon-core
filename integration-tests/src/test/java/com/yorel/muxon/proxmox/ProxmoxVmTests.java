@@ -176,6 +176,30 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
   }
 
   @Test
+  public void diskAddedToAndRemovedFromARunningVm() {
+    CreatedVm vm = createVm(null, 1);
+    String vmPath = "/tenants/" + tenantId + "/vms/" + vm.id();
+
+    Response added = as(accessToken).body(Map.of("sizeMb", 2048)).post(vmPath + "/disks");
+
+    assertAccepted(added);
+    waitFor("disk added", () -> proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
+    waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
+    assertDisks(vm, 1, 2);
+
+    assertStatusCode(as(accessToken).delete(vmPath + "/disks/1"), 202);
+    waitFor("disk removed", () -> !proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
+    waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
+    assertDisks(vm, 1);
+  }
+
+  private static boolean hasUnfinishedChange(String vmId) {
+    Response vm = VmTestUtil.getVm(vmId);
+    return vm.jsonPath().getList("spec.storage.disks.state").stream().anyMatch(s -> s != null)
+        || vm.jsonPath().get("current_task") != null;
+  }
+
+  @Test
   public void diskGoesOnTheStorageNamedForItsClass() {
     String storage = "its-" + UUID.randomUUID().toString().substring(0, 8);
     proxmox.addDiskStorage(storage);
@@ -270,6 +294,55 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     return id;
   }
 
+  @Test
+  public void resizeSnapshotAndRevert() {
+    CreatedVm vm = createVm(null, 1);
+    assertAccepted(VmTestUtil.stopVm(vm.id()));
+    waitForStatus(vm.id(), "STOPPED");
+    waitUntilIdle(vm.id());
+
+    String path = "/tenants/" + tenantId + "/vms/" + vm.id();
+    assertAccepted(as(accessToken).body(Map.of("name", "before-resize")).post(path + "/snapshots"));
+    waitFor("Snapshot available", () -> "AVAILABLE".equals(snapshotStatus(path)));
+    waitUntilIdle(vm.id());
+
+    assertAccepted(
+        as(accessToken)
+            .body(
+                Map.of(
+                    "cpus",
+                    2,
+                    "memorySizeMb",
+                    768,
+                    "disks",
+                    List.of(Map.of("slot", 0, "sizeMb", 2048))))
+            .post(path + "/resize"));
+    waitFor(
+        "VM resized", () -> VmTestUtil.getVm(vm.id()).jsonPath().getInt("spec.compute.cpus") == 2);
+    JsonNode config = proxmox.config(vm.node(), vm.vmid());
+    assertEquals(2, config.path("cores").asInt());
+    assertEquals(768, config.path("memory").asInt());
+    assertDisks(vm, 2);
+    waitUntilIdle(vm.id());
+
+    String snapshotId =
+        as(accessToken).get(path + "/snapshots").jsonPath().getString("items[0].id");
+    assertAccepted(as(accessToken).post(path + "/snapshots/" + snapshotId + "/revert"));
+    waitFor(
+        "VM reverted", () -> VmTestUtil.getVm(vm.id()).jsonPath().getInt("spec.compute.cpus") == 1);
+    assertEquals(512, proxmox.config(vm.node(), vm.vmid()).path("memory").asInt());
+    assertDisks(vm, 1);
+    waitUntilIdle(vm.id());
+
+    assertAccepted(as(accessToken).delete(path + "/snapshots/" + snapshotId));
+    waitFor("Snapshot deleted", () -> snapshotStatus(path) == null);
+    waitUntilIdle(vm.id());
+  }
+
+  private static String snapshotStatus(String vmPath) {
+    return as(accessToken).get(vmPath + "/snapshots").jsonPath().getString("items[0].status");
+  }
+
   private record CreatedVm(String id, String vmid, String node) {}
 
   /** Creates a VM with disks of these sizes and waits until it runs. */
@@ -298,6 +371,10 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     createdVms.add(id);
 
     waitForStatus(id, "ACTIVE");
+    // The VM is ACTIVE a moment before its create job ends, and takes no change until then.
+    waitFor(
+        "VM " + id + " has no job left",
+        () -> VmTestUtil.getVm(id).jsonPath().get("current_task") == null);
     String vmid = VmTestUtil.getVm(id).jsonPath().getString("external_id");
     assertNotNull(vmid, "Muxon knows the VM's Proxmox ID");
     String node = proxmox.nodeOf(vmid);
@@ -454,6 +531,16 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
           assertFalse("ERROR".equals(current), () -> "VM failed. Its jobs: " + jobErrors());
           return status.equals(current);
         });
+  }
+
+  /**
+   * A VM shows its new state before the job that changed it has ended, and takes no other change
+   * until then.
+   */
+  private static void waitUntilIdle(String vmId) {
+    waitFor(
+        "VM " + vmId + " idle",
+        () -> VmTestUtil.getVm(vmId).jsonPath().get("current_task") == null);
   }
 
   private static String jobErrors() {

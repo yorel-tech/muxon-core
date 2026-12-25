@@ -64,7 +64,7 @@ class EdgeNamespaceTest {
 
   @Test
   void overlappingCidrsStayIsolated() throws Exception {
-    assumeTrue(commandExists("ip") && userNamespacesAllowed());
+    assumeTrue(EdgeNorthSouthTest.vrfAllowed());
     UUID leftVpc = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
     UUID rightVpc = UUID.fromString("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
     UUID leftSubnet = UUID.fromString("11111111-1111-1111-1111-111111111111");

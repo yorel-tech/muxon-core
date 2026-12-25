@@ -391,7 +391,7 @@ phase_render_templates() {
 
 phase_render_env() {
   # Compose loads compose/.env by itself, so later docker compose commands see the same settings.
-  local image_prefix keycloak_image compose_profiles="" console_ws_url
+  local image_prefix keycloak_image metrics_token compose_profiles="" console_ws_url
   mkdir -p "$CERTS_DIR"
   if [[ -n "$TLS_CERT" ]]; then
     install -m 0644 "$TLS_CERT" "$CERTS_DIR/tls.crt"
@@ -404,8 +404,9 @@ phase_render_env() {
   console_ws_url="wss://${PUBLIC_URL#https://}/ws/console"
   image_prefix="${MUXON_IMAGE_PREFIX:-$(previous_setting MUXON_IMAGE_PREFIX)}"
   keycloak_image="${KEYCLOAK_IMAGE:-$(previous_setting KEYCLOAK_IMAGE)}"
+  metrics_token="${MUXON_METRICS_TOKEN:-$(previous_setting MUXON_METRICS_TOKEN)}"
   cat >"$ENV_FILE" <<EOF
-# Written by ./install.sh. Holds no secrets.
+# Written by ./install.sh.
 COMPOSE_PROFILES=${compose_profiles}
 MUXON_VERSION=${MUXON_VERSION}
 MUXON_PUBLIC_HOST=${PUBLIC_HOST}
@@ -418,6 +419,10 @@ MUXON_TLS=${TLS_MODE}
 EOF
   [[ -z "$image_prefix" ]] || echo "MUXON_IMAGE_PREFIX=${image_prefix}" >>"$ENV_FILE"
   [[ -z "$keycloak_image" ]] || echo "KEYCLOAK_IMAGE=${keycloak_image}" >>"$ENV_FILE"
+  if [[ -n "$metrics_token" ]]; then
+    echo "MUXON_METRICS_TOKEN=${metrics_token}" >>"$ENV_FILE"
+    chmod 0600 "$ENV_FILE"
+  fi
   info "Wrote $ENV_FILE"
 }
 
@@ -495,4 +500,7 @@ main() {
   print_first_login
 }
 
-main "$@"
+# muxon.sh sources this file for its helpers.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi

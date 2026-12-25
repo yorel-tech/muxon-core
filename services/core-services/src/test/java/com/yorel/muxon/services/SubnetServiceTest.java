@@ -18,7 +18,9 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
@@ -52,6 +54,7 @@ import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -101,7 +104,11 @@ class SubnetServiceTest {
     SubnetRbacRepository rbacRepository =
         proxy(SubnetRbacRepository.class, Map.of("save", args -> args[0]));
     VmRepository vmRepository =
-        proxy(VmRepository.class, Map.of("existsBySubnetId", args -> vmsAttached));
+        proxy(
+            VmRepository.class,
+            Map.of(
+                "existsBySubnetIdAndStatusNot",
+                args -> vmsAttached && args[1] == VmStatus.DELETED));
     FabricNetworksService fabrics =
         new FabricNetworksService() {
           @Override
@@ -139,7 +146,9 @@ class SubnetServiceTest {
     inject("subnetRbacRepository", rbacRepository);
     inject("vmRepository", vmRepository);
     inject("fabricNetworksService", fabrics);
-    inject("commandQueue", commandQueue);
+    inject(
+        "commandSender",
+        new AfterCommitCommandSender(commandQueue, mock(PlatformTransactionManager.class)));
   }
 
   @AfterEach

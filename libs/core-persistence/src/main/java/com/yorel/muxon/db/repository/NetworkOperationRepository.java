@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.NetworkOperationEntity;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
@@ -30,4 +31,7 @@ public interface NetworkOperationRepository extends JpaRepository<NetworkOperati
   List<NetworkOperationEntity> findByStatusOrderByUpdatedAtDesc(String status);
 
   List<NetworkOperationEntity> findTop100ByOrderByUpdatedAtDesc();
+
+  Optional<NetworkOperationEntity> findFirstByResourceTypeAndResourceIdOrderByCreatedAtDesc(
+      String resourceType, UUID resourceId);
 }

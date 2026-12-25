@@ -55,7 +55,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -172,11 +171,11 @@ public class VmAdoptionService {
       throw new IllegalStateException(blocked);
     }
     String name = nameFor(request, found);
-    if (vmRepository.findByTenantDatacenterGrantIdAndName(grant.getId(), name).isPresent()) {
+    if (!vmRepository.findNamesInUse(grant.getId(), List.of(name)).isEmpty()) {
       throw new IllegalStateException(
           "The tenant already has a VM named "
               + name
-              + " in this datacenter, or had one that was deleted. Choose another name.");
+              + " in this datacenter. Choose another name.");
     }
 
     VmSpec spec = specOf(found, request.getStorageClass());
@@ -293,16 +292,25 @@ public class VmAdoptionService {
             .storage(
                 new StorageSpec()
                     .disks(
-                        found.diskSizesMb().stream()
-                            .map(size -> new DiskSpec().sizeMb(size))
+                        found.disks().stream()
+                            .map(
+                                disk ->
+                                    new DiskSpec()
+                                        .sizeMb(disk.sizeMb())
+                                        .slot(disk.slot())
+                                        .fixed(disk.fixed() ? true : null))
                             .toList())
                     .vmStorageClass(
                         storageClass == null || storageClass.isBlank() ? null : storageClass))
             .network(
                 new NetworkSpec()
                     .nics(
-                        IntStream.range(0, found.networkCards())
-                            .mapToObj(i -> new NicSpec().isPrimary(i == 0))
+                        found.nicSlots().stream()
+                            .map(
+                                slot ->
+                                    new NicSpec()
+                                        .slot(slot)
+                                        .isPrimary(slot.equals(found.nicSlots().getFirst())))
                             .toList()));
     if (found.osType() != null) {
       spec.setOs(new OsSpec().type(OsSpec.TypeEnum.fromValue(found.osType())));

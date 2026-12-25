@@ -23,6 +23,7 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.repository.IpamPrefixDelegationRepository;
 import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.db.repository.VmRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.UUID;
@@ -39,6 +40,8 @@ public class IpamPrefixDelegationService {
 
   @Autowired private StackRepository stackRepository;
 
+  @Autowired private VmRepository vmRepository;
+
   @Autowired private RouteTablesService routeTablesService;
 
   public List<IpamPrefixDelegationEntity> listBySubnet(UUID subnetId) {
@@ -53,10 +56,15 @@ public class IpamPrefixDelegationService {
             .findById(subnetId)
             .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
 
+    UUID tenantId = subnet.getVpc().getTenant().getId();
     StackEntity stack =
         stackRepository
             .findById(stackId)
+            .filter(found -> found.getTenantDatacenterGrant().getTenant().getId().equals(tenantId))
             .orElseThrow(() -> new EntityNotFoundException("Stack not found: " + stackId));
+    if (vmRepository.findByIdAndTenantId(nodeVmId, tenantId).isEmpty()) {
+      throw new EntityNotFoundException("VM not found: " + nodeVmId);
+    }
 
     // Validate delegatedCidr is within subnet CIDR
     if (!isCidrContainedIn(delegatedCidr, subnet.getCidr())) {
@@ -105,7 +113,7 @@ public class IpamPrefixDelegationService {
                     entity.getNodeVmId().equals(e.getTargetId())
                         && entity.getDelegatedCidr().equals(e.getDestinationCidr()))
             .findFirst()
-            .ifPresent(e -> routeTablesService.deleteEntry(e.getId()));
+            .ifPresent(e -> routeTablesService.deleteEntry(e.getRouteTable().getId(), e.getId()));
       } catch (Exception ignored) {
       }
     }
