@@ -124,6 +124,21 @@ public class TenantQuotaService {
     }
   }
 
+  /**
+   * Checks that another disk fits within the grant's storage limits. Locks the grant row like
+   * {@link #checkVmFits}, so the caller must record the disk in the same transaction.
+   *
+   * @param storageClass the class the disk will use, or null
+   * @throws QuotaExceededException if a storage limit would be exceeded
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkDiskFits(UUID grantId, long sizeMb, String storageClass) {
+    check(
+        grantId,
+        lockGrant(grantId),
+        new Usage(0, 0, 0, sizeMb, storageClass == null ? Map.of() : Map.of(storageClass, sizeMb)));
+  }
+
   /** Holds the grant's limits until the caller's transaction ends, so that changes take turns. */
   @Transactional(propagation = Propagation.MANDATORY)
   public TenantDatacenterGrantEntity lockGrant(UUID grantId) {
