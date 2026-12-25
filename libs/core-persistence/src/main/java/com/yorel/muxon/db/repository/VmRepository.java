@@ -145,7 +145,7 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   // Statuses are parameters because Hibernate casts enum literals to a type named after the Java
   // class (VmStatus), which does not match the vm_status type in the schema.
   @Query(
-      "SELECT v.spec FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+      "SELECT COALESCE(v.reservedSpec, v.spec) FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
           + "AND v.status <> :deleted AND NOT (v.status = :error AND v.externalId IS NULL)")
   List<String> findSpecsCountedAgainstGrant(
       @Param("grantId") UUID grantId,
