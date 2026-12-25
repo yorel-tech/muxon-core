@@ -8,6 +8,7 @@ repositories {
 
 dependencies {
     testImplementation(project(":libs:core-api"))
+    testImplementation(project(":libs:core-commons"))
     testImplementation(project(":libs:core-persistence"))
     testImplementation(project(":libs:core-proto"))
     testImplementation(project(":libs:core-worker"))

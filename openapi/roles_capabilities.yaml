@@ -2,7 +2,7 @@ openapi: 3.0.3
 info:
   title: Roles & Capabilities API
   version: "1.0.0"
-  description: "Read-only OSS roles from RoleRegistry and per-user capabilities derived from role→action mapping."
+  description: "Built-in and custom roles, and per-user capabilities derived from role→action mapping."
 
 security:
   - bearerAuth: []
@@ -29,6 +29,47 @@ components:
         immutable:
           type: boolean
           example: true
+          description: True for built-in roles.
+        permissions:
+          type: array
+          items: { type: string }
+          description: The role's actions that are available in this deployment.
+
+    RoleCreate:
+      type: object
+      required: [name, scopeType, permissions]
+      properties:
+        name: { type: string, maxLength: 64 }
+        description: { type: string }
+        scopeType: { type: string, description: "system | tenant_global" }
+        permissions:
+          type: array
+          items: { type: string }
+
+    RoleUpdate:
+      type: object
+      description: A part that is left out stays as it is. The name and scope cannot be changed.
+      properties:
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+
+    PermissionInfo:
+      type: object
+      properties:
+        action: { type: string, example: "vm:read" }
+        description: { type: string }
+        scope: { type: string, description: "system | tenant | tenant_global" }
+
+    PermissionList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PermissionInfo"
+        total: { type: integer }
 
     RoleList:
       type: object
@@ -212,6 +253,99 @@ paths:
         '401':
           $ref: './commons.yaml#/components/responses/Unauthorized'
 
+    post:
+      operationId: createRole
+      tags: [Roles]
+      summary: Create a custom role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleCreate"
+      responses:
+        '401':
+          description: Not signed in
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        '409':
+          description: The name is already in use
+        '422':
+          description: A permission is unknown or does not fit the scope
+
+  /roles/{roleId}:
+    parameters:
+      - name: roleId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getRole
+      tags: [Roles]
+      summary: Get a role
+      responses:
+        '401':
+          description: Not signed in
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        '404':
+          description: No such role
+    put:
+      operationId: updateRole
+      tags: [Roles]
+      summary: Change a custom role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoleUpdate"
+      responses:
+        '401':
+          description: Not signed in
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Role"
+        '409':
+          description: Built-in roles cannot be changed
+    delete:
+      operationId: deleteRole
+      tags: [Roles]
+      summary: Delete a custom role that nobody holds
+      responses:
+        '401':
+          description: Not signed in
+        '204':
+          description: Deleted
+        '409':
+          description: Built-in role, or a user still holds the role
+
+  /permissions:
+    get:
+      operationId: listPermissions
+      tags: [Roles]
+      summary: List the actions a role can hold
+      responses:
+        '401':
+          description: Not signed in
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PermissionList"
+
   /tenants/{tenantId}/roles:
     parameters:
       - name: tenantId
@@ -223,7 +357,7 @@ paths:
     get:
       operationId: listTenantRoles
       tags: [Roles]
-      summary: List roles visible to tenant (from RoleRegistry)
+      summary: List the built-in roles and the custom tenant roles
       responses:
         '200':
           description: OK

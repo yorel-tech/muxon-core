@@ -85,6 +85,19 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   /** Whether a VM with another status is attached to the subnet (subnet delete guard). */
   boolean existsBySubnetIdAndStatusNot(UUID subnetId, VmStatus status);
 
+  /** Which of the names a VM of the grant has. A deleted VM no longer holds its name. */
+  default List<String> findNamesInUse(UUID grantId, Collection<String> names) {
+    return findNamesInAndStatusNot(grantId, names, VmStatus.DELETED);
+  }
+
+  @Query(
+      "SELECT v.name FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+          + "AND v.name IN :names AND v.status <> :status ORDER BY v.name")
+  List<String> findNamesInAndStatusNot(
+      @Param("grantId") UUID grantId,
+      @Param("names") Collection<String> names,
+      @Param("status") VmStatus status);
+
   /**
    * Names of the VMs on these providers that have one of the ISOs in a drive, as an attached ISO or
    * as the install ISO. VMs that are deleted or were never created on the provider do not count.

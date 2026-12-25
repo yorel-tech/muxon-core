@@ -16,11 +16,14 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.ContentItemEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface ContentItemRepository extends JpaRepository<ContentItemEntity, UUID> {
   List<ContentItemEntity> findByLibraryId(UUID libraryId);
@@ -29,6 +32,14 @@ public interface ContentItemRepository extends JpaRepository<ContentItemEntity, 
 
   Page<ContentItemEntity> findByLibraryIdAndContentType(
       UUID libraryId, String contentType, Pageable pageable);
+
+  /** VM templates with this name in the libraries of the given tenants. */
+  @Query(
+      "SELECT i FROM ContentItemEntity i, ContentLibraryEntity l "
+          + "WHERE i.libraryId = l.id AND l.tenantId IN :tenantIds "
+          + "AND LOWER(i.contentType) = 'vm_template' AND i.name = :name")
+  List<ContentItemEntity> findTemplatesByName(
+      @Param("tenantIds") Collection<UUID> tenantIds, @Param("name") String name);
 
   Page<ContentItemEntity> findByContentType(String contentType, Pageable pageable);
 }

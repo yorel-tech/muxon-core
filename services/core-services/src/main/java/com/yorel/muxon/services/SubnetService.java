@@ -70,8 +70,9 @@ public class SubnetService {
     return subnetRepository.findByVpcId(vpcId);
   }
 
-  public List<SubnetEntity> listByVpcForStack(UUID vpcId, UUID stackId) {
-    List<UUID> authorizedSubnetIds = subnetRbacRepository.findAuthorizedSubnetIds(stackId, vpcId);
+  public List<SubnetEntity> listByVpcForStack(UUID tenantId, UUID vpcId, UUID stackId) {
+    List<UUID> authorizedSubnetIds =
+        subnetRbacRepository.findAuthorizedSubnetIds(List.of(stackId, tenantId), vpcId);
     return subnetRepository.findByVpcId(vpcId).stream()
         .filter(s -> authorizedSubnetIds.contains(s.getId()))
         .toList();
