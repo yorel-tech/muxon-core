@@ -33,6 +33,32 @@ jobs:
         # Spotless stays report-only (see step above); exclude it from build's check lifecycle.
         run: ./gradlew build -x test -x :integration-tests:test -x spotlessCheck --no-daemon
 
+  clients:
+    name: clients
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: clients/go.mod
+          cache-dependency-path: clients/go.sum
+      # The provider tests run a real Terraform against a test server.
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - name: Vet
+        run: go vet ./... && go vet -tags=integration ./test/
+      - name: Unit tests
+        run: TF_ACC_TERRAFORM_PATH="$(command -v terraform)" go test ./...
+      - name: Build
+        run: go build ./...
+
   request-enterprise-compatibility:
     name: request-enterprise-compatibility
     needs: core-build
@@ -81,6 +107,7 @@ jobs:
     name: all-checks-passed
     needs:
       - core-build
+      - clients
       - request-enterprise-compatibility
       - fork-enterprise-compatibility-notice
     if: always()
@@ -91,6 +118,10 @@ jobs:
           set -euo pipefail
           if [[ "${{ needs.core-build.result }}" != "success" ]]; then
             echo "core-build failed"
+            exit 1
+          fi
+          if [[ "${{ needs.clients.result }}" != "success" ]]; then
+            echo "clients failed"
             exit 1
           fi
           echo "core-build passed. Merge still requires enterprise-compatibility for trusted PRs."

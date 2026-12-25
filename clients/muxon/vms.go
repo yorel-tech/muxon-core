@@ -1,0 +1,168 @@
+package muxon
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+)
+
+// Disk is a disk of a VM.
+type Disk struct {
+	SizeMb       int64  `json:"sizeMb"`
+	StorageClass string `json:"storageClass,omitempty"`
+}
+
+// NIC is a network card of a VM.
+type NIC struct {
+	IsPrimary        bool     `json:"isPrimary"`
+	SubnetID         string   `json:"subnetId,omitempty"`
+	SecurityGroupIDs []string `json:"securityGroupIds,omitempty"`
+}
+
+// VMSpec is the hardware of a VM.
+type VMSpec struct {
+	Compute *Compute `json:"compute,omitempty"`
+	Storage Storage  `json:"storage"`
+	Network *Network `json:"network,omitempty"`
+}
+
+// Compute is the size of a VM. A zero value is taken from the compute profile or the template.
+type Compute struct {
+	CPUs         int64 `json:"cpus,omitempty"`
+	MemorySizeMb int64 `json:"memorySizeMb,omitempty"`
+}
+
+// Storage is the disks of a VM.
+type Storage struct {
+	Disks []Disk `json:"disks"`
+}
+
+// Network is the network cards of a VM.
+type Network struct {
+	NICs []NIC `json:"nics"`
+}
+
+// VM is a virtual machine. The VM paths use snake_case names.
+type VM struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Description   string   `json:"description,omitempty"`
+	Status        string   `json:"status"`
+	PowerState    string   `json:"power_state,omitempty"`
+	GrantID       string   `json:"tenant_datacenter_grant_id,omitempty"`
+	Datacenter    string   `json:"datacenter_name,omitempty"`
+	ContentItemID string   `json:"content_item_id,omitempty"`
+	IPAddresses   []string `json:"ip_addresses,omitempty"`
+	Spec          *VMSpec  `json:"spec,omitempty"`
+}
+
+// VMCreate asks for a new VM.
+type VMCreate struct {
+	Name             string `json:"name"`
+	Description      string `json:"description,omitempty"`
+	GrantID          string `json:"tenant_datacenter_grant_id"`
+	StackID          string `json:"stackId,omitempty"`
+	ContentItemID    string `json:"content_item_id,omitempty"`
+	ComputeProfileID string `json:"compute_profile_id,omitempty"`
+	Spec             VMSpec `json:"spec"`
+}
+
+// Job is work the server does after it has accepted a request.
+type Job struct {
+	ID           string `json:"id"`
+	Type         string `json:"jobType"`
+	Status       string `json:"status"`
+	EntityName   string `json:"entityName,omitempty"`
+	ErrorMessage string `json:"errorMessage,omitempty"`
+}
+
+func vmPath(tenantID string, more ...string) string {
+	return seg(append([]string{"tenants", tenantID, "vms"}, more...)...)
+}
+
+func (c *Client) ListVMs(ctx context.Context, tenantID string) ([]VM, error) {
+	return list[VM](ctx, c, vmPath(tenantID), nil, "per_page")
+}
+
+func (c *Client) GetVM(ctx context.Context, tenantID, id string) (*VM, error) {
+	var out VM
+	return &out, c.Do(ctx, get, vmPath(tenantID, id), nil, nil, &out)
+}
+
+// CreateVM asks for a VM and returns its ID and the job that builds it.
+func (c *Client) CreateVM(ctx context.Context, tenantID string, req VMCreate) (vmID, jobID string, err error) {
+	var out struct {
+		ID  string `json:"id"`
+		Job *Job   `json:"job"`
+	}
+	if err := c.Do(ctx, post, vmPath(tenantID), nil, req, &out); err != nil {
+		return "", "", err
+	}
+	if out.Job != nil {
+		jobID = out.Job.ID
+	}
+	return out.ID, jobID, nil
+}
+
+// SetVMDescription changes the description of a VM.
+func (c *Client) SetVMDescription(ctx context.Context, tenantID, id, description string) error {
+	return c.Do(ctx, http.MethodPatch, vmPath(tenantID, id), nil, map[string]any{"description": description}, nil)
+}
+
+func (c *Client) vmOperation(ctx context.Context, method, path string) (jobID string, err error) {
+	var out struct {
+		OperationID string `json:"operation_id"`
+	}
+	err = c.Do(ctx, method, path, nil, nil, &out)
+	return out.OperationID, err
+}
+
+// DeleteVM asks for the removal of a VM and returns the job that removes it.
+func (c *Client) DeleteVM(ctx context.Context, tenantID, id string) (string, error) {
+	return c.vmOperation(ctx, http.MethodDelete, vmPath(tenantID, id))
+}
+
+// VMActions are the power operations of VMAction.
+var VMActions = []string{"start", "stop", "restart", "suspend", "resume"}
+
+// VMAction runs a power operation and returns its job.
+func (c *Client) VMAction(ctx context.Context, tenantID, id, action string) (string, error) {
+	return c.vmOperation(ctx, post, vmPath(tenantID, id, action))
+}
+
+func (c *Client) ListJobs(ctx context.Context, tenantID, entityID string) ([]Job, error) {
+	q := url.Values{}
+	if entityID != "" {
+		q.Set("entityId", entityID)
+	}
+	var out struct {
+		Jobs []Job `json:"jobs"`
+	}
+	return out.Jobs, c.Do(ctx, get, seg("tenants", tenantID, "jobs"), q, nil, &out)
+}
+
+func (c *Client) GetJob(ctx context.Context, tenantID, id string) (*Job, error) {
+	var out Job
+	return &out, c.Do(ctx, get, seg("tenants", tenantID, "jobs", id), nil, nil, &out)
+}
+
+// WaitForJob returns when the job has finished. A job that did not succeed is an error.
+func (c *Client) WaitForJob(ctx context.Context, tenantID, jobID string) error {
+	if jobID == "" {
+		return nil
+	}
+	return c.poll(ctx, func() (bool, error) {
+		job, err := c.GetJob(ctx, tenantID, jobID)
+		if err != nil {
+			return false, err
+		}
+		switch job.Status {
+		case "COMPLETED":
+			return true, nil
+		case "FAILED", "CANCELLED":
+			return false, fmt.Errorf("job %s (%s) %s: %s", job.ID, job.Type, job.Status, job.ErrorMessage)
+		}
+		return false, nil
+	})
+}
