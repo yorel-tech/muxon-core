@@ -163,26 +163,35 @@ public class VmDayTwoTests extends BaseIntegrationTest {
   private static String createStoppedVm() {
     String vmId = createVm();
     awaitNoJobs(vmId);
+    // The job ends before the event that marks the VM as failed is applied, and that event would
+    // overwrite the status set here.
+    await(
+        "VM " + vmId + " marked as failed",
+        "select count(*) from vms where id = '" + vmId + "' and status <> 'ERROR'");
     environment.sql("update vms set status = 'STOPPED' where id = '" + vmId + "'");
     return vmId;
   }
 
   private static void awaitNoJobs(String vmId) {
+    // The job ends first and the event about the VM follows, so wait for both.
+    await(
+        "The jobs of VM " + vmId + " ended",
+        "select (select count(*) from jobs where target_entity_id = '"
+            + vmId
+            + "' and status in ('PENDING','RUNNING'))"
+            + " + (select count(*) from vms where id = '"
+            + vmId
+            + "' and reserved_spec is not null)"
+            + " + (select count(*) from vm_snapshots where vm_id = '"
+            + vmId
+            + "' and status in ('CREATING','DELETING','REVERTING'))");
+  }
+
+  /** Waits until the query returns 0. */
+  private static void await(String what, String sql) {
     Instant deadline = Instant.now().plus(Duration.ofMinutes(3));
     while (Instant.now().isBefore(deadline)) {
-      // The job ends first and the event about the VM follows, so wait for both.
-      if ("0"
-          .equals(
-              environment.sql(
-                  "select (select count(*) from jobs where target_entity_id = '"
-                      + vmId
-                      + "' and status in ('PENDING','RUNNING'))"
-                      + " + (select count(*) from vms where id = '"
-                      + vmId
-                      + "' and reserved_spec is not null)"
-                      + " + (select count(*) from vm_snapshots where vm_id = '"
-                      + vmId
-                      + "' and status in ('CREATING','DELETING','REVERTING'))"))) {
+      if ("0".equals(environment.sql(sql))) {
         return;
       }
       try {
@@ -192,7 +201,7 @@ public class VmDayTwoTests extends BaseIntegrationTest {
         throw new IllegalStateException(e);
       }
     }
-    fail("The jobs of VM " + vmId + " did not end");
+    fail("Timed out waiting for: " + what);
   }
 
   private static void assertJobStatus(Response operation, String status) {
