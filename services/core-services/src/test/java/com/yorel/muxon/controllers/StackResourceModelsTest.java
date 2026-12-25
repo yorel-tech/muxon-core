@@ -38,10 +38,12 @@ class StackResourceModelsTest {
     stack.setName("app");
     stack.setMetadata(Map.of("team", "a"));
     stack.setTenantDatacenterGrant(grant);
+    stack.setBlueprintId(UUID.randomUUID());
 
     var model = StackResourceModels.toModel(stack);
 
     assertEquals(grant.getId(), model.getTenantDatacenterGrantId());
+    assertEquals(stack.getBlueprintId(), model.getBlueprintId());
     assertEquals("app", model.getName());
     assertEquals("a", model.getMetadata().get("team"));
     assertEquals("ACTIVE", model.getStatus().getValue());
