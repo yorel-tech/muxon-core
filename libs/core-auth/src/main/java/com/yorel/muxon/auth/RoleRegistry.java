@@ -92,6 +92,8 @@ public class RoleRegistry {
 
   private final PermissionRegistry permissionRegistry;
 
+  private CustomRoleSource customRoles = roleName -> Set.of();
+
   /** Uses a registry holding only the core actions. */
   public RoleRegistry() {
     this(PermissionRegistry.coreOnly());
@@ -100,6 +102,12 @@ public class RoleRegistry {
   @org.springframework.beans.factory.annotation.Autowired
   public RoleRegistry(PermissionRegistry permissionRegistry) {
     this.permissionRegistry = Objects.requireNonNull(permissionRegistry);
+  }
+
+  /** Makes the custom roles of this deployment known to {@link #getActionsForRole}. */
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  public void setCustomRoleSource(CustomRoleSource customRoles) {
+    this.customRoles = Objects.requireNonNull(customRoles);
   }
 
   private static Role role(String name, String description, String scopeType) {
@@ -136,7 +144,8 @@ public class RoleRegistry {
 
   /**
    * All available actions of a built-in role, including enterprise and plugin actions for the admin
-   * roles. Returns an empty set for names that are not built-in roles.
+   * roles. A custom role has the available actions it lists. Returns an empty set for unknown
+   * names.
    */
   public Set<String> getActionsForRole(String roleName) {
     if (roleName == null) {
@@ -150,9 +159,13 @@ public class RoleRegistry {
               .map(PermissionDefinition::action)
               .filter(permissionRegistry::isAvailable)
               .collect(Collectors.toUnmodifiableSet());
-      default ->
-          FIXED_PERMISSIONS.getOrDefault(roleName, List.of()).stream()
+      case WORKLOAD_OPERATOR, WORKLOAD_USER ->
+          FIXED_PERMISSIONS.get(roleName).stream()
               .map(Permission::getAction)
+              .collect(Collectors.toUnmodifiableSet());
+      default ->
+          customRoles.actionsOf(roleName).stream()
+              .filter(permissionRegistry::isAvailable)
               .collect(Collectors.toUnmodifiableSet());
     };
   }
