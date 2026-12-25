@@ -31,6 +31,7 @@ import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import com.yorel.muxon.services.leases.LeaseService;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,7 +44,9 @@ class VmRelatedDataServiceTest {
   private final TenantDatacenterGrantRepository grants =
       mock(TenantDatacenterGrantRepository.class);
   private final ContentItemRepository contentItems = mock(ContentItemRepository.class);
-  private final VmRelatedDataService service = new VmRelatedDataService(jobs, grants, contentItems);
+  private final LeaseService leases = mock(LeaseService.class);
+  private final VmRelatedDataService service =
+      new VmRelatedDataService(jobs, grants, contentItems, leases);
 
   private final Vm busy = new Vm();
   private final Vm idle = new Vm();

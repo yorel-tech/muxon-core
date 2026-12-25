@@ -178,7 +178,12 @@ public class BlueprintDeployService {
     UUID datacenterId = grant.getDatacenter().getId();
     StackEntity stack =
         stackService.create(
-            tenantId, datacenterId, request.getStackName(), request.getDescription(), null);
+            tenantId,
+            datacenterId,
+            request.getStackName(),
+            request.getDescription(),
+            null,
+            request.getExpiresAt() == null ? null : request.getExpiresAt().toInstant());
     stack.setBlueprintId(blueprint.getId());
     List<VmCreateRequest> vms =
         rendered.stream().map(vm -> toRequest(tenantId, grant.getId(), stack.getId(), vm)).toList();

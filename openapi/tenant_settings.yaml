@@ -65,6 +65,9 @@ NotificationSettings:
 # Lease settings
 LeaseSettings:
   type: object
+  description: >-
+    Stored only. Nothing acts on these values. Expiry dates are set on VMs and stacks, see leases.yaml, and
+    the Enterprise edition has lease rules per tenant.
   properties:
     runtimeLeaseDays:
       type: integer

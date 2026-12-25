@@ -24,10 +24,14 @@ import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import com.yorel.muxon.services.leases.Lease;
+import com.yorel.muxon.services.leases.LeaseModels;
+import com.yorel.muxon.services.leases.LeaseService;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,7 +43,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * Adds to VMs what other tables know about them: the job in progress, and the names of the
- * datacenter, image and ISOs. One query per table, however many VMs there are.
+ * datacenter, image and ISOs, and the expiry date. One query per table, however many VMs there are.
  */
 @Service
 public class VmRelatedDataService {
@@ -49,14 +53,17 @@ public class VmRelatedDataService {
   private final JobRepository jobRepository;
   private final TenantDatacenterGrantRepository grantRepository;
   private final ContentItemRepository contentItemRepository;
+  private final LeaseService leaseService;
 
   public VmRelatedDataService(
       JobRepository jobRepository,
       TenantDatacenterGrantRepository grantRepository,
-      ContentItemRepository contentItemRepository) {
+      ContentItemRepository contentItemRepository,
+      LeaseService leaseService) {
     this.jobRepository = jobRepository;
     this.grantRepository = grantRepository;
     this.contentItemRepository = contentItemRepository;
+    this.leaseService = leaseService;
   }
 
   public void addTo(List<Vm> vms) {
@@ -66,6 +73,7 @@ public class VmRelatedDataService {
     Map<UUID, JobEntity> tasks = findTasks(vms.stream().map(Vm::getId).toList());
     Map<UUID, String> datacenters = findDatacenterNames(vms);
     Map<UUID, String> contentItems = findContentItemNames(vms);
+    Map<UUID, Lease> leases = findLeases(vms);
 
     for (Vm vm : vms) {
       JobEntity task = tasks.get(vm.getId());
@@ -75,7 +83,15 @@ public class VmRelatedDataService {
       vm.setInstallIsoName(nameOf(vm.getInstallIsoContentItemId(), contentItems));
       vm.setAttachedIsoNames(
           attachedIsoIds(vm).map(contentItems::get).filter(Objects::nonNull).toList());
+      Lease lease = leases.get(vm.getId());
+      vm.setLease(lease == null ? null : LeaseModels.toModel(leaseService.view(lease)));
     }
+  }
+
+  private Map<UUID, Lease> findLeases(List<Vm> vms) {
+    Map<UUID, UUID> stackByVm = new HashMap<>();
+    vms.forEach(vm -> stackByVm.put(vm.getId(), vm.getStackId()));
+    return leaseService.ofVms(stackByVm);
   }
 
   /** The oldest job in progress of each VM, which is the one the worker takes first. */
