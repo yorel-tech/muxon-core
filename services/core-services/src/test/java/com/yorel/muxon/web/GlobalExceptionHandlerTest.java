@@ -30,6 +30,7 @@ import org.mockito.Mockito;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
 
 /** Verifies fabric config validation failures surface as actionable HTTP 422 responses. */
 class GlobalExceptionHandlerTest {
@@ -38,6 +39,24 @@ class GlobalExceptionHandlerTest {
     AuditService audit = mock(AuditService.class);
     Mockito.doNothing().when(audit).logAction(anyString(), any(), any());
     return new GlobalExceptionHandler(audit);
+  }
+
+  @Test
+  void bothKindsOfEntityNotFoundMapTo404() {
+    ExceptionHandlerMethodResolver resolver =
+        new ExceptionHandlerMethodResolver(GlobalExceptionHandler.class);
+    RuntimeException failure = new jakarta.persistence.EntityNotFoundException("Subnet not found");
+
+    assertEquals("handleEntityNotFound", resolver.resolveMethod(failure).getName());
+    assertEquals(
+        "handleEntityNotFound",
+        resolver
+            .resolveMethodByExceptionType(com.yorel.muxon.common.EntityNotFoundException.class)
+            .getName());
+    ResponseEntity<ErrorResponse> response =
+        handler().handleEntityNotFound(failure, mock(WebRequest.class));
+    assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    assertEquals("Subnet not found", response.getBody().getMessage());
   }
 
   @Test
