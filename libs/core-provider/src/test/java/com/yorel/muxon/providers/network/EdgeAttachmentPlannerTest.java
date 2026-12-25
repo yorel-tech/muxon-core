@@ -74,4 +74,32 @@ class EdgeAttachmentPlannerTest {
     assertEquals(2, plan.netIndex());
     assertEquals("virtio,bridge=vmbr0,trunks=120;130,firewall=1", plan.device());
   }
+
+  @Test
+  void changingATrunkKeepsTheMacAddress() {
+    String device = "virtio=BC:24:11:00:00:02,bridge=vmbr0,trunks=120,firewall=1";
+    Request request = new Request("VLAN_TRUNK", "vmbr1", "vmbr0", null, 130, 8, 8);
+    Plan plan = EdgeAttachmentPlanner.plan(request, List.of(new NicSlot(2, device)));
+    assertEquals("virtio=BC:24:11:00:00:02,bridge=vmbr0,trunks=120;130,firewall=1", plan.device());
+    assertEquals("BC:24:11:00:00:02", EdgeAttachmentPlanner.macOf(plan.device()));
+  }
+
+  @Test
+  void detachRemovesOneVlanAndDropsTheNicWithTheLastOne() {
+    NicSlot management = new NicSlot(0, "virtio,bridge=vmbr0,trunks=120");
+    Plan update =
+        EdgeAttachmentPlanner.planDetach(
+            "vmbr0",
+            120,
+            List.of(management, new NicSlot(2, "virtio,bridge=vmbr0,trunks=120;130")));
+    assertEquals("UPDATE", update.action());
+    assertEquals("virtio,bridge=vmbr0,trunks=130", update.device());
+    Plan remove =
+        EdgeAttachmentPlanner.planDetach(
+            "vmbr0", 120, List.of(management, new NicSlot(2, "virtio,bridge=vmbr0,trunks=120")));
+    assertEquals("REMOVE", remove.action());
+    assertEquals(2, remove.netIndex());
+    assertEquals(
+        "NOOP", EdgeAttachmentPlanner.planDetach("vnet1", null, List.of(management)).action());
+  }
 }

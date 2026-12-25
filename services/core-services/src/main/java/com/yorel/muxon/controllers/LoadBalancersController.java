@@ -15,11 +15,16 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.LoadBalancer;
+import com.yorel.muxon.api.model.LoadBalancerListener;
+import com.yorel.muxon.api.model.LoadBalancerListenerCreate;
+import com.yorel.muxon.api.model.LoadBalancerTarget;
+import com.yorel.muxon.api.model.LoadBalancerTargetCreate;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.LoadBalancerEntity;
 import com.yorel.muxon.db.model.LoadBalancerEntity.LbScheme;
 import com.yorel.muxon.services.LoadBalancersService;
+import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -41,14 +46,17 @@ public class LoadBalancersController {
 
   @GetMapping
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<LoadBalancerEntity>> listLoadBalancers(
+  public ResponseEntity<List<LoadBalancer>> listLoadBalancers(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    return ResponseEntity.ok(loadBalancersService.listByVpc(vpcId));
+    return ResponseEntity.ok(
+        loadBalancersService.listByVpc(tenantId, vpcId).stream()
+            .map(EdgeResourceModels::toModel)
+            .toList());
   }
 
   @PostMapping
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<LoadBalancerEntity> createLoadBalancer(
+  public ResponseEntity<LoadBalancer> createLoadBalancer(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
@@ -60,21 +68,106 @@ public class LoadBalancersController {
             ? UUID.fromString((String) body.get("floatingIpId"))
             : null;
     return ResponseEntity.status(201)
-        .body(loadBalancersService.create(vpcId, name, subnetId, scheme, floatingIpId));
+        .body(
+            EdgeResourceModels.toModel(
+                loadBalancersService.create(
+                    tenantId, vpcId, name, subnetId, scheme, floatingIpId)));
   }
 
   @GetMapping("/{loadBalancerId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<LoadBalancerEntity> getLoadBalancer(
+  public ResponseEntity<LoadBalancer> getLoadBalancer(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
-    return ResponseEntity.ok(loadBalancersService.getById(loadBalancerId));
+    return ResponseEntity.ok(
+        EdgeResourceModels.toModel(loadBalancersService.getById(tenantId, vpcId, loadBalancerId)));
   }
 
   @DeleteMapping("/{loadBalancerId}")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteLoadBalancer(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
-    loadBalancersService.delete(loadBalancerId);
+    loadBalancersService.delete(tenantId, vpcId, loadBalancerId);
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/{loadBalancerId}/listeners")
+  @RequiresPermission(Permission.Actions.VPC_READ)
+  public ResponseEntity<List<LoadBalancerListener>> listListeners(
+      @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
+    return ResponseEntity.ok(
+        loadBalancersService.listListeners(tenantId, vpcId, loadBalancerId).stream()
+            .map(EdgeResourceModels::toModel)
+            .toList());
+  }
+
+  @PostMapping("/{loadBalancerId}/listeners")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
+  public ResponseEntity<LoadBalancerListener> createListener(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID vpcId,
+      @PathVariable UUID loadBalancerId,
+      @Valid @RequestBody LoadBalancerListenerCreate body) {
+    return ResponseEntity.status(201)
+        .body(
+            EdgeResourceModels.toModel(
+                loadBalancersService.addListener(
+                    tenantId,
+                    vpcId,
+                    loadBalancerId,
+                    body.getProtocol() == null ? null : body.getProtocol().getValue(),
+                    body.getPort(),
+                    body.getTargetPort())));
+  }
+
+  @DeleteMapping("/{loadBalancerId}/listeners/{listenerId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
+  public ResponseEntity<Void> deleteListener(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID vpcId,
+      @PathVariable UUID loadBalancerId,
+      @PathVariable UUID listenerId) {
+    loadBalancersService.deleteListener(tenantId, vpcId, loadBalancerId, listenerId);
+    return ResponseEntity.noContent().build();
+  }
+
+  @GetMapping("/{loadBalancerId}/targets")
+  @RequiresPermission(Permission.Actions.VPC_READ)
+  public ResponseEntity<List<LoadBalancerTarget>> listTargets(
+      @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID loadBalancerId) {
+    return ResponseEntity.ok(
+        loadBalancersService.listTargets(tenantId, vpcId, loadBalancerId).stream()
+            .map(EdgeResourceModels::toModel)
+            .toList());
+  }
+
+  @PostMapping("/{loadBalancerId}/targets")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
+  public ResponseEntity<LoadBalancerTarget> createTarget(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID vpcId,
+      @PathVariable UUID loadBalancerId,
+      @Valid @RequestBody LoadBalancerTargetCreate body) {
+    return ResponseEntity.status(201)
+        .body(
+            EdgeResourceModels.toModel(
+                loadBalancersService.addTarget(
+                    tenantId,
+                    vpcId,
+                    loadBalancerId,
+                    body.getVmId(),
+                    body.getIpAddress(),
+                    body.getPort(),
+                    body.getWeight() == null ? 1 : body.getWeight())));
+  }
+
+  @DeleteMapping("/{loadBalancerId}/targets/{targetId}")
+  @RequiresPermission(Permission.Actions.NETWORK_EDIT)
+  public ResponseEntity<Void> deleteTarget(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID vpcId,
+      @PathVariable UUID loadBalancerId,
+      @PathVariable UUID targetId) {
+    loadBalancersService.deleteTarget(tenantId, vpcId, loadBalancerId, targetId);
     return ResponseEntity.noContent().build();
   }
 }

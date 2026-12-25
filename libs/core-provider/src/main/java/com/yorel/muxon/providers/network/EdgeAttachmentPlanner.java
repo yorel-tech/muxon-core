@@ -20,6 +20,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Decides whether an edge appliance NIC can be added without exceeding capacity or duplicating an
@@ -45,6 +47,9 @@ public final class EdgeAttachmentPlanner {
       return "REJECT".equals(action);
     }
   }
+
+  private static final Pattern MAC =
+      Pattern.compile("(?:virtio|e1000|vmxnet3|rtl8139)=([0-9A-Fa-f:]{17})");
 
   private EdgeAttachmentPlanner() {}
 
@@ -105,7 +110,7 @@ public final class EdgeAttachmentPlanner {
       List<Integer> updated = new ArrayList<>(trunks);
       updated.add(request.vlan());
       updated.sort(Comparator.naturalOrder());
-      String device = device(request.tenantBridge(), null, updated);
+      String device = withTrunks(slot.device(), updated);
       return new Plan("UPDATE", slot.index(), device, "add vlan to existing trunk");
     }
     return addNic(request, slots, device(request.tenantBridge(), null, List.of(request.vlan())));
@@ -170,6 +175,42 @@ public final class EdgeAttachmentPlanner {
     }
     device.append(",firewall=1");
     return device.toString();
+  }
+
+  /**
+   * Undoes an attachment. {@code REMOVE} drops the NIC; {@code UPDATE} takes one VLAN off a trunk
+   * that still carries others.
+   */
+  public static Plan planDetach(String bridge, Integer vlan, List<NicSlot> existing) {
+    for (NicSlot slot : existing) {
+      if (slot.index() == 0 || !bridge.equals(bridgeOf(slot.device()))) {
+        continue;
+      }
+      List<Integer> trunks = trunksOf(slot.device());
+      if (vlan != null && trunks.contains(vlan)) {
+        List<Integer> updated = new ArrayList<>(trunks);
+        updated.remove(vlan);
+        return updated.isEmpty()
+            ? new Plan("REMOVE", slot.index(), slot.device(), "last VLAN on the trunk")
+            : new Plan("UPDATE", slot.index(), withTrunks(slot.device(), updated), "drop VLAN");
+      }
+      if (trunks.isEmpty() && vlanEquals(vlan, tagOf(slot.device()))) {
+        return new Plan("REMOVE", slot.index(), slot.device(), "drop tenant NIC");
+      }
+    }
+    return new Plan("NOOP", -1, "", "not attached");
+  }
+
+  /** MAC address of an attached NIC, or null while the hypervisor has not assigned one. */
+  public static String macOf(String device) {
+    Matcher matcher = MAC.matcher(device == null ? "" : device);
+    return matcher.find() ? matcher.group(1) : null;
+  }
+
+  /** Changes only the VLAN list. The MAC and the other options stay, so the NIC is not replaced. */
+  private static String withTrunks(String device, List<Integer> trunks) {
+    String list = String.join(";", trunks.stream().map(String::valueOf).toList());
+    return device.replaceFirst("trunks=[0-9;]*", "trunks=" + list);
   }
 
   static String bridgeOf(String device) {

@@ -88,4 +88,22 @@ class ProxmoxNetworkDiscoveryTest {
   void blankNodeRejected() {
     assertThrows(IllegalArgumentException.class, () -> discovery().listNodeNetworks("  "));
   }
+
+  @Test
+  void aFirewallThatWasNeverSwitchedOnIsOff() {
+    server.enqueueGet("/api2/json/cluster/firewall/options", "{\"digest\":\"da39\"}");
+    assertEquals(Boolean.FALSE, discovery().clusterFirewallEnabled());
+  }
+
+  @Test
+  void nodeVnetsKeepTheReasonOfAProblem() {
+    server.enqueueGet(
+        "/api2/json/nodes/pve1/sdn/zones/zone1/content",
+        "[{\"vnet\":\"a\",\"status\":\"available\"},"
+            + "{\"vnet\":\"b\",\"status\":\"error\",\"statusmsg\":\"vnet is not generated\"}]");
+    List<ProxmoxNetworkDiscovery.NodeVnet> vnets = discovery().listNodeVnets("pve1", "zone1");
+    assertTrue(vnets.get(0).available());
+    assertFalse(vnets.get(1).available());
+    assertEquals("vnet is not generated", vnets.get(1).message());
+  }
 }

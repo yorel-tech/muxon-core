@@ -11,6 +11,7 @@ dependencies {
     testImplementation(project(":libs:core-commons"))
     testImplementation(project(":libs:core-persistence"))
     testImplementation(project(":libs:core-proto"))
+    testImplementation(project(":libs:core-worker"))
     testImplementation(project(":services:core-services"))
     testImplementation(project(":services:auth-api"))
     testImplementation(project(":providers:proxmox"))

@@ -15,6 +15,7 @@ Sources: `libs/core-provider/.../providers/network/`, OpenSpec change `implement
 | `NetworkProviderException` + `ProviderErrorCategory` | `network/NetworkProvider*.java` | Stable category (`INVALID_CONFIGURATION`, `CONFLICT`, `PERMISSION_DENIED`, `PROVIDER_TASK_FAILED`, `TIMEOUT_UNKNOWN`, `UNAVAILABLE`, `UNSUPPORTED`) + retryability + provider task id |
 | `EdgeNetworkProvider` | `network/EdgeNetworkProvider.java` | Desired-state replace semantics per VPC generation (`applyDesiredState`, `observeGeneration`, `rollbackToPrevious`) |
 | `EdgeDesiredState` | `network/EdgeDesiredState.java` | Routes, floating IPs, NAT gateways, DHCP subnets, L4 load balancers; `withDigest()` for byte-stable generations |
+| `EdgeAgentNetworkProvider` | `libs/core-edge` | The implementation: calls the edge agent over mTLS |
 | `EdgeApplyResult` | `network/EdgeApplyResult.java` | Applied generation + changed flag |
 | Factories + `TenantAwareNetworkProviderRegistry` | `network/*Factory.java`, `network/TenantAwareNetworkProviderRegistry.java` | UUID-keyed instances, 5-minute TTL (`CACHE_TTL_MS = 300_000`) |
 

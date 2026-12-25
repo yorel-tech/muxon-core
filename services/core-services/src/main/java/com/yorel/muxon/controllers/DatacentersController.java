@@ -50,6 +50,7 @@ import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -280,7 +281,7 @@ public class DatacentersController implements DatacentersApi {
             create.getName(),
             create.getHost(),
             NetworkEdgeNodeEntity.NetworkEdgeNodeType.valueOf(create.getType().name()),
-            null);
+            toCapabilitiesJson(create.getCapabilities()));
     return ResponseEntity.status(201).body(toNetworkEdgeNode(entity));
   }
 
@@ -299,7 +300,12 @@ public class DatacentersController implements DatacentersApi {
             ? NetworkEdgeNodeEntity.NetworkEdgeNodeType.valueOf(create.getType().name())
             : null;
     NetworkEdgeNodeEntity entity =
-        edgeNodesService.update(nodeId, create.getName(), create.getHost(), type, null);
+        edgeNodesService.update(
+            nodeId,
+            create.getName(),
+            create.getHost(),
+            type,
+            toCapabilitiesJson(create.getCapabilities()));
     return ResponseEntity.ok(toNetworkEdgeNode(entity));
   }
 
@@ -382,6 +388,18 @@ public class DatacentersController implements DatacentersApi {
     return api;
   }
 
+  /** An empty object means that the caller sent none, because the generated model starts empty. */
+  static String toCapabilitiesJson(Map<String, Object> capabilities) {
+    return capabilities == null || capabilities.isEmpty()
+        ? null
+        : CONFIG_MAPPER.writeValueAsString(capabilities);
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> fromCapabilitiesJson(String json) {
+    return json == null ? null : CONFIG_MAPPER.readValue(json, Map.class);
+  }
+
   private NetworkEdgeNode toNetworkEdgeNode(NetworkEdgeNodeEntity entity) {
     NetworkEdgeNode api = new NetworkEdgeNode();
     api.setId(entity.getId());
@@ -396,6 +414,7 @@ public class DatacentersController implements DatacentersApi {
     if (entity.getStatus() != null) {
       api.setStatus(NetworkEdgeNodeStatus.fromValue(entity.getStatus().name()));
     }
+    api.setCapabilities(fromCapabilitiesJson(entity.getCapabilities()));
     api.setCreatedAt(toOffset(entity.getCreatedAt()));
     api.setUpdatedAt(toOffset(entity.getUpdatedAt()));
     return api;

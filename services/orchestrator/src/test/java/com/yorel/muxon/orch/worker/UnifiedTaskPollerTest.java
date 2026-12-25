@@ -94,6 +94,12 @@ class UnifiedTaskPollerTest {
   }
 
   @Test
+  void edgeCommandsOfVpcsAreClaimed() {
+    poller.pollAllQueues();
+    verify(queue).pollCommands(eq(EntityType.VPC), anyInt());
+  }
+
+  @Test
   void aCleanupWaitsForTheUploadBeforeIt() {
     CommandMessage cleanup = command(ProviderQueueCommands.CONTENT_DATACENTER_CLEANUP);
     when(queue.pollCommands(eq(EntityType.PROVIDER), anyInt()))

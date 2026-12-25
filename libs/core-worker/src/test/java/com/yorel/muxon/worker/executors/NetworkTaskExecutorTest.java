@@ -210,6 +210,11 @@ class NetworkTaskExecutorTest {
           }
 
           @Override
+          public CompletableFuture<Void> deleteUnfinishedSegment(SubnetSpec spec) {
+            return deleteBehavior.get().apply("unfinished " + spec.subnetId());
+          }
+
+          @Override
           public CompletableFuture<ResolvedNicAttachment> resolveNicAttachment(
               NicAttachmentRef ref) {
             throw new UnsupportedOperationException("not needed here");
@@ -328,6 +333,27 @@ class NetworkTaskExecutorTest {
   }
 
   @Test
+  void aSubnetWithoutFabricOrProviderEndsInErrorWithAReason() {
+    SubnetEntity noFabric = subnet(SubnetStatus.PENDING, null);
+    noFabric.setFabricNetwork(null);
+    SubnetEntity noProvider = subnet(SubnetStatus.PENDING, null);
+    noProvider.setFabricNetwork(new FabricNetworkEntity());
+
+    for (SubnetEntity subnet : List.of(noFabric, noProvider)) {
+      CommandMessage cmd = command(NetworkQueueCommands.SUBNET_PROVISION, subnet.getId(), 1);
+
+      executor.execute(cmd);
+
+      assertEquals(SubnetStatus.ERROR, subnets.get(subnet.getId()).getStatus());
+      NetworkOperationEntity op = operations.get(operations.size() - 1);
+      assertEquals("FAILED", op.getStatus());
+      assertEquals("INVALID_CONFIGURATION", op.getErrorCategory());
+      assertEquals(failed.get(cmd.id()), op.getErrorMessage());
+    }
+    assertEquals(2, operations.size());
+  }
+
+  @Test
   void provisionRetryableFailureReenqueuesAndStaysPending() {
     createBehavior.set(
         spec ->
@@ -378,8 +404,31 @@ class NetworkTaskExecutorTest {
   }
 
   @Test
-  void deleteWithoutHandleSkipsProviderCall() {
+  void deleteWithoutHandleRemovesWhatTheFailedCreateLeftBehind() {
     SubnetEntity subnet = subnet(SubnetStatus.DELETING, null);
+    List<String> calls = new ArrayList<>();
+    deleteBehavior.set(
+        handle -> {
+          calls.add(handle);
+          return CompletableFuture.failedFuture(
+              new ProxmoxApiException(ProxmoxApiException.Kind.SERVER_ERROR, 503, "boom"));
+        });
+
+    executor.execute(command(NetworkQueueCommands.SUBNET_DELETE, subnet.getId(), 1));
+
+    assertEquals(List.of("unfinished " + subnet.getId()), calls);
+    assertEquals(1, sent.size(), "the cleanup is tried again");
+    assertTrue(entityEvents.isEmpty(), "the subnet is kept until the cleanup worked");
+
+    deleteBehavior.set(handle -> CompletableFuture.completedFuture(null));
+    executor.execute(command(NetworkQueueCommands.SUBNET_DELETE, subnet.getId(), 2));
+    assertEquals(EntityEventTypes.SUBNET_DELETED, lastEntityEvent().eventType());
+  }
+
+  @Test
+  void deleteWithoutHandleOrProviderSkipsProviderCall() {
+    SubnetEntity subnet = subnet(SubnetStatus.DELETING, null);
+    subnet.setFabricNetwork(null);
     final boolean[] called = {false};
     deleteBehavior.set(
         handle -> {

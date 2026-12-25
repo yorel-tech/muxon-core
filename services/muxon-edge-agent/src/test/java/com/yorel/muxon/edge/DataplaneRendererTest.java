@@ -68,8 +68,11 @@ class DataplaneRendererTest {
     String leftIface = EdgeNames.iface(left.subnets().get(0).subnetId());
     String rightIface = EdgeNames.iface(right.subnets().get(0).subnetId());
     assertTrue(
-        script.contains("iifname \"" + leftIface + "\" oifname \"" + rightIface + "\" drop"));
-    assertTrue(script.contains("flush chain inet muxon forward"));
+        script.contains(
+            "oifname { \"" + leftIface + "\" } ct mark != " + EdgeNames.tableId(left.vpcId())));
+    assertTrue(
+        script.contains(
+            "oifname { \"" + rightIface + "\" } ct mark != " + EdgeNames.tableId(right.vpcId())));
     assertFalse(script.contains("flush ruleset"));
     assertEquals(script, NftablesRenderer.render(List.of(left, right)));
   }

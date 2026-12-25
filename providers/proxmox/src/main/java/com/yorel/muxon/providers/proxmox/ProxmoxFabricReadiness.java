@@ -39,6 +39,8 @@ import java.util.Set;
  */
 public final class ProxmoxFabricReadiness {
 
+  private static final int DEFAULT_MTU = 1500;
+
   /** VXLAN encapsulation overhead, mirroring the fabric-config codec. */
   public static final int VXLAN_OVERHEAD_BYTES = 50;
 
@@ -228,16 +230,7 @@ public final class ProxmoxFabricReadiness {
       if (!"vxlan".equals(sdn.zoneType())) {
         return true;
       }
-      Integer observedMtu = underlayMtu(networks, bridge);
-      if (observedMtu == null) {
-        errors.add(
-            "node '"
-                + node.name()
-                + "': cannot determine MTU for underlay bridge '"
-                + sdn.underlayBridge()
-                + "'; set explicit interface MTUs before using VXLAN");
-        return false;
-      }
+      int observedMtu = underlayMtu(networks, bridge);
       int requiredUnderlay = sdn.mtu() != null ? sdn.mtu() : MIN_TENANT_MTU + VXLAN_OVERHEAD_BYTES;
       if (observedMtu < requiredUnderlay) {
         errors.add(
@@ -314,16 +307,7 @@ public final class ProxmoxFabricReadiness {
         return false;
       }
       if (vlan.mtu() != null) {
-        Integer observed = bridge.mtu();
-        if (observed == null) {
-          errors.add(
-              "node '"
-                  + node.name()
-                  + "': cannot determine MTU for fabric bridge '"
-                  + vlan.bridge()
-                  + "'; set an explicit MTU before activating bridge/VLAN subnets");
-          return false;
-        }
+        int observed = bridge.mtu() == null ? DEFAULT_MTU : bridge.mtu();
         if (observed < vlan.mtu()) {
           errors.add(
               "node '"
@@ -375,7 +359,14 @@ public final class ProxmoxFabricReadiness {
     private void checkAddressService() {
       String service = config.addressService();
       if (sdnMode) {
+        String zoneType = ((FabricNetworkConfig.Sdn) config).zoneType();
         if ("PROXMOX_DHCP".equals(service)) {
+          if (!"simple".equals(zoneType)) {
+            errors.add(
+                "Proxmox serves DHCP only in simple SDN zones, not in "
+                    + zoneType
+                    + " zones; use EXTERNAL or NONE");
+          }
           return;
         }
         if ("EDGE_DHCP".equals(service)) {
@@ -450,7 +441,8 @@ public final class ProxmoxFabricReadiness {
       return null;
     }
 
-    private Integer underlayMtu(List<ProxmoxNodeNetwork> networks, ProxmoxNodeNetwork bridge) {
+    /** Proxmox reports an MTU only when it is configured. Otherwise Linux uses 1500. */
+    private int underlayMtu(List<ProxmoxNodeNetwork> networks, ProxmoxNodeNetwork bridge) {
       Integer mtu = bridge.mtu();
       Map<String, ProxmoxNodeNetwork> byName = new HashMap<>();
       networks.forEach(
@@ -467,22 +459,7 @@ public final class ProxmoxFabricReadiness {
           mtu = mtu == null ? carrierIface.mtu() : Math.min(mtu, carrierIface.mtu());
         }
       }
-      if (mtu == null && !carriers.isEmpty()) {
-        return null;
-      }
-      if (mtu == null) {
-        Integer minPhysical = null;
-        for (ProxmoxNodeNetwork network : networks) {
-          if ((network.isPhysical() || network.isBond())
-              && network.active()
-              && network.mtu() != null) {
-            minPhysical =
-                minPhysical == null ? network.mtu() : Math.min(minPhysical, network.mtu());
-          }
-        }
-        mtu = minPhysical;
-      }
-      return mtu;
+      return mtu == null ? DEFAULT_MTU : mtu;
     }
   }
 }

@@ -28,6 +28,7 @@ public record EdgeVpcSnapshot(
     long generation,
     String advertisementMode,
     String upstreamNextHop,
+    String upstreamOnLinkCidr,
     List<SubnetNic> subnets,
     List<RouteEntry> routes,
     List<NatGateway> natGateways,
@@ -42,6 +43,34 @@ public record EdgeVpcSnapshot(
     floatingIps = floatingIps == null ? List.of() : List.copyOf(floatingIps);
     addressServices = addressServices == null ? List.of() : List.copyOf(addressServices);
     loadBalancers = loadBalancers == null ? List.of() : List.copyOf(loadBalancers);
+  }
+
+  /** A snapshot for an uplink whose own network is not known. */
+  public EdgeVpcSnapshot(
+      UUID vpcId,
+      UUID edgeNodeId,
+      long generation,
+      String advertisementMode,
+      String upstreamNextHop,
+      List<SubnetNic> subnets,
+      List<RouteEntry> routes,
+      List<NatGateway> natGateways,
+      List<FloatingAssociation> floatingIps,
+      List<AddressService> addressServices,
+      List<EdgeDesiredState.EdgeLoadBalancer> loadBalancers) {
+    this(
+        vpcId,
+        edgeNodeId,
+        generation,
+        advertisementMode,
+        upstreamNextHop,
+        null,
+        subnets,
+        routes,
+        natGateways,
+        floatingIps,
+        addressServices,
+        loadBalancers);
   }
 
   public record SubnetNic(

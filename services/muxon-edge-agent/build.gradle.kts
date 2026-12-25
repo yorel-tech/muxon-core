@@ -9,6 +9,7 @@ application {
 
 dependencies {
     implementation(project(":libs:core-provider"))
+    implementation(project(":libs:core-edge"))
     implementation(libs.jackson.databind)
     implementation(libs.slf4j.api)
     implementation(libs.grpc.netty.shaded)

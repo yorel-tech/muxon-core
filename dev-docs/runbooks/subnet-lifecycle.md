@@ -92,7 +92,8 @@ Compare with the provider side (same paths the worker calls):
 ```bash
 pvesh get /cluster/sdn/zones --output-format json | jq '.[] | {zone, type, mtu}'
 pvesh get /cluster/sdn/vnets --output-format json | jq '.[] | {vnet, zone, alias}'
-pvesh get /cluster/sdn/subnets --output-format json | jq '.[] | select(.vnet=="<vnet>")'
+pvesh get /cluster/sdn/vnets/<vnet>/subnets --output-format json   # simple zones only
+pvesh get /nodes/<node>/sdn/zones/<zone>/content --output-format json   # wants "available"
 ```
 
 ## Recovery recipes
@@ -107,15 +108,15 @@ workers; commands are idempotent.
 `PERMISSION_DENIED` → fix the token role (see `proxmox-api-token-roles.md`) then delete and
 recreate the subnet; `INVALID_CONFIGURATION` → fix the fabric config and recreate;
 `TIMEOUT_UNKNOWN`/`PROVIDER_TASK_FAILED` after attempt 5 → the provider may have applied a
-lost success, so list `/cluster/sdn/subnets` for the CIDR before recreating to avoid a
+lost success, so look for a VNet whose `alias` names the subnet before recreating to avoid a
 duplicate segment.
 
 **`ERROR` after deletion failed.** The provider segment still exists. Remove it by hand
-(`pvesh delete /cluster/sdn/subnets/<vnet>-<cidr>` then, only when the VNet is Muxon-owned
-and empty, `pvesh delete /cluster/sdn/vnets/<vnet>` — never touch operator-owned zones),
-then `DELETE` the subnet again: a non-`DELETING` row re-enqueues cleanup, and the now-absent
-segment completes idempotently. (PVE subnet ids are `<vnet>-<cidr>` with `/` written as `-`,
-e.g. `vnet1-10-0-1-0-24` — copy the exact id from the `pvesh get` output above.)
+(in a simple zone first `pvesh delete /cluster/sdn/vnets/<vnet>/subnets/<id>`, then, only when
+the VNet is Muxon-owned and empty, `pvesh delete /cluster/sdn/vnets/<vnet>` and
+`pvesh set /cluster/sdn` — never touch operator-owned zones), then `DELETE` the subnet again: a non-`DELETING` row re-enqueues cleanup, and the now-absent
+segment completes idempotently. (PVE subnet ids are `<zone>-<cidr>` with `/` written as `-`,
+e.g. `zone1-10.0.1.0-24` — copy the exact id from the `pvesh get` output above.)
 
 **`DELETE` returns 409.** Detach or delete the attached VMs first; the API names the
 blocking subnet. Re-issuing `DELETE` while `DELETING` is safe — it is a no-op.

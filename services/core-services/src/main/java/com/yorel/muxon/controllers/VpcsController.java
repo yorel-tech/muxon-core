@@ -15,9 +15,10 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.Vpc;
+import com.yorel.muxon.api.model.VpcList;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.VpcEntity;
 import com.yorel.muxon.services.VpcService;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -41,13 +43,23 @@ public class VpcsController {
 
   @GetMapping
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<VpcEntity>> listVpcs(@PathVariable UUID tenantId) {
-    return ResponseEntity.ok(vpcService.listByTenant(tenantId));
+  public ResponseEntity<VpcList> listVpcs(
+      @PathVariable UUID tenantId,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int perPage) {
+    List<Vpc> vpcs =
+        vpcService.listByTenant(tenantId).stream().map(VpcResourceModels::toModel).toList();
+    VpcList list = new VpcList();
+    list.setTotal(vpcs.size());
+    list.setPage(page);
+    list.setPerPage(perPage);
+    list.setItems(vpcs.stream().skip((page - 1L) * perPage).limit(perPage).toList());
+    return ResponseEntity.ok(list);
   }
 
   @PostMapping
   @RequiresPermission(Permission.Actions.VPC_MANAGE)
-  public ResponseEntity<VpcEntity> createVpc(
+  public ResponseEntity<Vpc> createVpc(
       @PathVariable UUID tenantId, @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
     String cidr = (String) body.get("cidr");
@@ -55,29 +67,35 @@ public class VpcsController {
     @SuppressWarnings("unchecked")
     Map<String, String> metadata = (Map<String, String>) body.get("metadata");
     return ResponseEntity.status(201)
-        .body(vpcService.create(tenantId, name, cidr, description, metadata));
+        .body(
+            VpcResourceModels.toModel(
+                vpcService.create(tenantId, name, cidr, description, metadata)));
   }
 
   @GetMapping("/{vpcId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<VpcEntity> getVpc(@PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    return ResponseEntity.ok(vpcService.getByIdAndTenant(vpcId, tenantId));
+  public ResponseEntity<Vpc> getVpc(@PathVariable UUID tenantId, @PathVariable UUID vpcId) {
+    return ResponseEntity.ok(
+        VpcResourceModels.toModel(vpcService.getByIdAndTenant(vpcId, tenantId)));
   }
 
   @PutMapping("/{vpcId}")
   @RequiresPermission(Permission.Actions.VPC_EDIT)
-  public ResponseEntity<VpcEntity> updateVpc(
+  public ResponseEntity<Vpc> updateVpc(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
     String description = (String) body.get("description");
-    return ResponseEntity.ok(vpcService.update(vpcId, name, description));
+    vpcService.getByIdAndTenant(vpcId, tenantId);
+    return ResponseEntity.ok(
+        VpcResourceModels.toModel(vpcService.update(vpcId, name, description)));
   }
 
   @DeleteMapping("/{vpcId}")
   @RequiresPermission(Permission.Actions.VPC_MANAGE)
   public ResponseEntity<Void> deleteVpc(@PathVariable UUID tenantId, @PathVariable UUID vpcId) {
+    vpcService.getByIdAndTenant(vpcId, tenantId);
     vpcService.delete(vpcId);
     return ResponseEntity.noContent().build();
   }

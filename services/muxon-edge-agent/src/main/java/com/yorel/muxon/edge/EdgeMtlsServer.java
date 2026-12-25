@@ -55,8 +55,18 @@ public final class EdgeMtlsServer implements AutoCloseable {
     return server.getPort();
   }
 
+  /** Listens on the loopback address only. */
   public static EdgeMtlsServer start(
       int port,
+      javax.net.ssl.KeyManagerFactory serverKeys,
+      javax.net.ssl.TrustManagerFactory clientTrust,
+      EdgeAgentService service)
+      throws Exception {
+    return start(new InetSocketAddress("127.0.0.1", port), serverKeys, clientTrust, service);
+  }
+
+  public static EdgeMtlsServer start(
+      InetSocketAddress address,
       javax.net.ssl.KeyManagerFactory serverKeys,
       javax.net.ssl.TrustManagerFactory clientTrust,
       EdgeAgentService service)
@@ -76,7 +86,7 @@ public final class EdgeMtlsServer implements AutoCloseable {
             .addMethod(EdgeRpc.ROLLBACK, unary(request -> rollback(service, request)))
             .build();
     Server grpc =
-        NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port))
+        NettyServerBuilder.forAddress(address)
             .sslContext(ssl)
             .addService(ServerInterceptors.intercept(definition, new IdentityInterceptor()))
             .build()
@@ -156,9 +166,11 @@ public final class EdgeMtlsServer implements AutoCloseable {
       return body.get();
     } catch (EdgeAgentException e) {
       Status status =
-          e.reason() == EdgeAgentException.Reason.UNTRUSTED
-              ? Status.PERMISSION_DENIED
-              : Status.FAILED_PRECONDITION;
+          switch (e.reason()) {
+            case UNTRUSTED -> Status.PERMISSION_DENIED;
+            case APPLY_FAILED -> Status.ABORTED;
+            default -> Status.FAILED_PRECONDITION;
+          };
       throw status.withDescription(e.getMessage()).asRuntimeException();
     }
   }

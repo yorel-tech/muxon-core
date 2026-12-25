@@ -24,6 +24,8 @@ import com.yorel.muxon.providers.network.NetworkCapabilities;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.providers.network.SubnetProviderHandleCodec;
+import com.yorel.muxon.providers.network.SubnetProviderHandleCodec.SubnetProviderHandle;
 import com.yorel.muxon.providers.network.SubnetSpec;
 import com.yorel.muxon.providers.proxmox.ProxmoxClusterInspector.InspectionResult;
 import java.util.ArrayList;
@@ -109,8 +111,26 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
   }
 
   @Override
+  public CompletableFuture<Void> deleteUnfinishedSegment(SubnetSpec spec) {
+    // A bridge/VLAN segment has no object on the cluster.
+    return bridgeVlan(spec)
+        ? CompletableFuture.completedFuture(null)
+        : CompletableFuture.runAsync(() -> provisioner().deleteUnfinishedSubnet(spec));
+  }
+
+  @Override
   public CompletableFuture<ResolvedNicAttachment> resolveNicAttachment(NicAttachmentRef ref) {
-    return CompletableFuture.supplyAsync(() -> bridgeProvisioner().resolve(ref));
+    return CompletableFuture.supplyAsync(
+        () -> {
+          if (ref != null && ref.providerHandle() != null && !ref.providerHandle().isBlank()) {
+            SubnetProviderHandle handle =
+                SubnetProviderHandleCodec.decode(ref.providerHandle(), null);
+            if ("SDN".equalsIgnoreCase(handle.mode()) && handle.vnet() != null) {
+              return ResolvedNicAttachment.vnet(handle.vnet());
+            }
+          }
+          return bridgeProvisioner().resolve(ref);
+        });
   }
 
   private static boolean bridgeVlan(SubnetSpec spec) {

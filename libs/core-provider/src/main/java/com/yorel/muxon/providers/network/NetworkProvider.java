@@ -52,6 +52,14 @@ public interface NetworkProvider {
   CompletableFuture<Void> deleteSubnetSegment(String providerHandle);
 
   /**
+   * Remove what a failed {@link #createSubnetSegment} may have left behind. There is no handle in
+   * that case, so the provider finds its objects by their names and proves that it owns them.
+   */
+  default CompletableFuture<Void> deleteUnfinishedSegment(SubnetSpec spec) {
+    return CompletableFuture.completedFuture(null);
+  }
+
+  /**
    * Resolve a NIC attachment reference to a provider-specific network configuration. Used by the VM
    * provisioning flow to pass the correct network source to the provider driver.
    *

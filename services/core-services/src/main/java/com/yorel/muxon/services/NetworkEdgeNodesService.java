@@ -20,9 +20,11 @@ import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeStatus;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeType;
 import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.db.repository.EdgeVpcStateRepository;
 import com.yorel.muxon.db.repository.NetworkEdgeNodeRepository;
 import com.yorel.muxon.providers.network.EdgeHealthProbe;
 import com.yorel.muxon.providers.network.EdgeNodeReadiness;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +49,12 @@ public class NetworkEdgeNodesService {
       this.healthProbe = healthProbe;
     }
   }
+
+  @Autowired(required = false)
+  private EdgeVpcStateRepository edgeVpcStates;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
 
   public List<NetworkEdgeNodeEntity> listByDatacenter(UUID datacenterId) {
     return edgeNodeRepository.findByDatacenterId(datacenterId);
@@ -76,7 +84,9 @@ public class NetworkEdgeNodesService {
     entity.setType(type);
     entity.setCapabilities(capabilities);
     entity.setStatus(readyStatus(capabilities));
-    return edgeNodeRepository.save(entity);
+    NetworkEdgeNodeEntity saved = edgeNodeRepository.save(entity);
+    reconcileWaitingVpcs(saved);
+    return saved;
   }
 
   public NetworkEdgeNodeEntity getById(UUID nodeId) {
@@ -96,7 +106,18 @@ public class NetworkEdgeNodesService {
       entity.setCapabilities(capabilities);
       entity.setStatus(readyStatus(capabilities));
     }
-    return edgeNodeRepository.save(entity);
+    NetworkEdgeNodeEntity saved = edgeNodeRepository.save(entity);
+    reconcileWaitingVpcs(saved);
+    return saved;
+  }
+
+  /** Gateways may have been saved before the edge node was ready. */
+  private void reconcileWaitingVpcs(NetworkEdgeNodeEntity node) {
+    if (node.getStatus() == NetworkEdgeNodeStatus.ACTIVE
+        && edgeVpcStates != null
+        && edgeReconcileTriggers != null) {
+      edgeVpcStates.findVpcIdsToReconcile().forEach(edgeReconcileTriggers::afterChange);
+    }
   }
 
   private NetworkEdgeNodeStatus readyStatus(String capabilities) {

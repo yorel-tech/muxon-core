@@ -57,7 +57,8 @@ public class UnifiedTaskPoller {
     try {
       fillVmSlots();
       for (EntityType type :
-          List.of(EntityType.PROVIDER, EntityType.CONTENT_LIBRARY, EntityType.SUBNET)) {
+          List.of(
+              EntityType.PROVIDER, EntityType.CONTENT_LIBRARY, EntityType.SUBNET, EntityType.VPC)) {
         List<CommandMessage> commands = commandQueue.pollCommands(type, pollBatchSize);
         if (commands.isEmpty()) {
           continue;

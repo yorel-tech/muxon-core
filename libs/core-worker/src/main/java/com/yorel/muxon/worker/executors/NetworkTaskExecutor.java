@@ -40,6 +40,7 @@ import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import com.yorel.muxon.spi.queue.ProviderQueueMetadataKeys;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
+import com.yorel.muxon.worker.edge.EdgeStateReconciler;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -56,7 +57,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Executes provider network commands claimed from {@link CommandQueue} ({@code EntityType.SUBNET}).
+ * Executes provider network commands claimed from {@link CommandQueue} ({@code EntityType.SUBNET}
+ * and, for edge reconciliation, {@code EntityType.VPC}).
  *
  * <p>Subnet provision drives {@code PENDING → ACTIVE/ERROR}; subnet delete cleans the provider
  * segment and reports back so core-services removes control-plane state only after confirmed
@@ -86,6 +88,7 @@ public class NetworkTaskExecutor {
   private final NetworkProviderResolver providerResolver;
   private final VlanReservationService vlanReservations;
   private EdgeAttachmentGate edgeAttachmentGate;
+  private EdgeStateReconciler edgeStateReconciler;
 
   private int defaultExecutionTimeoutSeconds = 300;
 
@@ -167,6 +170,11 @@ public class NetworkTaskExecutor {
     this.edgeAttachmentGate = edgeAttachmentGate;
   }
 
+  @Autowired(required = false)
+  public void setEdgeStateReconciler(EdgeStateReconciler edgeStateReconciler) {
+    this.edgeStateReconciler = edgeStateReconciler;
+  }
+
   @Transactional
   public void execute(CommandMessage entry) {
     String queueType = entry.queueType();
@@ -185,12 +193,84 @@ public class NetworkTaskExecutor {
       return;
     }
     if (Objects.equals(queueType, NetworkQueueCommands.EDGE_STATE_RECONCILE)) {
-      logger.info(
-          "Acknowledging edge reconcile for vpc {} command {}", entry.entityId(), entry.id());
-      commandQueue.markCompleted(entry.id());
+      reconcileEdge(entry);
       return;
     }
     commandQueue.markFailed(entry.id(), "Unknown network queue type: " + queueType);
+  }
+
+  private void reconcileEdge(CommandMessage entry) {
+    UUID vpcId = entry.entityId();
+    if (vpcId == null || edgeStateReconciler == null) {
+      commandQueue.markFailed(
+          entry.id(), vpcId == null ? "Edge command carries no VPC id" : "Edge is not configured");
+      return;
+    }
+    int attempt = parseAttempt(entry);
+    try {
+      if (edgeStateReconciler.reconcile(vpcId) || lastEdgeOperationFailed(vpcId)) {
+        recordEdgeOperation(vpcId, attempt, "SUCCEEDED", null, null);
+      }
+      commandQueue.markCompleted(entry.id());
+    } catch (Exception e) {
+      NetworkRetryPolicy.Decision decision = NetworkRetryPolicy.classify(e, attempt);
+      String category = decision.category();
+      String message = decision.redactedMessage();
+      logger.warn(
+          "Edge reconcile failed: vpcId={}, attempt={}, retry={}, category={}, message={}",
+          vpcId,
+          attempt,
+          decision.retryable(),
+          category,
+          message);
+      if (decision.retryable()) {
+        recordEdgeOperation(vpcId, attempt, "RETRYING", category, message);
+        reenqueue(
+            entry,
+            EntityType.VPC,
+            vpcId,
+            NetworkQueueCommands.EDGE_STATE_RECONCILE,
+            attempt + 1,
+            decision);
+        commandQueue.markCompleted(entry.id());
+        return;
+      }
+      recordEdgeOperation(vpcId, attempt, "FAILED", category, message);
+      if (!(e instanceof EdgeStateReconciler.NoEdgeNodeException)) {
+        edgeStateReconciler.markFailed(vpcId);
+      }
+      commandQueue.markFailed(entry.id(), message);
+    }
+  }
+
+  private boolean lastEdgeOperationFailed(UUID vpcId) {
+    return operationRepository
+        .findFirstByResourceTypeAndResourceIdOrderByCreatedAtDesc("VPC", vpcId)
+        .filter(last -> !"SUCCEEDED".equals(last.getStatus()))
+        .isPresent();
+  }
+
+  /** The periodic run repeats a lasting failure, which is only worth one row. */
+  private void recordEdgeOperation(
+      UUID vpcId, int attempt, String status, String category, String message) {
+    boolean repeated =
+        "FAILED".equals(status)
+            && operationRepository
+                .findFirstByResourceTypeAndResourceIdOrderByCreatedAtDesc("VPC", vpcId)
+                .filter(last -> status.equals(last.getStatus()))
+                .filter(last -> Objects.equals(message, last.getErrorMessage()))
+                .isPresent();
+    if (!repeated) {
+      recordOperation(
+          "VPC",
+          vpcId,
+          NetworkQueueCommands.EDGE_STATE_RECONCILE,
+          attempt,
+          status,
+          category,
+          message,
+          null);
+    }
   }
 
   private void provision(CommandMessage entry) {
@@ -353,7 +433,9 @@ public class NetworkTaskExecutor {
       return;
     }
     String handle = subnet.getProviderHandle();
-    if (handle == null || handle.isBlank()) {
+    // Without a handle the creation did not finish, but it may have left objects behind.
+    boolean unfinished = handle == null || handle.isBlank();
+    if (unfinished && !hasProxmoxProvider(subnet)) {
       publishDeleted(entry, subnetId, "");
       releaseVlan(subnet);
       commandQueue.markCompleted(entry.id());
@@ -369,7 +451,11 @@ public class NetworkTaskExecutor {
         Map.of("subnetId", subnetId.toString(), "attempt", attempt));
     try {
       int timeout = executionTimeout(entry);
-      providerResolver.resolve(provider).deleteSubnetSegment(handle).get(timeout, TimeUnit.SECONDS);
+      NetworkProvider network = providerResolver.resolve(provider);
+      (unfinished
+              ? network.deleteUnfinishedSegment(buildSpec(subnet, provider, null))
+              : network.deleteSubnetSegment(handle))
+          .get(timeout, TimeUnit.SECONDS);
       recordOperation(subnetId, "SUBNET_DELETE", attempt, "SUCCEEDED", null, null, null);
       publishDeleted(entry, subnetId, handle);
       releaseVlan(subnet);
@@ -425,6 +511,14 @@ public class NetworkTaskExecutor {
     }
   }
 
+  private static boolean hasProxmoxProvider(SubnetEntity subnet) {
+    FabricNetworkEntity fabric = subnet.getFabricNetwork();
+    return fabric != null
+        && fabric.getNodeCluster() != null
+        && fabric.getNodeCluster().getProvider() != null
+        && fabric.getNodeCluster().getProvider().getType() == ProviderType.PROXMOX;
+  }
+
   private void publishDeleted(CommandMessage entry, UUID subnetId, String handle) {
     entityEventQueue.publishEntityEvent(
         EntityType.SUBNET,
@@ -438,38 +532,44 @@ public class NetworkTaskExecutor {
   private ProviderEntity providerFor(SubnetEntity subnet, CommandMessage entry) {
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     if (fabric == null) {
-      String message = "Subnet " + subnet.getId() + " has no fabric network";
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+      return withoutProvider(
+          subnet,
+          entry,
+          "INVALID_CONFIGURATION",
+          "Subnet " + subnet.getId() + " has no fabric network");
     }
     ProviderEntity provider =
         fabric.getNodeCluster() != null ? fabric.getNodeCluster().getProvider() : null;
     if (provider == null) {
-      String message = "Fabric network " + fabric.getId() + " has no provider";
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+      return withoutProvider(
+          subnet,
+          entry,
+          "INVALID_CONFIGURATION",
+          "Fabric network " + fabric.getId() + " has no provider");
     }
     if (provider.getType() != ProviderType.PROXMOX) {
-      String message =
+      return withoutProvider(
+          subnet,
+          entry,
+          "UNSUPPORTED",
           "Subnet provisioning is not supported for provider type "
               + provider.getType()
               + " (subnet "
               + subnet.getId()
-              + ")";
-      recordOperation(
-          subnet.getId(),
-          entry.queueType(),
-          parseAttempt(entry),
-          "FAILED",
-          "UNSUPPORTED",
-          message,
-          null);
-      subnet.setStatus(SubnetStatus.ERROR);
-      subnetRepository.save(subnet);
-      commandQueue.markFailed(entry.id(), message);
-      return null;
+              + ")");
     }
     return provider;
+  }
+
+  /** Ends the command with a visible reason, so the subnet does not wait forever. */
+  private ProviderEntity withoutProvider(
+      SubnetEntity subnet, CommandMessage entry, String category, String message) {
+    recordOperation(
+        subnet.getId(), entry.queueType(), parseAttempt(entry), "FAILED", category, message, null);
+    subnet.setStatus(SubnetStatus.ERROR);
+    subnetRepository.save(subnet);
+    commandQueue.markFailed(entry.id(), message);
+    return null;
   }
 
   private Integer reserveBridgeVlan(SubnetEntity subnet) {
@@ -570,9 +670,22 @@ public class NetworkTaskExecutor {
       String category,
       String message,
       String providerTaskId) {
+    recordOperation(
+        "SUBNET", subnetId, operation, attempt, status, category, message, providerTaskId);
+  }
+
+  private void recordOperation(
+      String resourceType,
+      UUID resourceId,
+      String operation,
+      int attempt,
+      String status,
+      String category,
+      String message,
+      String providerTaskId) {
     NetworkOperationEntity row = new NetworkOperationEntity();
-    row.setResourceType("SUBNET");
-    row.setResourceId(subnetId);
+    row.setResourceType(resourceType);
+    row.setResourceId(resourceId);
     row.setOperation(operation);
     row.setAttempt(attempt);
     row.setStatus(status);
@@ -588,6 +701,16 @@ public class NetworkTaskExecutor {
       String queueType,
       int nextAttempt,
       NetworkRetryPolicy.Decision decision) {
+    reenqueue(entry, EntityType.SUBNET, subnetId, queueType, nextAttempt, decision);
+  }
+
+  private void reenqueue(
+      CommandMessage entry,
+      EntityType entityType,
+      UUID entityId,
+      String queueType,
+      int nextAttempt,
+      NetworkRetryPolicy.Decision decision) {
     Map<String, Object> payload = new HashMap<>(entry.payload());
     payload.put(NetworkQueuePayloadKeys.ATTEMPT, nextAttempt);
     Map<String, String> metadata = new HashMap<>(entry.metadata());
@@ -596,8 +719,8 @@ public class NetworkTaskExecutor {
     commandQueue.sendCommand(
         CommandMessage.builder()
             .queueType(queueType)
-            .entityType(EntityType.SUBNET)
-            .entityId(subnetId)
+            .entityType(entityType)
+            .entityId(entityId)
             .payload(payload)
             .metadata(metadata)
             .source(entry.source())

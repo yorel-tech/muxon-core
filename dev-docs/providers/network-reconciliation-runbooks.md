@@ -12,7 +12,9 @@ When `error_category` is `VLAN_EXHAUSTED`, read `vlan_used` against the configur
 
 ## Edge outage
 
-When `error_category` is `EDGE_OUTAGE`, read `edge_generation` and `edge_capacity`. Gateways, floating IPs, and load balancers stay non-active. Retry the reconcile endpoint once the edge health check returns `SERVING`. Do not install nftables or IPVS rules from the operator shell.
+Rows with `resource_type = VPC` and operation `EDGE_STATE_RECONCILE_COMMAND` show each attempt to reach an edge node. `UNAVAILABLE` or `TIMEOUT_UNKNOWN` means the agent did not answer. New gateways and load balancers stay non-active; what the agent already installed keeps working. Muxon tries again every five minutes, so bring the agent back and wait. Do not install nftables rules from the operator shell.
+
+`INVALID_CONFIGURATION` with "has no active edge node" means the datacenter has none. An edge node becomes active when it is registered or updated while its agent answers.
 
 ## Firewall drift
 
@@ -20,4 +22,4 @@ When `error_category` is `FIREWALL_DRIFT` or reconciliation reports `MISSING_OWN
 
 ## Safe cleanup
 
-Delete only objects whose ownership comment matches the Muxon provider and subnet. The reconcile endpoint is the cleanup trigger for missing owned objects. Do not run `ipvsadm -C`, `nft flush ruleset`, or delete a VNet whose alias is empty or belongs to another owner. Disabling `muxon.proxmox.networking.enabled` stops new mutations and leaves existing provider objects in place.
+Delete only objects whose ownership comment matches the Muxon provider and subnet. The reconcile endpoint is the cleanup trigger for missing owned objects. Do not run `nft flush ruleset`, or delete a VNet whose alias is empty or belongs to another owner.

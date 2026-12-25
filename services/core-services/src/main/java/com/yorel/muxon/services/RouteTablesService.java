@@ -67,6 +67,15 @@ public class RouteTablesService {
         .orElseThrow(() -> new EntityNotFoundException("Route table not found: " + routeTableId));
   }
 
+  /** The route table, if it belongs to this VPC and the VPC to this tenant. */
+  public RouteTableEntity getInVpc(UUID tenantId, UUID vpcId, UUID routeTableId) {
+    return routeTableRepository
+        .findById(routeTableId)
+        .filter(table -> table.getVpc().getId().equals(vpcId))
+        .filter(table -> vpcRepository.existsByIdAndTenantId(vpcId, tenantId))
+        .orElseThrow(() -> new EntityNotFoundException("Route table not found: " + routeTableId));
+  }
+
   @Transactional
   public void delete(UUID routeTableId) {
     RouteTableEntity entity = getById(routeTableId);
@@ -100,16 +109,14 @@ public class RouteTablesService {
   }
 
   @Transactional
-  public void deleteEntry(UUID entryId) {
+  public void deleteEntry(UUID routeTableId, UUID entryId) {
     RouteTableEntryEntity entry =
         routeTableEntryRepository
             .findById(entryId)
+            .filter(found -> found.getRouteTable().getId().equals(routeTableId))
             .orElseThrow(
                 () -> new EntityNotFoundException("Route table entry not found: " + entryId));
-    UUID vpcId =
-        entry.getRouteTable() != null && entry.getRouteTable().getVpc() != null
-            ? entry.getRouteTable().getVpc().getId()
-            : null;
+    UUID vpcId = entry.getRouteTable().getVpc().getId();
     routeTableEntryRepository.deleteById(entryId);
     reconcile(vpcId);
   }

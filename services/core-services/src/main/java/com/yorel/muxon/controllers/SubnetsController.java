@@ -15,13 +15,16 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.Subnet;
+import com.yorel.muxon.api.model.SubnetList;
+import com.yorel.muxon.api.model.SubnetRbac;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.SubnetEntity;
-import com.yorel.muxon.db.model.SubnetRbacEntity;
 import com.yorel.muxon.db.model.SubnetRbacEntity.SubnetPrincipalType;
 import com.yorel.muxon.services.SubnetRbacService;
 import com.yorel.muxon.services.SubnetService;
+import com.yorel.muxon.services.VpcService;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -40,26 +43,41 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}")
 public class SubnetsController {
 
+  @Autowired private VpcService vpcService;
+
   @Autowired private SubnetService subnetService;
 
   @Autowired private SubnetRbacService subnetRbacService;
 
   @GetMapping("/subnets")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<SubnetEntity>> listSubnets(
+  public ResponseEntity<SubnetList> listSubnets(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
-      @RequestParam(required = false) UUID stack) {
+      @RequestParam(required = false) UUID stack,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int perPage) {
+    vpcService.getByIdAndTenant(vpcId, tenantId);
     List<SubnetEntity> subnets =
         stack != null
             ? subnetService.listByVpcForStack(tenantId, vpcId, stack)
             : subnetService.listByVpc(vpcId);
-    return ResponseEntity.ok(subnets);
+    SubnetList list = new SubnetList();
+    list.setTotal(subnets.size());
+    list.setPage(page);
+    list.setPerPage(perPage);
+    list.setItems(
+        subnets.stream()
+            .skip((page - 1L) * perPage)
+            .limit(perPage)
+            .map(VpcResourceModels::toModel)
+            .toList());
+    return ResponseEntity.ok(list);
   }
 
   @PostMapping("/subnets")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<SubnetEntity> createSubnet(
+  public ResponseEntity<Subnet> createSubnet(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
@@ -82,45 +100,52 @@ public class SubnetsController {
             dnsServers,
             isPublic,
             availabilityZone);
-    return ResponseEntity.status(201).body(subnet);
+    return ResponseEntity.status(201).body(VpcResourceModels.toModel(subnet));
   }
 
   @GetMapping("/subnets/{subnetId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<SubnetEntity> getSubnet(
+  public ResponseEntity<Subnet> getSubnet(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
-    return ResponseEntity.ok(subnetService.getById(subnetId));
+    return ResponseEntity.ok(
+        VpcResourceModels.toModel(subnetService.getInVpc(tenantId, vpcId, subnetId)));
   }
 
   @DeleteMapping("/subnets/{subnetId}")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteSubnet(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
+    subnetService.getInVpc(tenantId, vpcId, subnetId);
     subnetService.delete(subnetId);
     return ResponseEntity.noContent().build();
   }
 
   @GetMapping("/subnets/{subnetId}/access")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<SubnetRbacEntity>> listSubnetRbac(
+  public ResponseEntity<List<SubnetRbac>> listSubnetRbac(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID subnetId) {
-    return ResponseEntity.ok(subnetRbacService.listBySubnet(subnetId));
+    subnetService.getInVpc(tenantId, vpcId, subnetId);
+    return ResponseEntity.ok(
+        subnetRbacService.listBySubnet(subnetId).stream().map(VpcResourceModels::toModel).toList());
   }
 
   @PostMapping("/subnets/{subnetId}/access")
   @RequiresPermission(Permission.Actions.SUBNET_RBAC_MANAGE)
-  public ResponseEntity<SubnetRbacEntity> createSubnetRbac(
+  public ResponseEntity<SubnetRbac> createSubnetRbac(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @PathVariable UUID subnetId,
       @RequestBody Map<String, Object> body) {
+    subnetService.getInVpc(tenantId, vpcId, subnetId);
     SubnetPrincipalType principalType =
         SubnetPrincipalType.valueOf((String) body.get("principalType"));
     UUID principalId = UUID.fromString((String) body.get("principalId"));
     @SuppressWarnings("unchecked")
     List<String> permissions = (List<String>) body.get("permissions");
     return ResponseEntity.status(201)
-        .body(subnetRbacService.create(subnetId, principalType, principalId, permissions));
+        .body(
+            VpcResourceModels.toModel(
+                subnetRbacService.create(subnetId, principalType, principalId, permissions)));
   }
 
   @DeleteMapping("/subnets/{subnetId}/access/{rbacId}")
@@ -130,7 +155,8 @@ public class SubnetsController {
       @PathVariable UUID vpcId,
       @PathVariable UUID subnetId,
       @PathVariable UUID rbacId) {
-    subnetRbacService.delete(rbacId);
+    subnetService.getInVpc(tenantId, vpcId, subnetId);
+    subnetRbacService.delete(subnetId, rbacId);
     return ResponseEntity.noContent().build();
   }
 }
