@@ -182,6 +182,31 @@ docker compose -f compose/muxon.yml down
 # add -v to destroy the database, uploaded images and certificates (destructive)
 ```
 
+## Metrics
+
+Muxon publishes Prometheus metrics at `https://<your address>/metrics`. Nothing can read them until you set
+a token:
+
+```bash
+echo "MUXON_METRICS_TOKEN=$(openssl rand -hex 32)" >> compose/.env
+docker compose -f compose/muxon.yml up -d core-services gateway
+```
+
+Then point Prometheus at it:
+
+```yaml
+scrape_configs:
+  - job_name: muxon
+    scheme: https
+    authorization:
+      credentials: <the token>
+    static_configs:
+      - targets: ['<your address>']
+```
+
+With the self-signed certificate, also set `tls_config`. Alerts and where they are sent are set up in the
+console under **Alerts**.
+
 ## Layout
 
 ```text
