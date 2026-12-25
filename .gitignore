@@ -29,3 +29,4 @@ compose/keycloak/realm-muxon-dev.runtime.json
 /certs/
 **/services/core-services/src/main/resources/application.yaml
 node_modules/
+backups/

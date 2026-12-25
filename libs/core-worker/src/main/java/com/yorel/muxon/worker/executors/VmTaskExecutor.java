@@ -33,6 +33,7 @@ import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
@@ -40,6 +41,7 @@ import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderContext;
@@ -50,11 +52,16 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
+import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.NetworkProvider;
@@ -140,6 +147,8 @@ public class VmTaskExecutor {
 
   @Autowired private StorageOverrideRepository storageOverrideRepository;
 
+  @Autowired private VmSnapshotRepository vmSnapshotRepository;
+
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
   @Autowired private NodeBuildSlots nodeBuildSlots;
@@ -203,6 +212,14 @@ public class VmTaskExecutor {
         case "VM_DETACH_ISO_COMMAND" -> processVmDetachIsoCommand(entry);
         case "VM_PUBLISH_TEMPLATE_COMMAND" -> processVmPublishTemplateCommand(entry);
         case "VM_MIGRATE_COMMAND" -> processVmMigrateCommand(entry);
+        case "VM_DEVICE_CHANGE_COMMAND" -> processVmDeviceChangeCommand(entry);
+        case VmQueueCommands.RESIZE -> processVmResizeCommand(entry);
+        case VmQueueCommands.SNAPSHOT_CREATE ->
+            processSnapshotCommand(entry, SnapshotAction.CREATE);
+        case VmQueueCommands.SNAPSHOT_DELETE ->
+            processSnapshotCommand(entry, SnapshotAction.DELETE);
+        case VmQueueCommands.SNAPSHOT_REVERT ->
+            processSnapshotCommand(entry, SnapshotAction.REVERT);
         case VmQueueCommands.CONSOLE_RESOLVE -> processVmConsoleResolveCommand(entry);
         default -> {
           log.warn("Unknown VM queue type: {}", queueType);
@@ -977,6 +994,170 @@ public class VmTaskExecutor {
     }
   }
 
+  // ── Add / remove disks and network cards ──────────────────────────────────
+
+  /**
+   * Carries out one disk or network card change recorded in the VM's spec. Every failure is
+   * reported as an entity event too, so that core-services settles the entry.
+   */
+  @Transactional
+  protected void processVmDeviceChangeCommand(CommandMessage entry) {
+    UUID vmId = entry.entityId();
+    VmEntity vm = requireVm(vmId, entry);
+    if (vm == null) return;
+
+    Map<String, Object> payload = entry.payload() == null ? Map.of() : entry.payload();
+    String kind = String.valueOf(payload.get("deviceKind"));
+    String action = String.valueOf(payload.get("action"));
+    Object slot = payload.get("slot");
+    Map<String, Object> change =
+        Map.of("device_kind", kind, "action", action, "slot", String.valueOf(slot));
+    String error;
+    try {
+      error = changeDevice(vm, kind, action, Integer.parseInt(String.valueOf(slot)));
+    } catch (RuntimeException e) {
+      log.warn("VM {} {} {} failed: {}", vmId, action, kind, e.getMessage(), e);
+      error = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+    if (error == null) {
+      publishEntityEvent(EntityEventTypes.VM_DEVICE_CHANGED, vmId, entry.id(), change);
+      completeTask(entry);
+    } else {
+      publishEntityEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED, vmId, entry.id(), change);
+      failTask(entry, error);
+    }
+  }
+
+  /** Returns null when the change was made, and otherwise why it was not. */
+  private String changeDevice(VmEntity vm, String kind, String action, int slot) {
+    ProviderContext context =
+        providerRegistry
+            .createContextForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElseThrow(() -> new IllegalStateException("Failed to create provider context"));
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElseThrow(() -> new IllegalStateException("No provider available for datacenter"));
+    boolean adding = "add".equals(action);
+    JsonNode spec = readSpec(vm.getSpec());
+    JsonNode devices =
+        "disk".equals(kind)
+            ? spec.path("storage").path("disks")
+            : spec.path("network").path("nics");
+    int position = 0;
+    while (position < devices.size() && devices.get(position).path("slot").asInt(-1) != slot) {
+      position++;
+    }
+    if (position == devices.size()) {
+      throw new IllegalStateException("The VM's spec has no " + kind + " in slot " + slot);
+    }
+    JsonNode device = devices.get(position);
+
+    if ("disk".equals(kind)) {
+      String storage =
+          adding
+              ? DiskStorageNames.resolve(spec, provider.id(), storageOverrideRepository)
+                  .get(position)
+              : "";
+      VmDiskChangeRequest request =
+          new VmDiskChangeRequest(
+              vm.getId(),
+              vm.getExternalId(),
+              slot,
+              device.path("sizeMb").asLong(0),
+              storage.isBlank() ? null : storage);
+      return failureOf(
+          adding ? provider.addDisk(request).join() : provider.removeDisk(request).join());
+    }
+
+    String macAddress = device.path("macAddress").asString("");
+    ResolvedNicAttachment attachment = null;
+    List<UUID> groups = List.of();
+    if (adding) {
+      VmNicPlanner.NicIntent intent =
+          VmNicPlanner.readIntents(spec, vm.getSubnetId()).get(position);
+      groups = intent.securityGroupIds();
+      attachment = resolveAddedNic(vm, context, intent, macAddress);
+    }
+    VmNicChangeRequest request =
+        new VmNicChangeRequest(
+            vm.getId(),
+            vm.getExternalId(),
+            slot,
+            position,
+            devices.size(),
+            macAddress.isBlank() ? null : macAddress,
+            attachment);
+    if (!adding) {
+      return failureOf(provider.removeNic(request).join());
+    }
+    VmOperationResult result = provider.addNic(request).join();
+    if (failureOf(result) == null && !groups.isEmpty()) {
+      try {
+        applyNicPolicy(context, vm, result, slot, attachment);
+      } catch (RuntimeException e) {
+        // A card without its security groups would be open.
+        provider.removeNic(request).join();
+        throw e;
+      }
+    }
+    return failureOf(result);
+  }
+
+  private ResolvedNicAttachment resolveAddedNic(
+      VmEntity vm, ProviderContext context, VmNicPlanner.NicIntent intent, String macAddress) {
+    String node = nodeName(vm);
+    if (node != null) {
+      VmNicPlanner.requireCompatibleNode(node, eligibleNodes(intent.subnetId()));
+    }
+    ResolvedNicAttachment nic =
+        VmNicPlanner.withPolicies(
+            resolveSubnetNic(intent.subnetId(), context), intent.securityGroupIds());
+    return new ResolvedNicAttachment(
+        nic.attachmentType(),
+        nic.networkName(),
+        nic.bridgeName(),
+        nic.vlanTag(),
+        nic.model(),
+        macAddress.isBlank() ? nic.macAddress() : macAddress,
+        // Proxmox filters a card only with its firewall flag set.
+        nic.firewallEnabled() || !intent.securityGroupIds().isEmpty(),
+        nic.rateLimitMbps(),
+        nic.mtu(),
+        nic.providerMetadata());
+  }
+
+  private String nodeName(VmEntity vm) {
+    if (nodeRepository == null || vm.getNodeId() == null) {
+      return null;
+    }
+    return nodeRepository.findById(vm.getNodeId()).map(n -> n.getName()).orElse(null);
+  }
+
+  private void applyNicPolicy(
+      ProviderContext context,
+      VmEntity vm,
+      VmOperationResult added,
+      int slot,
+      ResolvedNicAttachment nic) {
+    Object node =
+        added.vmInfo() == null || added.vmInfo().metadata() == null
+            ? nodeName(vm)
+            : added.vmInfo().metadata().get("node");
+    applyFirewall(
+        context, node == null ? null : node.toString(), vm.getExternalId(), "net" + slot, nic);
+  }
+
+  private static String failureOf(VmOperationResult result) {
+    if (result.resultType() == VmOperationResult.ResultType.SUCCESS) {
+      return null;
+    }
+    if (result.message() != null) {
+      return result.message();
+    }
+    return result.error() != null ? result.error().message() : "The provider refused the change";
+  }
+
   // ── Publish VM Template ───────────────────────────────────────────────────
 
   @Transactional
@@ -1046,6 +1227,144 @@ public class VmTaskExecutor {
               : "Template export failed";
       failTask(entry, msg);
     }
+  }
+
+  // ── Resize ────────────────────────────────────────────────────────────────
+
+  /**
+   * Always publishes {@code vm.resized}, with whatever was applied, so that core-services records
+   * it and releases the reservation.
+   */
+  @Transactional
+  protected void processVmResizeCommand(CommandMessage entry) {
+    UUID vmId = entry.entityId();
+    VmResizeResult result;
+    try {
+      VmEntity vm = vmRepository.findById(vmId).orElse(null);
+      VmProvider provider =
+          vm == null
+              ? null
+              : providerRegistry
+                  .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+                  .orElse(null);
+      if (provider == null) {
+        result = VmResizeResult.failure(vm == null ? "VM not found" : "No provider available");
+      } else {
+        result = provider.resizeVm(resizeRequest(entry, vm)).join();
+      }
+    } catch (Exception e) {
+      log.error("Resize of VM {} failed: {}", vmId, e.getMessage(), e);
+      result = VmResizeResult.failure(String.valueOf(e.getMessage()));
+    }
+
+    Map<String, Object> applied = new HashMap<>();
+    if (result.cpus() != null) applied.put("cpus", result.cpus());
+    if (result.memoryMb() != null) applied.put("memory_mb", result.memoryMb());
+    Map<String, Long> disks = new HashMap<>();
+    result.diskSizesMb().forEach((slot, size) -> disks.put(slot.toString(), size));
+    applied.put("disk_sizes_mb", disks);
+    publishEntityEvent(EntityEventTypes.VM_RESIZED, vmId, entry.id(), applied);
+
+    if (result.succeeded()) {
+      completeTask(entry);
+    } else {
+      failTask(entry, result.errorMessage());
+    }
+  }
+
+  private VmResizeRequest resizeRequest(CommandMessage entry, VmEntity vm) {
+    Map<String, Object> payload = entry.payload();
+    Map<Integer, Long> disks = new java.util.TreeMap<>();
+    if (payload.get("diskSizesMb") instanceof Map<?, ?> sizes) {
+      sizes.forEach(
+          (slot, size) ->
+              disks.put(Integer.parseInt(slot.toString()), Long.parseLong(size.toString())));
+    }
+    return new VmResizeRequest(
+        vm.getId(),
+        vm.getExternalId(),
+        intValue(payload.get("cpus")),
+        intValue(payload.get("memoryMb")),
+        disks,
+        correlationId(entry));
+  }
+
+  private static Integer intValue(Object value) {
+    return value == null ? null : Integer.valueOf(value.toString());
+  }
+
+  // ── Snapshots ─────────────────────────────────────────────────────────────
+
+  private enum SnapshotAction {
+    CREATE(EntityEventTypes.VM_SNAPSHOT_CREATED, EntityEventTypes.VM_SNAPSHOT_CREATE_FAILED),
+    DELETE(EntityEventTypes.VM_SNAPSHOT_DELETED, EntityEventTypes.VM_SNAPSHOT_DELETE_FAILED),
+    REVERT(EntityEventTypes.VM_SNAPSHOT_REVERTED, EntityEventTypes.VM_SNAPSHOT_REVERT_FAILED);
+
+    private final String done;
+    private final String failed;
+
+    SnapshotAction(String done, String failed) {
+      this.done = done;
+      this.failed = failed;
+    }
+  }
+
+  @Transactional
+  protected void processSnapshotCommand(CommandMessage entry, SnapshotAction action) {
+    UUID vmId = entry.entityId();
+    UUID snapshotId = UUID.fromString(entry.payload().get("snapshotId").toString());
+    VmOperationResult result;
+    try {
+      result = runSnapshotAction(entry, action, snapshotId);
+    } catch (Exception e) {
+      log.error("Snapshot {} of VM {} failed: {}", action, vmId, e.getMessage(), e);
+      result = VmOperationResult.failure(String.valueOf(e.getMessage()));
+    }
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("snapshot_id", snapshotId.toString());
+    if (result.resultType() == VmOperationResult.ResultType.SUCCESS) {
+      if (result.vmInfo() != null && result.vmInfo().powerState() != null) {
+        payload.put("power_state", result.vmInfo().powerState().name());
+      }
+      publishEntityEvent(action.done, vmId, entry.id(), payload);
+      completeTask(entry);
+    } else {
+      publishEntityEvent(action.failed, vmId, entry.id(), payload);
+      failTask(entry, safeMessage(result));
+    }
+  }
+
+  private VmOperationResult runSnapshotAction(
+      CommandMessage entry, SnapshotAction action, UUID snapshotId) {
+    VmEntity vm = vmRepository.findById(entry.entityId()).orElse(null);
+    if (vm == null) {
+      return VmOperationResult.failure("VM not found");
+    }
+    VmSnapshotEntity snapshot = vmSnapshotRepository.findById(snapshotId).orElse(null);
+    if (snapshot == null) {
+      return VmOperationResult.failure("Snapshot not found");
+    }
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElse(null);
+    if (provider == null) {
+      return VmOperationResult.failure("No provider available");
+    }
+    VmSnapshotRequest request =
+        new VmSnapshotRequest(
+            vm.getId(),
+            vm.getExternalId(),
+            VmSnapshotRequest.hypervisorName(snapshot.getId()),
+            snapshot.getName(),
+            snapshot.isIncludeMemory(),
+            correlationId(entry));
+    return switch (action) {
+      case CREATE -> provider.createSnapshot(request).join();
+      case DELETE -> provider.deleteSnapshot(request).join();
+      case REVERT -> provider.revertSnapshot(request).join();
+    };
   }
 
   // ── Console Resolve (special: writes result back into command payload) ────
@@ -1334,32 +1653,40 @@ public class VmTaskExecutor {
       return;
     }
     for (int i = 0; i < nics.size(); i++) {
-      List<UUID> groups = VmNicPlanner.payloads(List.of(nics.get(i))).get(0).securityGroupIds();
-      if (groups.isEmpty()) {
-        continue;
-      }
-      String node = selectedNode(context);
-      if (node == null || result.externalVmId() == null || result.externalVmId().isBlank()) {
-        throw new IllegalStateException(
-            "firewall policy requires the selected node and Proxmox VM id");
-      }
-      long vmid = Long.parseLong(result.externalVmId());
-      if (context.getConnectionInfo() == null || securityGroupRuleRepository == null) {
-        throw new IllegalStateException("firewall policy cannot be loaded for VM " + vmid);
-      }
-      ProxmoxSecurityGroupApplier applier =
-          new ProxmoxSecurityGroupApplier(
-              new ProxmoxFirewallAdmin(
-                  new ProxmoxApiClient(
-                      context.getConnectionInfo().endpoint(),
-                      context.getConnectionInfo().credentials())));
-      String device = ProxmoxNicRenderer.render(nics.get(i));
-      for (UUID groupId : groups) {
-        List<RuleIntent> intents = loadRuleIntents(groupId);
-        Policy policy =
-            ProxmoxSecurityGroupTranslator.translate(groupId, intents, knownAddresses(intents));
-        applier.applyNic(node, vmid, "net" + i, device, policy);
-      }
+      applyFirewall(context, selectedNode(context), result.externalVmId(), "net" + i, nics.get(i));
+    }
+  }
+
+  private void applyFirewall(
+      ProviderContext context,
+      String node,
+      String externalVmId,
+      String iface,
+      ResolvedNicAttachment nic) {
+    List<UUID> groups = VmNicPlanner.payloads(List.of(nic)).get(0).securityGroupIds();
+    if (groups.isEmpty()) {
+      return;
+    }
+    if (node == null || externalVmId == null || externalVmId.isBlank()) {
+      throw new IllegalStateException(
+          "firewall policy requires the selected node and Proxmox VM id");
+    }
+    long vmid = Long.parseLong(externalVmId);
+    if (context.getConnectionInfo() == null || securityGroupRuleRepository == null) {
+      throw new IllegalStateException("firewall policy cannot be loaded for VM " + vmid);
+    }
+    ProxmoxSecurityGroupApplier applier =
+        new ProxmoxSecurityGroupApplier(
+            new ProxmoxFirewallAdmin(
+                new ProxmoxApiClient(
+                    context.getConnectionInfo().endpoint(),
+                    context.getConnectionInfo().credentials())));
+    String device = ProxmoxNicRenderer.render(nic);
+    for (UUID groupId : groups) {
+      List<RuleIntent> intents = loadRuleIntents(groupId);
+      Policy policy =
+          ProxmoxSecurityGroupTranslator.translate(groupId, intents, knownAddresses(intents));
+      applier.applyNic(node, vmid, iface, device, policy);
     }
   }
 

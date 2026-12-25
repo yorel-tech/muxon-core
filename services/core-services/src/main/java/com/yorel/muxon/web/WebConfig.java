@@ -26,13 +26,16 @@ public class WebConfig implements WebMvcConfigurer {
 
   private final TenantAccessInterceptor tenantAccessInterceptor;
   private final PermissionInterceptor permissionInterceptor;
+  private final TenantResourceInterceptor tenantResourceInterceptor;
 
   @Autowired
   public WebConfig(
       TenantAccessInterceptor tenantAccessInterceptor,
-      PermissionInterceptor permissionInterceptor) {
+      PermissionInterceptor permissionInterceptor,
+      TenantResourceInterceptor tenantResourceInterceptor) {
     this.tenantAccessInterceptor = tenantAccessInterceptor;
     this.permissionInterceptor = permissionInterceptor;
+    this.tenantResourceInterceptor = tenantResourceInterceptor;
   }
 
   @Override
@@ -41,5 +44,7 @@ public class WebConfig implements WebMvcConfigurer {
     registry.addInterceptor(permissionInterceptor).addPathPatterns("/api/**");
     // apply to tenant-scoped routes
     registry.addInterceptor(tenantAccessInterceptor).addPathPatterns("/api/v1/tenants/*/**");
+    // after both, so that a caller without access learns nothing about what exists
+    registry.addInterceptor(tenantResourceInterceptor).addPathPatterns("/api/**");
   }
 }

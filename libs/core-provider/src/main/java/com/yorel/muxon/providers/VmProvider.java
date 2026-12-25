@@ -118,6 +118,62 @@ public interface VmProvider {
    */
   CompletableFuture<ValidationResult> validateVmSpec(String spec);
 
+  /**
+   * Adds an empty disk to a running or stopped VM. A failed call leaves the VM as it was. The
+   * result of a successful change may name the VM's node in {@code
+   * vmInfo().metadata().get("node")}.
+   */
+  default CompletableFuture<VmOperationResult> addDisk(VmDiskChangeRequest request) {
+    return unsupportedDeviceChange();
+  }
+
+  /** Removes a disk and deletes its data. Succeeds when the VM no longer has the disk. */
+  default CompletableFuture<VmOperationResult> removeDisk(VmDiskChangeRequest request) {
+    return unsupportedDeviceChange();
+  }
+
+  /** Adds a network card to a running or stopped VM. A failed call leaves the VM as it was. */
+  default CompletableFuture<VmOperationResult> addNic(VmNicChangeRequest request) {
+    return unsupportedDeviceChange();
+  }
+
+  /** Removes a network card. Succeeds when the VM no longer has the card. */
+  default CompletableFuture<VmOperationResult> removeNic(VmNicChangeRequest request) {
+    return unsupportedDeviceChange();
+  }
+
+  private static CompletableFuture<VmOperationResult> unsupportedDeviceChange() {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("This provider cannot change a VM's disks or network cards"));
+  }
+
+  /** Change the CPUs, memory or disk sizes of an existing VM. */
+  default CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    return CompletableFuture.completedFuture(
+        VmResizeResult.failure("Resize is not supported by this provider"));
+  }
+
+  /** Take a snapshot of the VM's disks and, when asked, its memory. */
+  default CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
+  /** Delete a snapshot. Succeeds when the VM has no snapshot of that name. */
+  default CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
+  /**
+   * Return the VM to a snapshot. The result's {@code vmInfo} gives the power state the VM is left
+   * in: running when the snapshot holds memory, otherwise stopped.
+   */
+  default CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("Snapshots are not supported by this provider"));
+  }
+
   /** Attach an ISO (file path on provider storage) to a running or defined VM. */
   CompletableFuture<VmOperationResult> attachIso(VmIsoAttachProviderRequest request);
 

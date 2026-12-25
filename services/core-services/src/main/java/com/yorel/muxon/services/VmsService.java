@@ -129,6 +129,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.core.JacksonException;
@@ -204,7 +206,46 @@ public class VmsService {
     queueEntryPollReadTemplate.setReadOnly(true);
   }
 
+  /** A checked VM that is not saved yet, or saved and not dispatched yet. */
+  public record NewVm(VmEntity entity, VmSpec spec, VmCreateRequest request) {}
+
   public VmCreateResponse createVm(UUID tenantId, VmCreateRequest request) {
+    NewVm vm = prepareVm(tenantId, request);
+    UUID grantId = vm.entity().getTenantDatacenterGrantId();
+    // Check the grant's limits and save the VM in one transaction, committed before dispatch so the
+    // orchestrator can read the row.
+    new TransactionTemplate(transactionManager)
+        .executeWithoutResult(
+            status -> {
+              tenantQuotaService.checkVmFits(grantId, vm.spec());
+              requireFreeNames(grantId, List.of(vm.entity().getName()));
+              vmRepository.save(vm.entity());
+            });
+    return dispatchCreate(tenantId, vm);
+  }
+
+  /**
+   * Checks several new VMs of one grant and saves them, all or none. The caller's transaction must
+   * commit before it passes each of them to {@link #dispatchCreate}.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public List<NewVm> saveVms(UUID tenantId, UUID grantId, List<VmCreateRequest> requests) {
+    List<NewVm> vms = requests.stream().map(request -> prepareVm(tenantId, request)).toList();
+    tenantQuotaService.checkVmsFit(grantId, vms.stream().map(NewVm::spec).toList());
+    requireFreeNames(grantId, vms.stream().map(vm -> vm.entity().getName()).toList());
+    vms.forEach(vm -> vmRepository.save(vm.entity()));
+    return vms;
+  }
+
+  private void requireFreeNames(UUID grantId, List<String> names) {
+    List<String> used = vmRepository.findNamesInUse(grantId, names);
+    if (!used.isEmpty()) {
+      throw new IllegalStateException(
+          "The datacenter already has a VM named " + String.join(", ", used));
+    }
+  }
+
+  private NewVm prepareVm(UUID tenantId, VmCreateRequest request) {
     TenantDatacenterGrantEntity grant =
         tenantDatacenterGrantRepository
             .findByIdAndTenant_Id(request.getTenantDatacenterGrantId(), tenantId)
@@ -274,6 +315,7 @@ public class VmsService {
     vm.setName(request.getName());
     vm.setDescription(request.getDescription());
     VmSpec finalSpec = request.getSpec();
+    VmDevices.clearServerFields(finalSpec);
     if (request.getComputeProfileId() != null) {
       if (finalSpec == null) {
         finalSpec = new VmSpec();
@@ -345,19 +387,14 @@ public class VmsService {
       }
     }
 
-    // Check the grant's limits and save the VM in one transaction, committed before dispatch so the
-    // orchestrator can read the row.
-    VmSpec requestedSpec = finalSpec;
-    TransactionTemplate createTx = new TransactionTemplate(transactionManager);
-    VmEntity saved =
-        createTx.execute(
-            status -> {
-              tenantQuotaService.checkVmFits(grant.getId(), requestedSpec);
-              return vmRepository.save(vm);
-            });
+    return new NewVm(vm, finalSpec, request);
+  }
 
+  /** Starts the creation of a saved VM. Marks the VM as failed if that is not possible. */
+  public VmCreateResponse dispatchCreate(UUID tenantId, NewVm vm) {
+    VmEntity saved = vm.entity();
     // Dispatch VM creation workflow to orchestrator via gRPC
-    CreateVMRequest grpcRequest = buildGrpcCreateRequest(saved, request);
+    CreateVMRequest grpcRequest = buildGrpcCreateRequest(saved, vm.request());
     if (log.isDebugEnabled()) {
       log.debug(
           "VM create dispatch gRPC: vmId={}, correlationId={}, grantId={}, specJsonChars={}, "
@@ -373,7 +410,8 @@ public class VmsService {
       jobResponse = vmWorkflowStub.createVM(grpcRequest);
     } catch (RuntimeException e) {
       // Do not leave the VM PENDING, where it would hold the tenant's quota indefinitely.
-      createTx.executeWithoutResult(status -> vmRepository.markCreateDispatchFailed(saved.getId()));
+      new TransactionTemplate(transactionManager)
+          .executeWithoutResult(status -> vmRepository.markCreateDispatchFailed(saved.getId()));
       throw e;
     }
     log.debug(
@@ -395,7 +433,7 @@ public class VmsService {
    * Checks that the stack, subnets and security groups of a new VM are usable in its grant. Without
    * this, a caller could name another tenant's network by ID.
    */
-  private void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
+  void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
     if (stackId != null
         && !stackRepository.existsByIdAndTenantDatacenterGrantId(stackId, grantId)) {
       throw unprocessable("Stack " + stackId + " does not belong to the VM's datacenter grant");
@@ -403,7 +441,6 @@ public class VmsService {
     if (nics == null) {
       return;
     }
-    UUID principalId = stackId != null ? stackId : tenantId;
     for (NicSpec nic : nics) {
       UUID subnetId = nic.getSubnetId();
       if (subnetId != null) {
@@ -411,7 +448,7 @@ public class VmsService {
           throw unprocessable(
               "Subnet " + subnetId + " does not belong to the VM's datacenter grant");
         }
-        if (!subnetRbacService.hasPermission(subnetId, principalId, "ATTACH")) {
+        if (!subnetRbacService.canAttach(subnetId, tenantId, stackId)) {
           throw new PermissionDeniedException(
               "Stack/user does not have ATTACH permission on subnet " + subnetId);
         }
@@ -432,8 +469,7 @@ public class VmsService {
    * the VM names. Where the grant limits storage by class, every disk must have a class, or it
    * would count toward none of those limits.
    */
-  private void requireAllowedStorageClasses(
-      UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
+  void requireAllowedStorageClasses(UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
     StorageSpec storage = spec.getStorage();
     String defaultClass = storage == null ? null : storage.getVmStorageClass();
     List<DiskSpec> disks =
@@ -522,6 +558,20 @@ public class VmsService {
       // entityPage = vmRepository.findByStatus(...);
     }
 
+    return toListResponse(entityPage, page, perPage);
+  }
+
+  /** The VMs in a stack, newest first. Deleted VMs are no longer part of it. */
+  public VmListResponse listStackVms(UUID stackId, int page, int perPage) {
+    Pageable pageable = PageRequest.of(page - 1, perPage, vmListSort(null, null));
+    return toListResponse(
+        vmRepository.findByStackIdAndStatusNot(
+            stackId, com.yorel.muxon.api.enums.VmStatus.DELETED, pageable),
+        page,
+        perPage);
+  }
+
+  private VmListResponse toListResponse(Page<VmEntity> entityPage, int page, int perPage) {
     boolean showsInfrastructure = infrastructureAccess.isAllowed();
     List<Vm> vms =
         entityPage.getContent().stream()
