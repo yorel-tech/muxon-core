@@ -45,16 +45,6 @@ public class StackService {
     return stackRepository.findByTenantDatacenterGrantId(grant.getId());
   }
 
-  @Transactional
-  public StackEntity create(
-      UUID tenantId,
-      UUID datacenterId,
-      String name,
-      String description,
-      Map<String, String> metadata) {
-    return create(tenantId, datacenterId, name, description, metadata, null);
-  }
-
   /**
    * @param expiresAt the expiry date asked for, or null
    */
