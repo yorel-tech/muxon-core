@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.SubnetRbacEntity;
 import com.yorel.muxon.db.model.SubnetRbacEntity.SubnetPrincipalType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -56,14 +57,15 @@ public interface SubnetRbacRepository extends JpaRepository<SubnetRbacEntity, UU
       @Param("principalId") UUID principalId,
       @Param("permission") String permission);
 
+  /** Subnets of a VPC that any of the principals has a permission on. */
   @Query(
       value =
           "SELECT DISTINCT r.subnet_id FROM subnet_rbac r "
               + "INNER JOIN subnet s ON s.id = r.subnet_id "
-              + "WHERE r.principal_id = :principalId "
+              + "WHERE r.principal_id IN (:principalIds) "
               + "AND s.vpc_id = :vpcId "
               + "AND cardinality(r.permissions) > 0",
       nativeQuery = true)
   List<UUID> findAuthorizedSubnetIds(
-      @Param("principalId") UUID principalId, @Param("vpcId") UUID vpcId);
+      @Param("principalIds") Collection<UUID> principalIds, @Param("vpcId") UUID vpcId);
 }

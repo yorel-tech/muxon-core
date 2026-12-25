@@ -173,6 +173,7 @@ public class OidcUserService {
           user.get("firstName") != null && user.get("lastName") != null
               ? user.get("firstName").asText() + " " + user.get("lastName").asText()
               : null);
+      info.setEnabled(user.get("enabled") == null || user.get("enabled").asBoolean());
       return info;
     } catch (JacksonException e) {
       throw new RuntimeException("Failed to parse user", e);

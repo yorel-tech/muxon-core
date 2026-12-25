@@ -178,7 +178,7 @@ class VpcAndStackRemovalTest extends StorageIntegrationTestBase {
 
     new ResourceDatabasePopulator(
             new ClassPathResource(
-                "db/migration/oss/V202612241900__remove_deleted_vpcs_and_stacks.sql"))
+                "db/migration/oss/V202612250430__remove_deleted_vpcs_and_stacks.sql"))
         .execute(db.getDataSource());
 
     assertEquals(0, count("vpc", "id", gone));

@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.Stack;
+import com.yorel.muxon.api.model.StackList;
 import com.yorel.muxon.api.model.VmListResponse;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
@@ -46,14 +48,28 @@ public class StacksController {
 
   @GetMapping
   @RequiresPermission(Permission.Actions.STACK_READ)
-  public ResponseEntity<List<StackEntity>> listStacks(
-      @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
-    return ResponseEntity.ok(stackService.listByGrant(tenantId, datacenterId));
+  public ResponseEntity<StackList> listStacks(
+      @PathVariable UUID tenantId,
+      @PathVariable UUID datacenterId,
+      @RequestParam(defaultValue = "1") int page,
+      @RequestParam(defaultValue = "20") int perPage) {
+    List<StackEntity> stacks = stackService.listByGrant(tenantId, datacenterId);
+    StackList list = new StackList();
+    list.setTotal(stacks.size());
+    list.setPage(page);
+    list.setPerPage(perPage);
+    list.setItems(
+        stacks.stream()
+            .skip((page - 1L) * perPage)
+            .limit(perPage)
+            .map(StackResourceModels::toModel)
+            .toList());
+    return ResponseEntity.ok(list);
   }
 
   @PostMapping
   @RequiresPermission(Permission.Actions.STACK_MANAGE)
-  public ResponseEntity<StackEntity> createStack(
+  public ResponseEntity<Stack> createStack(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @RequestBody Map<String, Object> body) {
@@ -62,19 +78,20 @@ public class StacksController {
     @SuppressWarnings("unchecked")
     Map<String, String> metadata = (Map<String, String>) body.get("metadata");
     StackEntity stack = stackService.create(tenantId, datacenterId, name, description, metadata);
-    return ResponseEntity.status(201).body(stack);
+    return ResponseEntity.status(201).body(StackResourceModels.toModel(stack));
   }
 
   @GetMapping("/{stackId}")
   @RequiresPermission(Permission.Actions.STACK_READ)
-  public ResponseEntity<StackEntity> getStack(
+  public ResponseEntity<Stack> getStack(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId, @PathVariable UUID stackId) {
-    return ResponseEntity.ok(stackService.getByIdAndTenant(stackId, tenantId));
+    return ResponseEntity.ok(
+        StackResourceModels.toModel(stackService.getByIdAndTenant(stackId, tenantId)));
   }
 
   @PutMapping("/{stackId}")
   @RequiresPermission(Permission.Actions.STACK_EDIT)
-  public ResponseEntity<StackEntity> updateStack(
+  public ResponseEntity<Stack> updateStack(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @PathVariable UUID stackId,
@@ -83,7 +100,8 @@ public class StacksController {
     String description = (String) body.get("description");
     @SuppressWarnings("unchecked")
     Map<String, String> metadata = (Map<String, String>) body.get("metadata");
-    return ResponseEntity.ok(stackService.update(stackId, name, description, metadata));
+    return ResponseEntity.ok(
+        StackResourceModels.toModel(stackService.update(stackId, name, description, metadata)));
   }
 
   @DeleteMapping("/{stackId}")

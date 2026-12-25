@@ -41,6 +41,14 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
           + "AND s.vpc.tenant.id = g.tenant.id AND s.datacenter.id = g.datacenter.id")
   boolean belongsToGrant(@Param("subnetId") UUID subnetId, @Param("grantId") UUID grantId);
 
+  /** Subnets in the VPCs of the grant's tenant and in the grant's datacenter, with their VPC. */
+  @Query(
+      "SELECT s FROM SubnetEntity s JOIN FETCH s.vpc v, TenantDatacenterGrantEntity g "
+          + "WHERE g.id = :grantId AND v.tenant.id = g.tenant.id "
+          + "AND s.datacenter.id = g.datacenter.id AND s.status <> :excluded")
+  List<SubnetEntity> findInGrantByStatusNot(
+      @Param("grantId") UUID grantId, @Param("excluded") SubnetEntity.SubnetStatus excluded);
+
   /**
    * Check for CIDR overlap within the same VPC (excluding a specific subnet by ID if updating).
    * Uses PostgreSQL inet operators via a native query.

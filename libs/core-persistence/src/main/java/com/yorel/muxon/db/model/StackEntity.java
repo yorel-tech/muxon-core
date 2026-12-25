@@ -58,6 +58,10 @@ public class StackEntity {
   @JdbcTypeCode(SqlTypes.JSON)
   private Map<String, String> metadata;
 
+  /** Blueprint the stack was deployed from; null if none, or once the blueprint is deleted. */
+  @Column(name = "blueprint_id")
+  private UUID blueprintId;
+
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
 
@@ -123,6 +127,14 @@ public class StackEntity {
 
   public void setMetadata(Map<String, String> metadata) {
     this.metadata = metadata;
+  }
+
+  public UUID getBlueprintId() {
+    return blueprintId;
+  }
+
+  public void setBlueprintId(UUID blueprintId) {
+    this.blueprintId = blueprintId;
   }
 
   public Instant getCreatedAt() {

@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.worker.executors;
 
+import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.customization.ScriptFetcher;
@@ -32,6 +34,7 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
+import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
@@ -131,6 +134,7 @@ public class VmTaskExecutor {
   @Autowired private VmRepository vmRepository;
   @Autowired private ContentItemRepository contentItemRepository;
   @Autowired private QueueEntryRepository queueEntryRepository;
+  @Autowired private JobRepository jobRepository;
 
   @Autowired private StorageOverrideRepository storageOverrideRepository;
 
@@ -222,7 +226,7 @@ public class VmTaskExecutor {
           "VM create: no provider context for grantId={} vmId={}",
           vm.getTenantDatacenterGrantId(),
           vmId);
-      failTask(entry, "Failed to create provider context");
+      failCreation(entry, vmId, "Failed to create provider context");
       return;
     }
     VmProvider provider =
@@ -234,7 +238,7 @@ public class VmTaskExecutor {
           "VM create: no VmProvider bean for grantId={} vmId={}",
           vm.getTenantDatacenterGrantId(),
           vmId);
-      failTask(entry, "No provider available for datacenter");
+      failCreation(entry, vmId, "No provider available for datacenter");
       return;
     }
 
@@ -480,6 +484,15 @@ public class VmTaskExecutor {
       }
       failTask(entry, errorMsg);
     }
+  }
+
+  private void failCreation(CommandMessage entry, UUID vmId, String message) {
+    publishEntityEvent(
+        EntityEventTypes.VM_CREATION_FAILED,
+        vmId,
+        entry.id(),
+        Map.of("error_code", "PROVIDER_UNAVAILABLE", "message", message));
+    failTask(entry, message);
   }
 
   private InstallSpec readInstall(VmEntity vm) {
@@ -763,33 +776,61 @@ public class VmTaskExecutor {
     VmEntity vm = requireVm(vmId, entry);
     if (vm == null) return;
 
-    VmProvider provider = resolveProvider(vm, entry);
-    if (provider == null) return;
-
-    if (log.isDebugEnabled()) {
-      log.debug(
-          "VM delete: vmId={}, externalVmIdSet={}, grantId={}, providerId={}",
-          vmId,
-          vm.getExternalId() != null && !vm.getExternalId().isBlank(),
-          vm.getTenantDatacenterGrantId(),
-          provider.id());
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElse(null);
+    String failure = "No provider available";
+    if (provider != null) {
+      if (log.isDebugEnabled()) {
+        log.debug(
+            "VM delete: vmId={}, externalVmIdSet={}, grantId={}, providerId={}",
+            vmId,
+            vm.getExternalId() != null && !vm.getExternalId().isBlank(),
+            vm.getTenantDatacenterGrantId(),
+            provider.id());
+      }
+      VmDeletionRequest delRequest =
+          VmDeletionRequest.builder().vmId(vmId).correlationId(correlationId(entry)).build();
+      try {
+        VmDeletionResult result = provider.deleteVm(delRequest).join();
+        if (result.resultType() == VmDeletionResult.ResultType.SUCCESS) {
+          failure = null;
+        } else {
+          failure = result.message() != null ? result.message() : "VM deletion failed";
+        }
+      } catch (RuntimeException e) {
+        failure = e.getMessage() != null ? e.getMessage() : "VM deletion failed";
+      }
     }
-    VmDeletionRequest delRequest =
-        VmDeletionRequest.builder().vmId(vmId).correlationId(correlationId(entry)).build();
-    VmDeletionResult result = provider.deleteVm(delRequest).join();
 
-    if (result.resultType() == VmDeletionResult.ResultType.SUCCESS) {
-      publishEntityEvent(EntityEventTypes.VM_DELETED, vmId, entry.id(), Map.of());
-      completeTask(entry);
-    } else {
-      String msg = result.message() != null ? result.message() : "VM deletion failed";
-      publishEntityEvent(
-          EntityEventTypes.VM_DELETION_FAILED,
-          vmId,
-          entry.id(),
-          Map.of("error_code", "PROVIDER_ERROR", "message", msg));
-      failTask(entry, msg);
+    // A VM whose build failed has nothing on the hypervisor to remove, so only its record is left.
+    if (failure != null && !neverBuilt(vm)) {
+      if (provider != null) {
+        publishEntityEvent(
+            EntityEventTypes.VM_DELETION_FAILED,
+            vmId,
+            entry.id(),
+            Map.of("error_code", "PROVIDER_ERROR", "message", failure));
+      }
+      failTask(entry, failure);
+      return;
     }
+    if (failure != null) {
+      log.info("Deleting VM {} that was never built (provider said: {})", vmId, failure);
+    }
+    publishEntityEvent(EntityEventTypes.VM_DELETED, vmId, entry.id(), Map.of());
+    completeTask(entry);
+  }
+
+  /** Whether the VM never got onto a hypervisor, and no job is still putting it there. */
+  private boolean neverBuilt(VmEntity vm) {
+    if (vm.getExternalId() != null && !vm.getExternalId().isBlank()) return false;
+    return jobRepository
+        .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
+            List.of(vm.getId()), List.of(JobStatus.PENDING, JobStatus.RUNNING))
+        .stream()
+        .noneMatch(job -> job.getJobType() == JobType.VM_CREATE);
   }
 
   // ── VM Migrate ────────────────────────────────────────────────────────────
