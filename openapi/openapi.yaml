@@ -53,6 +53,10 @@ tags:
   description: Expiry dates of VMs and stacks
 - name: Users
   description: User management operations
+- name: Accounts
+  description: Accounts in the identity provider
+- name: Directory
+  description: Active Directory or LDAP sign-in
 - name: StorageClasses
   description: Capability-based storage class management
 - name: ProviderStorage
@@ -435,6 +439,24 @@ paths:
     $ref: './content_library.yaml#/paths/~1tenants~1{tenantId}~1content-libraries~1{libraryId}~1items~1{itemId}~1uploads~1{uploadId}~1complete'
 
   # Users
+  /api/v1/accounts:
+    $ref: './identity.yaml#/paths/~1accounts'
+  /api/v1/accounts/{accountId}:
+    $ref: './identity.yaml#/paths/~1accounts~1{accountId}'
+  /api/v1/accounts/{accountId}/password:
+    $ref: './identity.yaml#/paths/~1accounts~1{accountId}~1password'
+  /api/v1/directory:
+    $ref: './identity.yaml#/paths/~1directory'
+  /api/v1/directory/test:
+    $ref: './identity.yaml#/paths/~1directory~1test'
+  /api/v1/directory/sync:
+    $ref: './identity.yaml#/paths/~1directory~1sync'
+  /api/v1/directory/groups:
+    $ref: './identity.yaml#/paths/~1directory~1groups'
+  /api/v1/directory/group-mappings:
+    $ref: './identity.yaml#/paths/~1directory~1group-mappings'
+  /api/v1/directory/group-mappings/{mappingId}:
+    $ref: './identity.yaml#/paths/~1directory~1group-mappings~1{mappingId}'
   /api/v1/system-users:
     $ref: './users.yaml#/paths/~1system-users'
   /api/v1/system-users/{userId}:

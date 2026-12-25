@@ -60,7 +60,11 @@
       "clientRoles": {
         "realm-management": [
           "view-users",
-          "view-groups"
+          "view-groups",
+          "query-groups",
+          "manage-users",
+          "view-realm",
+          "manage-realm"
         ]
       }
     }

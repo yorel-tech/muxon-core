@@ -59,8 +59,13 @@ public class UserRoleBindingViewEntity {
   @Column(name = "user_updated_at")
   private Instant userUpdatedAt;
 
-  // The view has one row per binding. Keying on user_id would collapse a user's bindings into one.
+  // One row per binding and holder. Keying on user_id would collapse a user's bindings into one,
+  // and
+  // keying on binding_id would collapse the members of a group into one.
   @Id
+  @Column(name = "row_id")
+  private UUID rowId;
+
   @Column(name = "binding_id")
   private UUID bindingId;
 

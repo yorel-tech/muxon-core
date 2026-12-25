@@ -1,0 +1,477 @@
+openapi: 3.0.3
+info:
+  title: Identity API
+  version: "1.0.0"
+  description: Local accounts, and Active Directory or LDAP sign-in
+
+tags:
+  - name: Accounts
+    description: Accounts in the identity provider
+  - name: Directory
+    description: Active Directory or LDAP connection and group roles
+
+components:
+  parameters:
+    accountId:
+      name: accountId
+      in: path
+      required: true
+      description: The identity provider's user ID
+      schema:
+        type: string
+        format: uuid
+    mappingId:
+      name: mappingId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    q:
+      name: q
+      in: query
+      required: false
+      schema:
+        type: string
+  schemas:
+    Account:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        email: { type: string }
+        firstName: { type: string }
+        lastName: { type: string }
+        enabled: { type: boolean }
+        source:
+          type: string
+          description: local, or directory for accounts read from Active Directory or LDAP
+          enum: [local, directory]
+    AccountList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        total: { type: integer }
+        page: { type: integer }
+        perPage: { type: integer }
+    AccountCreate:
+      type: object
+      required: [username, email, firstName, lastName, password]
+      properties:
+        username: { type: string, minLength: 1, maxLength: 255 }
+        email: { type: string, minLength: 3, maxLength: 255 }
+        firstName: { type: string, minLength: 1, maxLength: 255 }
+        lastName: { type: string, minLength: 1, maxLength: 255 }
+        password: { type: string, minLength: 8, maxLength: 200 }
+        temporary:
+          type: boolean
+          default: true
+          description: The person must choose a new password at first sign-in
+    AccountUpdate:
+      type: object
+      properties:
+        email: { type: string, minLength: 3, maxLength: 255 }
+        firstName: { type: string, minLength: 1, maxLength: 255 }
+        lastName: { type: string, minLength: 1, maxLength: 255 }
+        enabled: { type: boolean }
+    AccountPassword:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, minLength: 8, maxLength: 200 }
+        temporary: { type: boolean, default: true }
+    DirectorySettings:
+      type: object
+      required: [type, connectionUrl, bindDn, usersDn]
+      properties:
+        type:
+          type: string
+          enum: [active_directory, ldap]
+        connectionUrl: { type: string, description: ldap:// or ldaps:// address }
+        startTls: { type: boolean, default: false }
+        bindDn: { type: string }
+        bindPassword:
+          type: string
+          description: Write only. Leave out to keep the stored password.
+        usersDn: { type: string }
+        groupsDn:
+          type: string
+          description: Where the groups are. Needed to give roles to groups.
+        usernameAttribute:
+          type: string
+          description: Defaults to sAMAccountName for Active Directory and uid for LDAP
+        userFilter:
+          type: string
+          description: LDAP filter that limits who can sign in
+    Directory:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        type:
+          type: string
+          enum: [active_directory, ldap]
+        connectionUrl: { type: string }
+        startTls: { type: boolean }
+        bindDn: { type: string }
+        usersDn: { type: string }
+        groupsDn: { type: string }
+        usernameAttribute: { type: string }
+        userFilter: { type: string }
+    DirectoryTestResult:
+      type: object
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+    DirectoryGroup:
+      type: object
+      properties:
+        name: { type: string }
+        path: { type: string }
+    DirectoryGroupList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryGroup'
+    GroupMapping:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        group: { type: string }
+        roleName: { type: string }
+        scopeType:
+          type: string
+          enum: [system, tenant]
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+    GroupMappingCreate:
+      type: object
+      required: [group, roleName, scopeType]
+      properties:
+        group:
+          type: string
+          description: "Group path, for example /vm-admins"
+        roleName: { type: string }
+        scopeType:
+          type: string
+          enum: [system, tenant]
+        tenantId: { type: string, format: uuid }
+    GroupMappingList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GroupMapping'
+
+paths:
+  /accounts:
+    get:
+      operationId: listAccounts
+      tags: [Accounts]
+      summary: List the accounts in the identity provider
+      parameters:
+        - $ref: '#/components/parameters/q'
+        - $ref: './commons.yaml#/components/parameters/page'
+        - $ref: './commons.yaml#/components/parameters/perPage'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    post:
+      operationId: createAccount
+      tags: [Accounts]
+      summary: Create a local account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /accounts/{accountId}:
+    patch:
+      operationId: updateAccount
+      tags: [Accounts]
+      summary: Change, disable or enable a local account
+      parameters:
+        - $ref: '#/components/parameters/accountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdate'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    delete:
+      operationId: deleteAccount
+      tags: [Accounts]
+      summary: Delete a local account and its roles
+      parameters:
+        - $ref: '#/components/parameters/accountId'
+      responses:
+        '204':
+          description: No Content
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /accounts/{accountId}/password:
+    put:
+      operationId: resetAccountPassword
+      tags: [Accounts]
+      summary: Set a new password for a local account
+      parameters:
+        - $ref: '#/components/parameters/accountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountPassword'
+      responses:
+        '204':
+          description: No Content
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory:
+    get:
+      operationId: getDirectory
+      tags: [Directory]
+      summary: Get the Active Directory or LDAP connection
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directory'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    put:
+      operationId: saveDirectory
+      tags: [Directory]
+      summary: Connect or change the directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectorySettings'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directory'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    delete:
+      operationId: deleteDirectory
+      tags: [Directory]
+      summary: Disconnect the directory and remove its group mappings
+      responses:
+        '204':
+          description: No Content
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory/test:
+    post:
+      operationId: testDirectory
+      tags: [Directory]
+      summary: Try to connect and sign in with these settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DirectorySettings'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryTestResult'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory/sync:
+    post:
+      operationId: syncDirectory
+      tags: [Directory]
+      summary: Read users and groups from the directory now
+      responses:
+        '204':
+          description: No Content
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory/groups:
+    get:
+      operationId: listDirectoryGroups
+      tags: [Directory]
+      summary: Search the directory groups
+      parameters:
+        - $ref: '#/components/parameters/q'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DirectoryGroupList'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory/group-mappings:
+    get:
+      operationId: listGroupMappings
+      tags: [Directory]
+      summary: List the roles given to directory groups
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupMappingList'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    post:
+      operationId: createGroupMapping
+      tags: [Directory]
+      summary: Give a role to a directory group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupMappingCreate'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupMapping'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+  /directory/group-mappings/{mappingId}:
+    delete:
+      operationId: deleteGroupMapping
+      tags: [Directory]
+      summary: Take a role away from a directory group
+      parameters:
+        - $ref: '#/components/parameters/mappingId'
+      responses:
+        '204':
+          description: No Content
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'

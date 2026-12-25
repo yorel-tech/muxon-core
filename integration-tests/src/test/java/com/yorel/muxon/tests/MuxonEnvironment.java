@@ -54,6 +54,8 @@ public class MuxonEnvironment {
   private static final String POSTGRES_IMAGE = "postgres:18";
   private static final String KEYCLOAK_IMAGE = "quay.io/keycloak/keycloak:26.4.0";
 
+  private static final String LDAP_IMAGE = "osixia/openldap:1.5.0";
+
   // Network aliases
   private static final String POSTGRES_ALIAS = "postgres";
   private static final String KEYCLOAK_ALIAS = "keycloak";
@@ -328,6 +330,37 @@ public class MuxonEnvironment {
     }
   }
 
+  private GenericContainer<?> directory;
+
+  /**
+   * An LDAP server for the tests that connect one, reachable by Keycloak as {@code ldap://ldap}. It
+   * starts on first use.
+   */
+  public synchronized GenericContainer<?> getDirectory() {
+    waitForInitialization();
+    if (directory == null) {
+      GenericContainer<?> ldap =
+          new GenericContainer<>(DockerImageName.parse(LDAP_IMAGE))
+              .withNetwork(network)
+              .withNetworkAliases("ldap")
+              .withCreateContainerCmdModifier(cmd -> cmd.withName("muxon-its-ldap"))
+              .withEnv(
+                  Map.of(
+                      "LDAP_ORGANISATION", "Muxon Test",
+                      "LDAP_DOMAIN", "muxon.test",
+                      "LDAP_ADMIN_PASSWORD", DB_PASSWORD,
+                      "LDAP_TLS", "false"))
+              // The image starts a temporary server to set itself up, then stops it. Only the one
+              // that stays logs this line.
+              .waitingFor(
+                  Wait.forLogMessage(".*slapd starting.*", 1)
+                      .withStartupTimeout(java.time.Duration.ofMinutes(2)));
+      ldap.start();
+      directory = ldap;
+    }
+    return directory;
+  }
+
   /** Runs SQL against the test database and returns the output, one unaligned row per line. */
   public String sql(String statement) {
     waitForInitialization();
@@ -429,6 +462,10 @@ public class MuxonEnvironment {
   }
 
   public void stopInfrastructure() {
+    if (directory != null) {
+      directory.stop();
+      directory = null;
+    }
     if (orchestrator != null) {
       orchestrator.stop();
     }

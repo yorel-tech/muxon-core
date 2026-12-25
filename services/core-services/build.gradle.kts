@@ -48,6 +48,8 @@ dependencies {
     testImplementation("org.mockito:mockito-junit-jupiter:5.20.0")
     testImplementation("org.springframework:spring-test:7.0.5")
     testImplementation("com.icegreen:greenmail:2.1.18")
+    // MockRestServiceServer matches requests with Hamcrest.
+    testImplementation("org.hamcrest:hamcrest:3.0")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

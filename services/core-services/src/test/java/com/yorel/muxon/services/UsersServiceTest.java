@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.api.enums.RoleScopeType;
+import com.yorel.muxon.api.model.OidcUserList;
 import com.yorel.muxon.api.model.RoleBindingBulkCreate;
 import com.yorel.muxon.api.model.RoleBindingCreateItem;
 import com.yorel.muxon.api.model.RoleBindingCreateItem.SubjectTypeEnum;
@@ -49,6 +50,7 @@ import com.yorel.muxon.services.model.OidcUserInfo;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -339,5 +341,37 @@ class UsersServiceTest {
     ArgumentCaptor<List<RoleBindingEntity>> captor = ArgumentCaptor.forClass(List.class);
     verify(bindings).saveAll(captor.capture());
     return captor.getValue().get(0);
+  }
+
+  @Test
+  void groupsAreNotGivenRolesThroughTheUserEndpoints() {
+    RoleBindingBulkCreate request =
+        request("system:admin", RoleBindingCreateItem.ScopeTypeEnum.SYSTEM);
+    request.getBindings().get(0).setSubjectType(SubjectTypeEnum.GROUP);
+
+    assertThrows(IllegalArgumentException.class, () -> service.addSystemUsers(request));
+    verify(bindings, never()).saveAll(anyList());
+  }
+
+  @Test
+  void theIdentityProviderSearchesAndPagesItsUsers() {
+    EncryptionUtil.setKey(Base64.getEncoder().encodeToString(new byte[32]));
+    OidcIdentityProviderEntity idp = new OidcIdentityProviderEntity();
+    OidcMetadata metadata = new OidcMetadata();
+    metadata.setIssuerUri("http://kc/realms/muxon");
+    metadata.setClientId("muxon-api");
+    metadata.setClientSecret(EncryptionUtil.encrypt("secret"));
+    idp.setOidcMetadata(metadata);
+    UUID idpId = UUID.randomUUID();
+    when(identityProviders.findById(idpId)).thenReturn(Optional.of(idp));
+    when(oidcUsers.getUsers("http://kc/realms/muxon", "muxon-api", "secret", "al", 20, 10))
+        .thenReturn(List.of(new OidcUserInfo()));
+    when(oidcUsers.countUsers("http://kc/realms/muxon", "muxon-api", "secret", "al"))
+        .thenReturn(21);
+
+    OidcUserList page = service.listIdpUsers(idpId, 3, 10, "al");
+
+    assertEquals(21, page.getTotal());
+    assertEquals(1, page.getItems().size());
   }
 }
