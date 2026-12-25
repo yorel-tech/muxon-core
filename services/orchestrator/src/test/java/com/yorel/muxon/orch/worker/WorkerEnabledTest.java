@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -74,13 +75,19 @@ class WorkerEnabledTest {
             .metadata(Map.of())
             .build();
     when(queue.pollCommands(any(), anyInt())).thenReturn(List.of());
-    when(queue.pollCommands(eq(EntityType.VM), anyInt())).thenReturn(List.of(createVm));
+    when(queue.pollCommands(eq(EntityType.VM), anyInt()))
+        .thenReturn(List.of(createVm))
+        .thenReturn(List.of());
 
     orchestrator
         .withPropertyValues("muxon.enterprise.enabled=true")
-        .run(context -> context.getBean(UnifiedTaskPoller.class).pollAllQueues());
+        .run(
+            context -> {
+              context.getBean(UnifiedTaskPoller.class).pollAllQueues();
+              // VM commands run on their own threads; wait before the context closes.
+              verify(router, timeout(5000)).route(createVm);
+            });
 
-    verify(router).route(createVm);
     assertThat(output).contains("muxon.enterprise.enabled is no longer used");
   }
 
