@@ -1,0 +1,303 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.VmDiskResize;
+import com.yorel.muxon.api.model.VmResizeRequest;
+import com.yorel.muxon.api.model.VmSnapshotCreateRequest;
+import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.model.VmSnapshotEntity;
+import com.yorel.muxon.db.model.VmSnapshotStatus;
+import com.yorel.muxon.db.repository.JobRepository;
+import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VmSnapshotRepository;
+import com.yorel.muxon.grpc.workflow.v1.JobResponse;
+import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
+import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
+import tools.jackson.databind.ObjectMapper;
+
+class VmDayTwoServiceTest {
+
+  private static final String SPEC =
+      "{\"compute\":{\"cpus\":2,\"memorySizeMb\":2048},"
+          + "\"storage\":{\"disks\":[{\"sizeMb\":10240},{\"sizeMb\":20480,\"slot\":3}]}}";
+
+  private final VmRepository vms = mock(VmRepository.class);
+  private final VmSnapshotRepository snapshots = mock(VmSnapshotRepository.class);
+  private final JobRepository jobs = mock(JobRepository.class);
+  private final TenantQuotaService quota = mock(TenantQuotaService.class);
+  private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
+      mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
+  private final ObjectMapper objectMapper = new ObjectMapper();
+  private final UUID tenantId = UUID.randomUUID();
+  private final UUID jobId = UUID.randomUUID();
+  private final VmEntity vm = new VmEntity();
+  private VmDayTwoService service;
+
+  @BeforeEach
+  void setUp() {
+    PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+    service =
+        new VmDayTwoService(vms, snapshots, jobs, quota, workflow, objectMapper, transactions);
+    vm.setId(UUID.randomUUID());
+    vm.setTenantDatacenterGrantId(UUID.randomUUID());
+    vm.setExternalId("101");
+    vm.setSpec(SPEC);
+    vm.setStatus(VmStatus.STOPPED);
+    when(vms.findByIdAndTenantId(vm.getId(), tenantId)).thenReturn(Optional.of(vm));
+    when(vms.findById(vm.getId())).thenReturn(Optional.of(vm));
+    when(snapshots.save(any()))
+        .thenAnswer(
+            call -> {
+              VmSnapshotEntity saved = call.getArgument(0);
+              if (saved.getId() == null) {
+                saved.setId(UUID.randomUUID());
+              }
+              return saved;
+            });
+    JobResponse job = JobResponse.newBuilder().setJobId(jobId.toString()).build();
+    when(workflow.resizeVM(any())).thenReturn(job);
+    when(workflow.createVMSnapshot(any())).thenReturn(job);
+    when(workflow.deleteVMSnapshot(any())).thenReturn(job);
+    when(workflow.revertVMSnapshot(any())).thenReturn(job);
+  }
+
+  @Test
+  void resizeSendsOnlyWhatChangesAndReservesIt() {
+    var response =
+        service.resize(
+            tenantId,
+            vm.getId(),
+            new VmResizeRequest()
+                .cpus(4)
+                .memorySizeMb(2048)
+                .disks(List.of(disk(0, 10240), disk(3, 30720))));
+
+    assertEquals(jobId, response.getOperationId());
+    ArgumentCaptor<ResizeVMRequest> sent = ArgumentCaptor.forClass(ResizeVMRequest.class);
+    verify(workflow).resizeVM(sent.capture());
+    assertEquals(4, sent.getValue().getCpus());
+    assertEquals(0, sent.getValue().getMemoryMb());
+    assertEquals(Map.of(3, 30720L), sent.getValue().getDiskSizesMbMap());
+    var reserved = objectMapper.readTree(vm.getReservedSpec());
+    assertEquals(4, reserved.path("compute").path("cpus").asInt());
+    assertEquals(30720, reserved.path("storage").path("disks").path(1).path("sizeMb").asInt());
+    // The stored size only changes once the hypervisor reports it.
+    assertEquals(SPEC, vm.getSpec());
+  }
+
+  @Test
+  void shrinkingKeepsTheOldSizeReserved() {
+    service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(1).memorySizeMb(1024));
+
+    var reserved = objectMapper.readTree(vm.getReservedSpec()).path("compute");
+    assertEquals(2, reserved.path("cpus").asInt());
+    assertEquals(2048, reserved.path("memorySizeMb").asInt());
+  }
+
+  @Test
+  void runningVmCanGrowDisksButNotChangeCpus() {
+    vm.setStatus(VmStatus.ACTIVE);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(4)));
+    service.resize(tenantId, vm.getId(), new VmResizeRequest().disks(List.of(disk(0, 20480))));
+
+    verify(workflow).resizeVM(any());
+  }
+
+  @Test
+  void resizeRefusesWhatCannotBeDone() {
+    for (VmResizeRequest request :
+        List.of(
+            new VmResizeRequest().disks(List.of(disk(0, 5120))),
+            new VmResizeRequest().disks(List.of(disk(1, 40960))),
+            new VmResizeRequest().cpus(2).memorySizeMb(2048),
+            new VmResizeRequest())) {
+      assertThrows(
+          IllegalArgumentException.class, () -> service.resize(tenantId, vm.getId(), request));
+    }
+    verify(workflow, never()).resizeVM(any());
+    assertNull(vm.getReservedSpec());
+  }
+
+  @Test
+  void resizeOverTheGrantLimitStartsNoJob() {
+    doThrow(new QuotaExceededException(Map.of("maxCpus", "too many")))
+        .when(quota)
+        .checkChangeFits(any(), any(), any());
+
+    assertThrows(
+        QuotaExceededException.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(64)));
+    verify(workflow, never()).resizeVM(any());
+  }
+
+  @Test
+  void busyVmAndPendingDeviceChangeAreRefused() {
+    VmResizeRequest request = new VmResizeRequest().cpus(4);
+    when(jobs.findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(any(), any()))
+        .thenReturn(List.of(new JobEntity()));
+    assertThrows(IllegalStateException.class, () -> service.resize(tenantId, vm.getId(), request));
+
+    when(jobs.findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(any(), any()))
+        .thenReturn(List.of());
+    vm.setSpec(SPEC.replace("\"slot\":3", "\"slot\":3,\"state\":\"adding\""));
+    assertThrows(IllegalStateException.class, () -> service.resize(tenantId, vm.getId(), request));
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("a")));
+  }
+
+  @Test
+  void reservationWithoutAJobExpires() {
+    vm.setReservedSpec(SPEC);
+    vm.setUpdatedAt(Instant.now());
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(4)));
+
+    vm.setUpdatedAt(Instant.now().minusSeconds(3600));
+    service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(4));
+  }
+
+  @Test
+  void failedDispatchReleasesTheReservation() {
+    when(workflow.resizeVM(any())).thenThrow(new IllegalStateException("orchestrator down"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(4)));
+    assertNull(vm.getReservedSpec());
+  }
+
+  @Test
+  void anotherTenantsVmIsNotFound() {
+    assertThrows(
+        EntityNotFoundException.class, () -> service.listSnapshots(UUID.randomUUID(), vm.getId()));
+  }
+
+  @Test
+  void snapshotRecordsWhatTheVmWas() {
+    vm.setStatus(VmStatus.ACTIVE);
+
+    service.createSnapshot(tenantId, vm.getId(), named(" before upgrade ").includeMemory(true));
+
+    ArgumentCaptor<VmSnapshotEntity> saved = ArgumentCaptor.forClass(VmSnapshotEntity.class);
+    verify(snapshots).save(saved.capture());
+    assertEquals("before upgrade", saved.getValue().getName());
+    assertEquals(VmSnapshotStatus.CREATING, saved.getValue().getStatus());
+    assertEquals(SPEC, saved.getValue().getVmSpec());
+    ArgumentCaptor<VMSnapshotRequest> sent = ArgumentCaptor.forClass(VMSnapshotRequest.class);
+    verify(workflow).createVMSnapshot(sent.capture());
+    assertEquals(saved.getValue().getId().toString(), sent.getValue().getSnapshotId());
+  }
+
+  @Test
+  void snapshotRules() {
+    // Memory of a stopped VM.
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("a").includeMemory(true)));
+    vm.setCustomizationSeedPath("/seeds/vm.iso");
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("a")));
+    vm.setCustomizationSeedPath(null);
+    when(snapshots.existsByVmIdAndName(vm.getId(), "a")).thenReturn(true);
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("a")));
+    when(snapshots.countByVmId(vm.getId())).thenReturn((long) VmDayTwoService.MAX_SNAPSHOTS);
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("b")));
+    verify(workflow, never()).createVMSnapshot(any());
+  }
+
+  @Test
+  void revertChecksQuotaAndOnlyUsesAnAvailableSnapshot() {
+    VmSnapshotEntity snapshot = snapshot(VmSnapshotStatus.ERROR);
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.revertSnapshot(tenantId, vm.getId(), snapshot.getId()));
+
+    snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
+    service.revertSnapshot(tenantId, vm.getId(), snapshot.getId());
+
+    assertEquals(VmSnapshotStatus.REVERTING, snapshot.getStatus());
+    verify(quota).checkChangeFits(any(), any(), any());
+  }
+
+  @Test
+  void failedDeleteDispatchKeepsTheSnapshotAsItWas() {
+    VmSnapshotEntity snapshot = snapshot(VmSnapshotStatus.ERROR);
+    when(snapshots.findById(snapshot.getId())).thenReturn(Optional.of(snapshot));
+    when(workflow.deleteVMSnapshot(any())).thenThrow(new IllegalStateException("down"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.deleteSnapshot(tenantId, vm.getId(), snapshot.getId()));
+
+    assertEquals(VmSnapshotStatus.ERROR, snapshot.getStatus());
+  }
+
+  private VmSnapshotEntity snapshot(VmSnapshotStatus status) {
+    VmSnapshotEntity snapshot = new VmSnapshotEntity();
+    snapshot.setId(UUID.randomUUID());
+    snapshot.setVmId(vm.getId());
+    snapshot.setName("s");
+    snapshot.setStatus(status);
+    snapshot.setVmSpec(SPEC);
+    when(snapshots.findByIdAndVmId(snapshot.getId(), vm.getId())).thenReturn(Optional.of(snapshot));
+    return snapshot;
+  }
+
+  private static VmSnapshotCreateRequest named(String name) {
+    return new VmSnapshotCreateRequest().name(name);
+  }
+
+  private static VmDiskResize disk(int slot, int sizeMb) {
+    return new VmDiskResize().slot(slot).sizeMb(sizeMb);
+  }
+}

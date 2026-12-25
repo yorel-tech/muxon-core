@@ -131,6 +131,16 @@ public class EntityEventProcessor {
       case EntityEventTypes.VM_MIGRATED -> vmEventHandler.onMigrated(event);
       case EntityEventTypes.VM_ISO_ATTACHED -> vmEventHandler.onIsoAttached(event);
       case EntityEventTypes.VM_ISO_DETACHED -> vmEventHandler.onIsoDetached(event);
+      case EntityEventTypes.VM_RESIZED -> vmEventHandler.onResized(event);
+      case EntityEventTypes.VM_SNAPSHOT_CREATED -> vmEventHandler.onSnapshotCreated(event);
+      case EntityEventTypes.VM_SNAPSHOT_CREATE_FAILED ->
+          vmEventHandler.onSnapshotCreateFailed(event);
+      case EntityEventTypes.VM_SNAPSHOT_DELETED -> vmEventHandler.onSnapshotDeleted(event);
+      case EntityEventTypes.VM_SNAPSHOT_DELETE_FAILED ->
+          vmEventHandler.onSnapshotDeleteFailed(event);
+      case EntityEventTypes.VM_SNAPSHOT_REVERTED -> vmEventHandler.onSnapshotReverted(event);
+      case EntityEventTypes.VM_SNAPSHOT_REVERT_FAILED ->
+          vmEventHandler.onSnapshotRevertFailed(event);
       case EntityEventTypes.VM_CUSTOMIZATION_STATUS_UPDATED,
           EntityEventTypes.VM_CUSTOMIZATION_COMPLETE,
           EntityEventTypes.VM_CUSTOMIZATION_FAILED ->
