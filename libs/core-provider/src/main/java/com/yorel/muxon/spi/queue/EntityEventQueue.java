@@ -79,6 +79,8 @@ public interface EntityEventQueue {
     String VM_MIGRATED = "vm.migrated";
     String VM_ISO_ATTACHED = "vm.iso.attached";
     String VM_ISO_DETACHED = "vm.iso.detached";
+    String VM_DEVICE_CHANGED = "vm.device.changed";
+    String VM_DEVICE_CHANGE_FAILED = "vm.device.change_failed";
     String VM_RESIZED = "vm.resized";
     String VM_SNAPSHOT_CREATED = "vm.snapshot.created";
     String VM_SNAPSHOT_CREATE_FAILED = "vm.snapshot.create_failed";
