@@ -31,8 +31,9 @@ dependencies {
 }
 
 tasks.test {
-    // proxmox needs a Proxmox server, compose needs Docker with Compose; each has its own task.
-    useJUnitPlatform { excludeTags("proxmox", "compose") }
+    // proxmox needs a Proxmox server, compose needs Docker with Compose, and scale takes long; each
+    // has its own task.
+    useJUnitPlatform { excludeTags("proxmox", "compose", "scale") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
 }
@@ -49,6 +50,21 @@ tasks.register<Test>("proxmoxTest") {
         excludeEngines("junit-platform-suite")
     }
     // The server is not an input Gradle knows about.
+    outputs.upToDateWhen { false }
+}
+
+// Creates many tenants and VMs on a simulated three-node Proxmox cluster; MUXON_SCALE_* set the size.
+tasks.register<Test>("scaleTest") {
+    description = "Runs the scale test."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("scale")
+        excludeEngines("junit-platform-suite")
+    }
+    environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+    testLogging.showStandardStreams = true
     outputs.upToDateWhen { false }
 }
 
