@@ -136,7 +136,7 @@ class VpcResourceScopeTest {
     when(vpcs.findById(VPC)).thenReturn(Optional.of(vpc));
     when(tunnels.existsByVpcId(VPC)).thenReturn(true);
     assertThrows(IllegalStateException.class, () -> service.delete(VPC));
-    verify(vpcs, never()).save(any());
+    verify(vpcs, never()).delete(any());
   }
 
   @Test

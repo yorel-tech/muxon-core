@@ -31,6 +31,7 @@ import com.yorel.muxon.db.repository.FloatingIpRepository;
 import com.yorel.muxon.db.repository.LoadBalancerRepository;
 import com.yorel.muxon.db.repository.NatGatewayRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.events.FloatingIpChangedEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,6 +61,7 @@ class GatewaysServiceFloatingIpEventTest {
     ReflectionTestUtils.setField(service, "natRepository", mock(NatGatewayRepository.class));
     ReflectionTestUtils.setField(
         service, "loadBalancerRepository", mock(LoadBalancerRepository.class));
+    ReflectionTestUtils.setField(service, "vpnTunnelRepository", mock(VpnTunnelRepository.class));
     ReflectionTestUtils.setField(service, "eventPublisher", publisher);
     TenantEntity tenant = new TenantEntity();
     tenant.setId(UUID.randomUUID());

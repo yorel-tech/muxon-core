@@ -30,6 +30,7 @@ import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,7 @@ class VpcAndStackDeletionTest {
 
   @Mock private VpcRepository vpcs;
   @Mock private SubnetRepository subnets;
+  @Mock private VpnTunnelRepository vpnTunnels;
   @Mock private StackRepository stacks;
   @Mock private IpamPrefixDelegationRepository delegations;
   @Mock private SubnetRbacRepository subnetAccess;

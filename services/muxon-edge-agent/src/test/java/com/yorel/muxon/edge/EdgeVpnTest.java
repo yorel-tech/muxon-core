@@ -290,6 +290,7 @@ class EdgeVpnTest {
                 1,
                 mode,
                 "203.0.113.1",
+                null,
                 List.of(new SubnetNic(SUBNET, "10.20.1.0/24", "10.20.1.1", null)),
                 List.of(new RouteEntry("0.0.0.0/0", "INTERNET_GATEWAY", null)),
                 List.of(),

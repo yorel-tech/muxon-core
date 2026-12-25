@@ -47,35 +47,7 @@ public record EdgeVpcSnapshot(
     vpnTunnels = vpnTunnels == null ? List.of() : List.copyOf(vpnTunnels);
   }
 
-  /** Snapshot of a VPC without a VPN. */
-  public EdgeVpcSnapshot(
-      UUID vpcId,
-      UUID edgeNodeId,
-      long generation,
-      String advertisementMode,
-      String upstreamNextHop,
-      List<SubnetNic> subnets,
-      List<RouteEntry> routes,
-      List<NatGateway> natGateways,
-      List<FloatingAssociation> floatingIps,
-      List<AddressService> addressServices,
-      List<EdgeDesiredState.EdgeLoadBalancer> loadBalancers) {
-    this(
-        vpcId,
-        edgeNodeId,
-        generation,
-        advertisementMode,
-        upstreamNextHop,
-        subnets,
-        routes,
-        natGateways,
-        floatingIps,
-        addressServices,
-        loadBalancers,
-        null);
-  }
-
-  /** A snapshot for an uplink whose own network is not known. */
+  /** A snapshot without a VPN, for an uplink whose own network is not known. */
   public EdgeVpcSnapshot(
       UUID vpcId,
       UUID edgeNodeId,
@@ -100,7 +72,8 @@ public record EdgeVpcSnapshot(
         natGateways,
         floatingIps,
         addressServices,
-        loadBalancers);
+        loadBalancers,
+        null);
   }
 
   public record SubnetNic(

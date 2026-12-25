@@ -80,12 +80,6 @@ public final class Ipv4 {
     return 1L << (32 - Integer.parseInt(cidr.substring(cidr.indexOf('/') + 1)));
   }
 
-  /** True when the two blocks share at least one address. */
-  public static boolean overlaps(String first, String second) {
-    return network(first) < network(second) + size(second)
-        && network(second) < network(first) + size(first);
-  }
-
   /** False for anything that is not IPv4. */
   public static boolean contains(String cidr, String address) {
     if (!isCidr(cidr) || !isAddress(address)) {

@@ -64,6 +64,33 @@ class EdgeVpnTunnelTest {
   }
 
   @Test
+  void aRemoteNetworkWinsOverTheNetworkOfTheUplink() {
+    assertTrue(hasUplinkNetwork("192.168.1.0/24"));
+    assertFalse(hasUplinkNetwork("203.0.0.0/16"));
+  }
+
+  private static boolean hasUplinkNetwork(String remote) {
+    return EdgeDesiredStateBuilder.build(
+            new EdgeVpcSnapshot(
+                VPC,
+                NODE,
+                1,
+                "ON_LINK",
+                "203.0.113.1",
+                "203.0.113.0/24",
+                List.of(),
+                List.of(new EdgeVpcSnapshot.RouteEntry("0.0.0.0/0", "INTERNET_GATEWAY", "igw")),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(tunnel(1, "first-key", remote))))
+        .routes()
+        .stream()
+        .anyMatch(route -> "ON_LINK".equals(route.targetType()));
+  }
+
+  @Test
   void overlappingNetworksAreFound() {
     assertTrue(Ipv4.overlaps("10.0.0.0/8", "10.5.0.0/16"));
     assertTrue(Ipv4.overlaps("10.5.0.0/16", "10.0.0.0/8"));
@@ -92,6 +119,7 @@ class EdgeVpnTunnelTest {
             VPC,
             NODE,
             1,
+            null,
             null,
             null,
             List.of(),

@@ -176,8 +176,8 @@ public final class EdgeDesiredStateBuilder {
 
   /**
    * The network of the uplink itself. Without this route, answers to machines on that network go to
-   * the upstream router, which drops them because it did not see the request. Routes and subnets of
-   * the VPC win over it.
+   * the upstream router, which drops them because it did not see the request. Routes, subnets and
+   * remote VPN networks of the VPC win over it.
    */
   private static EdgeRoute onLinkRoute(
       EdgeVpcSnapshot snapshot, String mode, List<EdgeRoute> routes) {
@@ -193,8 +193,10 @@ public final class EdgeDesiredStateBuilder {
             .anyMatch(type -> "INTERNET_GATEWAY".equals(type) || "NAT_GATEWAY".equals(type));
     boolean taken =
         routes.stream().anyMatch(route -> network.equals(route.destinationCidr()))
-            || snapshot.subnets().stream()
-                .anyMatch(subnet -> Ipv4.overlaps(network, subnet.cidr()));
+            || snapshot.subnets().stream().anyMatch(subnet -> Ipv4.overlaps(network, subnet.cidr()))
+            || snapshot.vpnTunnels().stream()
+                .flatMap(tunnel -> tunnel.remoteCidrs().stream())
+                .anyMatch(remote -> Ipv4.overlaps(network, remote));
     return usesUplink && !taken ? new EdgeRoute(network, "ON_LINK", "") : null;
   }
 
