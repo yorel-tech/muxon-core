@@ -601,6 +601,36 @@ tables:
       created_at: { type: timestamptz, nullable: false }
       updated_at: { type: timestamptz, nullable: false }
 
+  edge_vpc_state:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      vpc_id: { type: uuid, nullable: false }
+      edge_node_id: { type: uuid, nullable: false, references: network_edge_node.id }
+      generation: { type: bigint, nullable: false }
+      content_digest: { type: text, nullable: true }
+      attachments: { type: jsonb, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  vpn_tunnel:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      vpc_id: { type: uuid, nullable: false, references: vpc.id }
+      floating_ip_id: { type: uuid, nullable: false, references: floating_ip.id }
+      network_edge_node_id: { type: uuid, nullable: true, references: network_edge_node.id }
+      name: { type: text, nullable: false }
+      type: { type: text, nullable: false }
+      peer_address: { type: text, nullable: false }
+      peer_id: { type: text, nullable: true }
+      remote_cidrs: { type: "text[]", nullable: false }
+      pre_shared_key: { type: text, nullable: false }
+      pre_shared_key_version: { type: int, nullable: false }
+      status: { type: text, nullable: false }
+      connection_state: { type: text, nullable: false }
+      connection_checked_at: { type: timestamptz, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
   network_operation:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }

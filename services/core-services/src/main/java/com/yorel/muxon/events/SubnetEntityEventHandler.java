@@ -19,11 +19,13 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +44,9 @@ public class SubnetEntityEventHandler {
 
   private final SubnetRepository subnetRepository;
   private final SubnetRbacRepository subnetRbacRepository;
+
+  @Autowired(required = false)
+  private EdgeReconcileTriggers edgeReconcileTriggers;
 
   public SubnetEntityEventHandler(
       SubnetRepository subnetRepository, SubnetRbacRepository subnetRbacRepository) {
@@ -65,6 +70,10 @@ public class SubnetEntityEventHandler {
     }
     subnet.setStatus(SubnetStatus.ACTIVE);
     subnetRepository.save(subnet);
+    // The edge node only serves active subnets, so a new one has to be announced.
+    if (edgeReconcileTriggers != null && subnet.getVpc() != null) {
+      edgeReconcileTriggers.afterChange(subnet.getVpc().getId());
+    }
     log.info("Subnet {} provisioned: handle={}", event.entityId(), subnet.getProviderHandle());
   }
 

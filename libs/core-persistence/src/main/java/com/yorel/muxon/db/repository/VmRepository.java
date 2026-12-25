@@ -85,8 +85,8 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   /** Find VM by external ID */
   Optional<VmEntity> findByProviderIdAndExternalId(UUID providerId, String externalId);
 
-  /** Whether any VM is attached to the given subnet (subnet delete guard). */
-  boolean existsBySubnetId(UUID subnetId);
+  /** Whether a VM with another status is attached to the subnet (subnet delete guard). */
+  boolean existsBySubnetIdAndStatusNot(UUID subnetId, VmStatus status);
 
   /** Which of the names a VM of the grant has. A deleted VM no longer holds its name. */
   default List<String> findNamesInUse(UUID grantId, Collection<String> names) {

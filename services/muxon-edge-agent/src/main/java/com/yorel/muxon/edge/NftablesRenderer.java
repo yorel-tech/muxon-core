@@ -19,47 +19,74 @@ import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 /**
  * Renders nftables text that touches only {@code table inet muxon}.
  *
- * <p>The script flushes the Muxon forward chain and re-adds rules. It never flushes the ruleset or
- * any operator table. Applying it twice yields the same chain contents.
+ * <p>The script replaces the whole Muxon table in one transaction, so traffic never sees a partial
+ * rule set. It never flushes the ruleset or any operator table.
+ *
+ * <p>Each VPC has one number, its routing table id. The same number is its conntrack zone, so two
+ * VPCs can use the same private addresses, and its connection mark, so return traffic from the
+ * shared uplink is routed back into the right VPC.
  */
 public final class NftablesRenderer {
 
   private NftablesRenderer() {}
 
   public static String render(List<EdgeDesiredState> states) {
-    StringBuilder script = new StringBuilder();
-    script.append("add table inet muxon\n");
-    script.append(
-        "add chain inet muxon forward { type filter hook forward priority 10; policy accept; }\n");
-    script.append("flush chain inet muxon forward\n");
-    script.append("add rule inet muxon forward ct state established,related accept\n");
-    List<IfaceVpc> ifaces = ifaces(states);
-    for (IfaceVpc left : ifaces) {
-      for (IfaceVpc right : ifaces) {
-        if (left.vpc.equals(right.vpc)) {
-          continue;
+    return render(states, EdgeNames::tableId);
+  }
+
+  public static String render(List<EdgeDesiredState> states, ToIntFunction<UUID> tables) {
+    List<EdgeDesiredState> active = new ArrayList<>();
+    if (states != null) {
+      for (EdgeDesiredState state : states) {
+        if (state != null && state.vpcId() != null && !state.subnets().isEmpty()) {
+          active.add(state);
         }
-        script
-            .append("add rule inet muxon forward iifname \"")
-            .append(left.iface)
-            .append("\" oifname \"")
-            .append(right.iface)
-            .append("\" drop\n");
       }
     }
-    NorthSouthNft.forwardGuards(script, states);
-    for (IfaceVpc iface : ifaces) {
-      script
-          .append("add rule inet muxon forward iifname \"")
-          .append(iface.iface)
-          .append("\" accept\n");
+    StringBuilder script = new StringBuilder();
+    script.append("add table inet muxon\n");
+    script.append("delete table inet muxon\n");
+    script.append("add table inet muxon\n");
+    chain(script, "zones", "filter", "prerouting", -300);
+    chain(script, "classify", "filter", "prerouting", -150);
+    chain(script, "prerouting", "nat", "prerouting", -100);
+    chain(script, "input", "filter", "input", 10);
+    chain(script, "mss", "filter", "forward", -150);
+    chain(script, "forward", "filter", "forward", 10);
+    chain(script, "postrouting", "nat", "postrouting", 100);
+    rule(script, "forward", "ct state established,related accept");
+    for (EdgeDesiredState state : active) {
+      NorthSouthNft.render(script, state, tables.applyAsInt(state.vpcId()));
     }
-    NorthSouthNft.nat(script, states);
+    String uplink = "iifname \"" + EdgeRouteRenderer.PUBLIC_IFACE + "\"";
+    rule(script, "classify", uplink + " ct mark != 0 meta mark set ct mark");
+    rule(script, "forward", uplink + " drop");
+    rule(script, "forward", "oifname \"" + EdgeRouteRenderer.PUBLIC_IFACE + "\" drop");
     return script.toString();
+  }
+
+  static void rule(StringBuilder script, String chain, String body) {
+    script.append("add rule inet muxon ").append(chain).append(' ').append(body).append('\n');
+  }
+
+  private static void chain(
+      StringBuilder script, String name, String type, String hook, int priority) {
+    script
+        .append("add chain inet muxon ")
+        .append(name)
+        .append(" { type ")
+        .append(type)
+        .append(" hook ")
+        .append(hook)
+        .append(" priority ")
+        .append(priority)
+        .append("; policy accept; }\n");
   }
 
   /** Rejects a script that would flush or rewrite anything outside {@code inet muxon}. */
@@ -87,23 +114,6 @@ public final class NftablesRenderer {
     }
   }
 
-  private static List<IfaceVpc> ifaces(List<EdgeDesiredState> states) {
-    List<IfaceVpc> ifaces = new ArrayList<>();
-    if (states == null) {
-      return ifaces;
-    }
-    for (EdgeDesiredState state : states) {
-      if (state == null || state.vpcId() == null) {
-        continue;
-      }
-      for (EdgeSubnetAttachment subnet : state.subnets()) {
-        String name = deviceName(subnet);
-        ifaces.add(new IfaceVpc(state.vpcId().toString(), name));
-      }
-    }
-    return ifaces;
-  }
-
   static String deviceName(EdgeSubnetAttachment subnet) {
     String attached = subnet.providerAttachment();
     if (attached != null && attached.matches("[a-z][a-z0-9]{0,14}")) {
@@ -111,6 +121,4 @@ public final class NftablesRenderer {
     }
     return EdgeNames.iface(subnet.subnetId());
   }
-
-  private record IfaceVpc(String vpc, String iface) {}
 }

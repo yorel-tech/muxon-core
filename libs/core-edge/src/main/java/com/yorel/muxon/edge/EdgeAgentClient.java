@@ -29,16 +29,39 @@ import javax.net.ssl.TrustManagerFactory;
 /** Blocking mTLS client for the edge agent RPCs. */
 public final class EdgeAgentClient implements AutoCloseable {
 
+  private static final int DEFAULT_DEADLINE_SECONDS = 30;
+
   private final ManagedChannel channel;
+  private final int deadlineSeconds;
 
   public EdgeAgentClient(
       String host, int port, KeyManagerFactory clientKeys, TrustManagerFactory serverTrust)
+      throws Exception {
+    this(host, port, null, clientKeys, serverTrust, DEFAULT_DEADLINE_SECONDS);
+  }
+
+  /**
+   * {@code agentIdentity} is the name the agent's certificate must carry. When it is null the
+   * certificate must match {@code host}.
+   */
+  public EdgeAgentClient(
+      String host,
+      int port,
+      String agentIdentity,
+      KeyManagerFactory clientKeys,
+      TrustManagerFactory serverTrust,
+      int deadlineSeconds)
       throws Exception {
     var ssl =
         GrpcSslContexts.configure(
                 SslContextBuilder.forClient().keyManager(clientKeys).trustManager(serverTrust))
             .build();
-    this.channel = NettyChannelBuilder.forAddress(host, port).sslContext(ssl).build();
+    NettyChannelBuilder builder = NettyChannelBuilder.forAddress(host, port).sslContext(ssl);
+    if (agentIdentity != null) {
+      builder.overrideAuthority(agentIdentity);
+    }
+    this.channel = builder.build();
+    this.deadlineSeconds = deadlineSeconds;
   }
 
   public String health() {
@@ -61,13 +84,19 @@ public final class EdgeAgentClient implements AutoCloseable {
     return EdgeProtoCodec.readVarint(response, 1);
   }
 
+  /** JSON list of the live state of every tunnel on the agent. */
+  public String observeTunnels() {
+    return EdgeProtoCodec.readString(call(EdgeRpc.TUNNELS, new byte[0]), 1);
+  }
+
   public String rollback(UUID vpcId) {
     byte[] response = call(EdgeRpc.ROLLBACK, EdgeProtoCodec.rollbackRequest(vpcId.toString()));
     return EdgeProtoCodec.readString(response, 1);
   }
 
   private byte[] call(io.grpc.MethodDescriptor<byte[], byte[]> method, byte[] request) {
-    return ClientCalls.blockingUnaryCall(channel, method, CallOptions.DEFAULT, request);
+    CallOptions options = CallOptions.DEFAULT.withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS);
+    return ClientCalls.blockingUnaryCall(channel, method, options, request);
   }
 
   @Override

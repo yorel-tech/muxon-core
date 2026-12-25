@@ -28,7 +28,10 @@ import com.yorel.muxon.db.model.PublicIpPoolEntity;
 import com.yorel.muxon.db.model.TenantEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.FloatingIpRepository;
+import com.yorel.muxon.db.repository.LoadBalancerRepository;
+import com.yorel.muxon.db.repository.NatGatewayRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.events.FloatingIpChangedEvent;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +58,10 @@ class GatewaysServiceFloatingIpEventTest {
     ReflectionTestUtils.setField(service, "poolsService", pools);
     ReflectionTestUtils.setField(service, "tenantRepository", tenants);
     ReflectionTestUtils.setField(service, "datacenterRepository", datacenters);
+    ReflectionTestUtils.setField(service, "natRepository", mock(NatGatewayRepository.class));
+    ReflectionTestUtils.setField(
+        service, "loadBalancerRepository", mock(LoadBalancerRepository.class));
+    ReflectionTestUtils.setField(service, "vpnTunnelRepository", mock(VpnTunnelRepository.class));
     ReflectionTestUtils.setField(service, "eventPublisher", publisher);
     TenantEntity tenant = new TenantEntity();
     tenant.setId(UUID.randomUUID());
@@ -68,6 +75,7 @@ class GatewaysServiceFloatingIpEventTest {
     when(tenants.findById(tenant.getId())).thenReturn(Optional.of(tenant));
     when(datacenters.findById(datacenter.getId())).thenReturn(Optional.of(datacenter));
     when(pools.listByDatacenter(datacenter.getId())).thenReturn(List.of(pool));
+    when(pools.takeAddress(pool.getId())).thenReturn(Optional.of("203.0.113.1"));
     UUID id = UUID.randomUUID();
     when(floatingIps.save(any()))
         .thenAnswer(
@@ -79,7 +87,7 @@ class GatewaysServiceFloatingIpEventTest {
 
     FloatingIpEntity ip = service.allocateFloatingIp(tenant.getId(), datacenter.getId());
     when(floatingIps.findById(id)).thenReturn(Optional.of(ip));
-    service.releaseFloatingIp(id);
+    service.releaseFloatingIp(tenant.getId(), id);
 
     FloatingIpChangedEvent allocated = (FloatingIpChangedEvent) published.get(0);
     FloatingIpChangedEvent released = (FloatingIpChangedEvent) published.get(1);

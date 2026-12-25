@@ -92,6 +92,10 @@ public final class EdgeProtoCodec {
     return stringField(1, resultJson);
   }
 
+  public static byte[] observeTunnelsResponse(String tunnelsJson) {
+    return stringField(1, tunnelsJson);
+  }
+
   public static String readString(byte[] payload, int field) {
     Cursor cursor = new Cursor(payload);
     while (cursor.remaining()) {

@@ -16,9 +16,13 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.InternetGatewayEntity;
+import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -27,4 +31,19 @@ public interface InternetGatewayRepository extends JpaRepository<InternetGateway
   Optional<InternetGatewayEntity> findByVpcId(UUID vpcId);
 
   boolean existsByVpcId(UUID vpcId);
+
+  /** Records which edge node serves the resource. */
+  @Modifying
+  @Query(
+      "UPDATE InternetGatewayEntity e SET e.status = :status, e.networkEdgeNode = :node WHERE e.id = :id")
+  void markApplied(
+      @Param("id") UUID id,
+      @Param("status") String status,
+      @Param("node") NetworkEdgeNodeEntity node);
+
+  /** Only resources that never worked become {@code ERROR}; an active one keeps running. */
+  @Modifying
+  @Query(
+      "UPDATE InternetGatewayEntity e SET e.status = 'ERROR' WHERE e.vpc.id = :vpcId AND e.status = 'PENDING'")
+  void markPendingFailed(@Param("vpcId") UUID vpcId);
 }

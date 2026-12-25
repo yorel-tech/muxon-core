@@ -79,6 +79,8 @@ public class TenantResources {
         "NatGatewayEntity",
         "vpc.tenant.id",
         Map.of("vpcId", "vpc.id")),
+    VPN_TUNNEL(
+        "vpnTunnelId", "VPN tunnel", "VpnTunnelEntity", "vpc.tenant.id", Map.of("vpcId", "vpc.id")),
     LOAD_BALANCER(
         "loadBalancerId",
         "Load balancer",

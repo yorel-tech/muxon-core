@@ -15,11 +15,11 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.FloatingIp;
+import com.yorel.muxon.api.model.InternetGateway;
+import com.yorel.muxon.api.model.NatGateway;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.FloatingIpEntity;
-import com.yorel.muxon.db.model.InternetGatewayEntity;
-import com.yorel.muxon.db.model.NatGatewayEntity;
 import com.yorel.muxon.services.GatewaysService;
 import java.util.List;
 import java.util.Map;
@@ -42,29 +42,33 @@ public class GatewaysController {
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<InternetGatewayEntity> getInternetGateway(
+  public ResponseEntity<InternetGateway> getInternetGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
     return gatewaysService
-        .getInternetGateway(vpcId)
+        .getInternetGateway(tenantId, vpcId)
+        .map(EdgeResourceModels::toModel)
         .map(ResponseEntity::ok)
         .orElse(ResponseEntity.notFound().build());
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<InternetGatewayEntity> createInternetGateway(
+  public ResponseEntity<InternetGateway> createInternetGateway(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
-    return ResponseEntity.status(201).body(gatewaysService.createInternetGateway(vpcId, name));
+    return ResponseEntity.status(201)
+        .body(
+            EdgeResourceModels.toModel(
+                gatewaysService.createInternetGateway(tenantId, vpcId, name)));
   }
 
   @DeleteMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteInternetGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    gatewaysService.deleteInternetGateway(vpcId);
+    gatewaysService.deleteInternetGateway(tenantId, vpcId);
     return ResponseEntity.noContent().build();
   }
 
@@ -72,14 +76,17 @@ public class GatewaysController {
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<NatGatewayEntity>> listNatGateways(
+  public ResponseEntity<List<NatGateway>> listNatGateways(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    return ResponseEntity.ok(gatewaysService.listNatGateways(vpcId));
+    return ResponseEntity.ok(
+        gatewaysService.listNatGateways(tenantId, vpcId).stream()
+            .map(EdgeResourceModels::toModel)
+            .toList());
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<NatGatewayEntity> createNatGateway(
+  public ResponseEntity<NatGateway> createNatGateway(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
@@ -87,21 +94,24 @@ public class GatewaysController {
     UUID subnetId = UUID.fromString((String) body.get("subnetId"));
     UUID floatingIpId = UUID.fromString((String) body.get("floatingIpId"));
     return ResponseEntity.status(201)
-        .body(gatewaysService.createNatGateway(vpcId, name, subnetId, floatingIpId));
+        .body(
+            EdgeResourceModels.toModel(
+                gatewaysService.createNatGateway(tenantId, vpcId, name, subnetId, floatingIpId)));
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<NatGatewayEntity> getNatGateway(
+  public ResponseEntity<NatGateway> getNatGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID natGatewayId) {
-    return ResponseEntity.ok(gatewaysService.getNatGateway(natGatewayId));
+    return ResponseEntity.ok(
+        EdgeResourceModels.toModel(gatewaysService.getNatGateway(tenantId, vpcId, natGatewayId)));
   }
 
   @DeleteMapping("/api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
   public ResponseEntity<Void> deleteNatGateway(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID natGatewayId) {
-    gatewaysService.deleteNatGateway(natGatewayId);
+    gatewaysService.deleteNatGateway(tenantId, vpcId, natGatewayId);
     return ResponseEntity.noContent().build();
   }
 
@@ -109,26 +119,31 @@ public class GatewaysController {
 
   @GetMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<FloatingIpEntity>> listFloatingIps(
+  public ResponseEntity<List<FloatingIp>> listFloatingIps(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
-    return ResponseEntity.ok(gatewaysService.listFloatingIps(tenantId, datacenterId));
+    return ResponseEntity.ok(
+        gatewaysService.listFloatingIps(tenantId, datacenterId).stream()
+            .map(EdgeResourceModels::toModel)
+            .toList());
   }
 
   @PostMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<FloatingIpEntity> allocateFloatingIp(
+  public ResponseEntity<FloatingIp> allocateFloatingIp(
       @PathVariable UUID tenantId, @PathVariable UUID datacenterId) {
     return ResponseEntity.status(201)
-        .body(gatewaysService.allocateFloatingIp(tenantId, datacenterId));
+        .body(
+            EdgeResourceModels.toModel(gatewaysService.allocateFloatingIp(tenantId, datacenterId)));
   }
 
   @GetMapping("/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<FloatingIpEntity> getFloatingIp(
+  public ResponseEntity<FloatingIp> getFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @PathVariable UUID floatingIpId) {
-    return ResponseEntity.ok(gatewaysService.getFloatingIp(floatingIpId));
+    return ResponseEntity.ok(
+        EdgeResourceModels.toModel(gatewaysService.getFloatingIp(tenantId, floatingIpId)));
   }
 
   @DeleteMapping(
@@ -138,30 +153,33 @@ public class GatewaysController {
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @PathVariable UUID floatingIpId) {
-    gatewaysService.releaseFloatingIp(floatingIpId);
+    gatewaysService.releaseFloatingIp(tenantId, floatingIpId);
     return ResponseEntity.noContent().build();
   }
 
   @PostMapping(
       "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}/associate")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<FloatingIpEntity> associateFloatingIp(
+  public ResponseEntity<FloatingIp> associateFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @PathVariable UUID floatingIpId,
       @RequestBody Map<String, Object> body) {
     UUID vmId = UUID.fromString((String) body.get("vmId"));
     String privateIp = (String) body.get("privateIp");
-    return ResponseEntity.ok(gatewaysService.associateFloatingIp(floatingIpId, vmId, privateIp));
+    return ResponseEntity.ok(
+        EdgeResourceModels.toModel(
+            gatewaysService.associateFloatingIp(tenantId, floatingIpId, vmId, privateIp)));
   }
 
   @PostMapping(
       "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips/{floatingIpId}/disassociate")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<FloatingIpEntity> disassociateFloatingIp(
+  public ResponseEntity<FloatingIp> disassociateFloatingIp(
       @PathVariable UUID tenantId,
       @PathVariable UUID datacenterId,
       @PathVariable UUID floatingIpId) {
-    return ResponseEntity.ok(gatewaysService.disassociateFloatingIp(floatingIpId));
+    return ResponseEntity.ok(
+        EdgeResourceModels.toModel(gatewaysService.disassociateFloatingIp(tenantId, floatingIpId)));
   }
 }

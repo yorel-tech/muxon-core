@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
@@ -31,7 +32,6 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.spi.queue.CommandMessage;
-import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.NetworkQueueCommands;
 import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import jakarta.persistence.EntityNotFoundException;
@@ -43,8 +43,6 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class SubnetService {
@@ -63,7 +61,7 @@ public class SubnetService {
 
   @Autowired private FabricNetworksService fabricNetworksService;
 
-  @Autowired private CommandQueue commandQueue;
+  @Autowired private AfterCommitCommandSender commandSender;
 
   @Autowired(required = false)
   private EdgeReconcileTriggers edgeReconcileTriggers;
@@ -144,7 +142,7 @@ public class SubnetService {
 
     // Provision the provider segment asynchronously, but only if this transaction commits.
     // A rollback never enqueues (the synchronization never fires).
-    enqueueAfterCommit(
+    commandSender.send(
         buildProvisionCommand(
             saved.getId(),
             fabricNetwork != null ? fabricNetwork.getId() : null,
@@ -159,6 +157,15 @@ public class SubnetService {
   public SubnetEntity getById(UUID subnetId) {
     return subnetRepository
         .findById(subnetId)
+        .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
+  }
+
+  /** The subnet, if it belongs to this VPC and the VPC to this tenant. */
+  public SubnetEntity getInVpc(UUID tenantId, UUID vpcId, UUID subnetId) {
+    return subnetRepository
+        .findById(subnetId)
+        .filter(subnet -> subnet.getVpc().getId().equals(vpcId))
+        .filter(subnet -> vpcRepository.existsByIdAndTenantId(vpcId, tenantId))
         .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
   }
 
@@ -188,7 +195,7 @@ public class SubnetService {
         subnetRepository
             .findById(subnetId)
             .orElseThrow(() -> new EntityNotFoundException("Subnet not found: " + subnetId));
-    if (vmRepository.existsBySubnetId(subnetId)) {
+    if (vmRepository.existsBySubnetIdAndStatusNot(subnetId, VmStatus.DELETED)) {
       throw new IllegalStateException(
           "CONFLICT: Subnet " + subnetId + " still has VMs attached; detach them first");
     }
@@ -200,7 +207,7 @@ public class SubnetService {
     subnetRepository.save(subnet);
     // Control-plane state is removed only after the worker confirms provider cleanup
     // (see SubnetEntityEventHandler.onDeleted).
-    enqueueAfterCommit(buildDeleteCommand(subnet));
+    commandSender.send(buildDeleteCommand(subnet));
     if (subnet.getVpc() != null) {
       reconcileEdge(subnet.getVpc().getId());
     }
@@ -253,20 +260,6 @@ public class SubnetService {
         .actorService("subnet-service")
         .createdAt(Instant.now())
         .build();
-  }
-
-  private void enqueueAfterCommit(CommandMessage command) {
-    if (TransactionSynchronizationManager.isSynchronizationActive()) {
-      TransactionSynchronizationManager.registerSynchronization(
-          new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-              commandQueue.sendCommand(command);
-            }
-          });
-    } else {
-      commandQueue.sendCommand(command);
-    }
   }
 
   private void createDefaultRbacBinding(SubnetEntity subnet, UUID tenantId) {

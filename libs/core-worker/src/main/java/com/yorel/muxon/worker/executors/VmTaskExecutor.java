@@ -29,6 +29,7 @@ import com.yorel.muxon.customization.renderer.CustomizationRenderer;
 import com.yorel.muxon.customization.renderer.CustomizationRendererFactory;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
+import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
@@ -70,6 +71,7 @@ import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.network.TenantAwareNetworkProviderRegistry;
 import com.yorel.muxon.providers.proxmox.ProxmoxApiClient;
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewallAdmin;
+import com.yorel.muxon.providers.proxmox.ProxmoxNetworkProvider;
 import com.yorel.muxon.providers.proxmox.ProxmoxNicRenderer;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupApplier;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator;
@@ -248,7 +250,7 @@ public class VmTaskExecutor {
           "VM create: no provider context for grantId={} vmId={}",
           vm.getTenantDatacenterGrantId(),
           vmId);
-      failCreation(entry, vmId, "Failed to create provider context");
+      failCreation(entry, vmId, "PROVIDER_UNAVAILABLE", "Failed to create provider context");
       return;
     }
     VmProvider provider =
@@ -260,7 +262,7 @@ public class VmTaskExecutor {
           "VM create: no VmProvider bean for grantId={} vmId={}",
           vm.getTenantDatacenterGrantId(),
           vmId);
-      failCreation(entry, vmId, "No provider available for datacenter");
+      failCreation(entry, vmId, "PROVIDER_UNAVAILABLE", "No provider available for datacenter");
       return;
     }
 
@@ -369,67 +371,79 @@ public class VmTaskExecutor {
 
     String requestId = correlationId(entry);
     ProviderContext createContext = contextOpt.get();
-    List<VmNicPlanner.NicIntent> nicIntents =
-        VmNicPlanner.readIntents(readSpec(specJson), vm.getSubnetId());
-    for (VmNicPlanner.NicIntent intent : nicIntents) {
-      if (intent.subnetId() == null) {
-        log.warn("Deprecated legacy NIC on VM {}: request has no subnetId", vmId);
+    List<ResolvedNicAttachment> nicAttachments;
+    VmCreationResult result;
+    try {
+      List<VmNicPlanner.NicIntent> nicIntents =
+          VmNicPlanner.readIntents(readSpec(specJson), vm.getSubnetId());
+      for (VmNicPlanner.NicIntent intent : nicIntents) {
+        if (intent.subnetId() == null) {
+          log.warn("Deprecated legacy NIC on VM {}: request has no subnetId", vmId);
+        }
       }
-    }
-    List<ResolvedNicAttachment> nicAttachments =
-        nicIntents.isEmpty()
-            ? List.of()
-            : VmNicPlanner.resolveAll(
-                nicIntents,
-                selectedNode(createContext),
-                this::eligibleNodes,
-                subnetId -> resolveSubnetNic(subnetId, createContext));
-    UUID requestSubnetId =
-        nicIntents.stream()
-            .map(VmNicPlanner.NicIntent::subnetId)
-            .filter(Objects::nonNull)
-            .findFirst()
-            .orElse(null);
-    VmCreationRequest createRequest =
-        VmCreationRequest.builder()
-            .vmId(vmId)
-            .spec(specJson)
-            .metadata(vm.getName() == null ? Map.of() : Map.of("name", vm.getName()))
-            .providerContext(createContext)
-            .correlationId(requestId)
-            .sourceImagePath(sourceImagePath)
-            .extraDiskImagePaths(extraDiskImagePaths)
-            .isoAttachments(isoAttachments)
-            .installIso(installIso)
-            .customizationSeed(customizationSeed)
-            .enableGuestAgent(customizationSeed != null)
-            .subnetId(requestSubnetId)
-            .nicAttachments(nicAttachments)
-            .diskStorageNames(
-                DiskStorageNames.resolve(
-                    readSpec(specJson), provider.id(), storageOverrideRepository))
-            .build();
+      nicAttachments =
+          nicIntents.isEmpty()
+              ? List.of()
+              : VmNicPlanner.resolveAll(
+                  nicIntents,
+                  selectedNode(createContext),
+                  this::eligibleNodes,
+                  this::resolveSubnetNic);
+      UUID requestSubnetId =
+          nicIntents.stream()
+              .map(VmNicPlanner.NicIntent::subnetId)
+              .filter(Objects::nonNull)
+              .findFirst()
+              .orElse(null);
+      VmCreationRequest createRequest =
+          VmCreationRequest.builder()
+              .vmId(vmId)
+              .spec(specJson)
+              .metadata(vm.getName() == null ? Map.of() : Map.of("name", vm.getName()))
+              .providerContext(createContext)
+              .correlationId(requestId)
+              .sourceImagePath(sourceImagePath)
+              .extraDiskImagePaths(extraDiskImagePaths)
+              .isoAttachments(isoAttachments)
+              .installIso(installIso)
+              .customizationSeed(customizationSeed)
+              .enableGuestAgent(customizationSeed != null)
+              .subnetId(requestSubnetId)
+              .nicAttachments(nicAttachments)
+              .diskStorageNames(
+                  DiskStorageNames.resolve(
+                      readSpec(specJson), provider.id(), storageOverrideRepository))
+              .build();
 
-    if (log.isDebugEnabled()) {
-      log.debug(
-          "VM create resolved: vmId={}, providerId={}, grantId={}, specSource={}, specJsonChars={}, "
-              + "sourceImageResolution={}, sourceImagePath={}, isoAttachmentCount={}, "
-              + "providerContextSummary={}",
-          vmId,
-          provider.id(),
-          vm.getTenantDatacenterGrantId(),
-          specFromPayload ? "queuePayload" : "vmEntity",
-          specJson != null ? specJson.length() : 0,
-          sourceImageResolution,
-          sourceImagePath,
-          isoAttachments.size(),
-          summarizeProviderContext(contextOpt.get()));
+      if (log.isDebugEnabled()) {
+        log.debug(
+            "VM create resolved: vmId={}, providerId={}, grantId={}, specSource={}, specJsonChars={}, "
+                + "sourceImageResolution={}, sourceImagePath={}, isoAttachmentCount={}, "
+                + "providerContextSummary={}",
+            vmId,
+            provider.id(),
+            vm.getTenantDatacenterGrantId(),
+            specFromPayload ? "queuePayload" : "vmEntity",
+            specJson != null ? specJson.length() : 0,
+            sourceImageResolution,
+            sourceImagePath,
+            isoAttachments.size(),
+            summarizeProviderContext(contextOpt.get()));
+      }
+      log.info("Creating VM {} with provider {}", vmId, provider.id());
+      result =
+          nodeBuildSlots.build(
+              createContext.getMetadata().get("providerId") + "/" + selectedNode(createContext),
+              () -> provider.createVm(createRequest).join());
+    } catch (RuntimeException e) {
+      log.error("Creating VM {} failed: {}", vmId, e.getMessage(), e);
+      if (customizationSeed != null) {
+        deleteLocalSeed(Path.of(customizationSeed.isoPath()));
+      }
+      // Without the event the VM would stay in PENDING.
+      failCreation(entry, vmId, "CREATION_FAILED", String.valueOf(e.getMessage()));
+      return;
     }
-    log.info("Creating VM {} with provider {}", vmId, provider.id());
-    VmCreationResult result =
-        nodeBuildSlots.build(
-            createContext.getMetadata().get("providerId") + "/" + selectedNode(createContext),
-            () -> provider.createVm(createRequest).join());
 
     if (result.resultType() == VmCreationResult.ResultType.SUCCESS) {
       Map<String, Object> payload = new HashMap<>();
@@ -511,12 +525,12 @@ public class VmTaskExecutor {
     }
   }
 
-  private void failCreation(CommandMessage entry, UUID vmId, String message) {
+  private void failCreation(CommandMessage entry, UUID vmId, String errorCode, String message) {
     publishEntityEvent(
         EntityEventTypes.VM_CREATION_FAILED,
         vmId,
         entry.id(),
-        Map.of("error_code", "PROVIDER_UNAVAILABLE", "message", message));
+        Map.of("error_code", errorCode, "message", message));
     failTask(entry, message);
   }
 
@@ -1077,7 +1091,7 @@ public class VmTaskExecutor {
       VmNicPlanner.NicIntent intent =
           VmNicPlanner.readIntents(spec, vm.getSubnetId()).get(position);
       groups = intent.securityGroupIds();
-      attachment = resolveAddedNic(vm, context, intent, macAddress);
+      attachment = resolveAddedNic(vm, intent, macAddress);
     }
     VmNicChangeRequest request =
         new VmNicChangeRequest(
@@ -1105,14 +1119,13 @@ public class VmTaskExecutor {
   }
 
   private ResolvedNicAttachment resolveAddedNic(
-      VmEntity vm, ProviderContext context, VmNicPlanner.NicIntent intent, String macAddress) {
+      VmEntity vm, VmNicPlanner.NicIntent intent, String macAddress) {
     String node = nodeName(vm);
     if (node != null) {
       VmNicPlanner.requireCompatibleNode(node, eligibleNodes(intent.subnetId()));
     }
     ResolvedNicAttachment nic =
-        VmNicPlanner.withPolicies(
-            resolveSubnetNic(intent.subnetId(), context), intent.securityGroupIds());
+        VmNicPlanner.withPolicies(resolveSubnetNic(intent.subnetId()), intent.securityGroupIds());
     return new ResolvedNicAttachment(
         nic.attachmentType(),
         nic.networkName(),
@@ -1775,7 +1788,7 @@ public class VmTaskExecutor {
         .toList();
   }
 
-  private ResolvedNicAttachment resolveSubnetNic(UUID subnetId, ProviderContext context) {
+  private ResolvedNicAttachment resolveSubnetNic(UUID subnetId) {
     SubnetEntity subnet = loadSubnet(subnetId);
     if (subnet.getStatus() != SubnetStatus.ACTIVE
         || subnet.getProviderHandle() == null
@@ -1786,13 +1799,11 @@ public class VmTaskExecutor {
     if (networkProviders == null) {
       throw new IllegalStateException("network provider registry is not configured");
     }
-    UUID providerId = networkProviderId(context, subnet);
+    ProviderEntity provider = networkProvider(subnet);
     NetworkProvider network =
         networkProviders.getNetworkProvider(
-            providerId,
-            () -> {
-              throw new IllegalStateException("no network provider for " + providerId);
-            });
+            provider.getId(),
+            () -> new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials()));
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     NicAttachmentRef ref =
         new NicAttachmentRef(
@@ -1809,26 +1820,22 @@ public class VmTaskExecutor {
     if (subnetRepository == null) {
       throw new IllegalStateException("subnet repository is not configured");
     }
+    // This runs without a transaction, so everything read below has to be loaded here.
     return subnetRepository
-        .findById(subnetId)
+        .findWithFabricById(subnetId)
         .orElseThrow(
             () ->
                 new IllegalStateException(
                     "subnet " + subnetId + " was not found; VM create was not sent"));
   }
 
-  private static UUID networkProviderId(ProviderContext context, SubnetEntity subnet) {
-    Object fromContext =
-        context.getMetadata() == null ? null : context.getMetadata().get("providerId");
-    if (fromContext != null && !fromContext.toString().isBlank()) {
-      return UUID.fromString(fromContext.toString());
-    }
+  private static ProviderEntity networkProvider(SubnetEntity subnet) {
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
-    if (fabric != null
-        && fabric.getNodeCluster() != null
-        && fabric.getNodeCluster().getProvider() != null) {
-      return fabric.getNodeCluster().getProvider().getId();
+    if (fabric == null
+        || fabric.getNodeCluster() == null
+        || fabric.getNodeCluster().getProvider() == null) {
+      throw new IllegalStateException("subnet " + subnet.getId() + " has no network provider");
     }
-    throw new IllegalStateException("subnet " + subnet.getId() + " has no network provider");
+    return fabric.getNodeCluster().getProvider();
   }
 }

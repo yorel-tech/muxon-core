@@ -14,6 +14,8 @@ service EdgeAgent {
   rpc Validate(ValidateRequest) returns (ValidateResponse);
   rpc ApplyGeneration(ApplyGenerationRequest) returns (ApplyGenerationResponse);
   rpc Observe(ObserveRequest) returns (ObserveResponse);
+  // Live state of every VPN tunnel on this node, of all VPCs.
+  rpc ObserveTunnels(ObserveTunnelsRequest) returns (ObserveTunnelsResponse);
   rpc Rollback(RollbackRequest) returns (RollbackResponse);
 }
 
@@ -46,6 +48,12 @@ message ObserveRequest {
 
 message ObserveResponse {
   int64 generation = 1;
+}
+
+message ObserveTunnelsRequest {}
+
+message ObserveTunnelsResponse {
+  string tunnels_json = 1;
 }
 
 message RollbackRequest {

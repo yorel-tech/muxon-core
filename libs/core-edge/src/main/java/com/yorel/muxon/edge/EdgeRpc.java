@@ -27,6 +27,7 @@ public final class EdgeRpc {
   public static final MethodDescriptor<byte[], byte[]> APPLY = method("ApplyGeneration");
   public static final MethodDescriptor<byte[], byte[]> OBSERVE = method("Observe");
   public static final MethodDescriptor<byte[], byte[]> ROLLBACK = method("Rollback");
+  public static final MethodDescriptor<byte[], byte[]> TUNNELS = method("ObserveTunnels");
 
   private EdgeRpc() {}
 

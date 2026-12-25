@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.network;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -41,6 +42,14 @@ public interface EdgeNetworkProvider {
 
   /** Currently active generation for a VPC, or empty when none was ever applied. */
   CompletableFuture<Long> observeGeneration(UUID vpcId);
+
+  /** Live state of every VPN tunnel on this edge node, of all VPCs. */
+  default CompletableFuture<List<EdgeTunnelState>> observeTunnels() {
+    return CompletableFuture.failedFuture(
+        new NetworkProviderException(
+            ProviderErrorCategory.UNSUPPORTED,
+            "observeTunnels is not supported by edge provider " + id()));
+  }
 
   /** Roll back to the previously applied generation for a VPC. */
   default CompletableFuture<EdgeApplyResult> rollbackToPrevious(UUID vpcId) {
