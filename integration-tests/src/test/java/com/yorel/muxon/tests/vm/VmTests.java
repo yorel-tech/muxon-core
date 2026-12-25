@@ -236,6 +236,8 @@ public class VmTests extends BaseIntegrationTest {
     assertStatusCode(created, 202);
     String vmId = created.jsonPath().getString("id");
     waitForJob(created.jsonPath().getString("job.id"));
+    // The failed build marks the VM a moment after its job ends, which would undo the update below.
+    await(() -> "ERROR".equals(VmTestUtil.getVm(vmId).jsonPath().getString("status")));
     environment.sql("UPDATE vms SET status = 'STOPPED' WHERE id = '" + vmId + "'");
     return vmId;
   }
