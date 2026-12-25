@@ -59,6 +59,7 @@ public class TenantAwareVmProviderRegistry {
   private final ProviderStorageRepository providerStorageRepository;
   private final NodeRepository nodeRepository;
   private final VmRepository vmRepository;
+  private final NodePlacement nodePlacement;
 
   private static final class CachedEntry {
     final Optional<VmProvider> provider;
@@ -77,16 +78,41 @@ public class TenantAwareVmProviderRegistry {
       ProviderRepository providerRepository,
       ProviderStorageRepository providerStorageRepository,
       NodeRepository nodeRepository,
-      VmRepository vmRepository) {
+      VmRepository vmRepository,
+      NodePlacement nodePlacement) {
     this.grantProviderResolver = grantProviderResolver;
     this.providerRepository = providerRepository;
     this.providerStorageRepository = providerStorageRepository;
     this.nodeRepository = nodeRepository;
     this.vmRepository = vmRepository;
+    this.nodePlacement = nodePlacement;
   }
 
+  /** A VM that is about to be created, and so still needs a node. */
+  private record NewVm(UUID vmId, long memoryMb) {}
+
+  /** The context for an existing VM, or for work that is about no VM in particular. */
   public Optional<com.yorel.muxon.providers.ProviderContext> createContextForTenantDatacenter(
       UUID tenantDatacenterGrantId) {
+    return contextFor(tenantDatacenterGrantId, null);
+  }
+
+  /** The context for creating a VM, targeting the node that {@link NodePlacement} picks. */
+  public Optional<com.yorel.muxon.providers.ProviderContext> createContextForNewVm(
+      UUID tenantDatacenterGrantId, UUID vmId, long memoryMb) {
+    return contextFor(tenantDatacenterGrantId, new NewVm(vmId, memoryMb));
+  }
+
+  private NodeEntity placeNewVm(
+      NewVm newVm, UUID tenantDatacenterGrantId, List<NodeEntity> providerNodes) {
+    // A datacenter covers one node cluster, which need not be every node of the provider.
+    List<NodeEntity> clusterNodes = nodeRepository.findByGrantId(tenantDatacenterGrantId);
+    return nodePlacement.choose(
+        newVm.vmId(), newVm.memoryMb(), clusterNodes.isEmpty() ? providerNodes : clusterNodes);
+  }
+
+  private Optional<com.yorel.muxon.providers.ProviderContext> contextFor(
+      UUID tenantDatacenterGrantId, NewVm newVm) {
     Optional<String> providerIdOpt =
         grantProviderResolver.resolveProviderId(tenantDatacenterGrantId);
     if (providerIdOpt.isEmpty()) {
@@ -95,7 +121,8 @@ public class TenantAwareVmProviderRegistry {
       return Optional.empty();
     }
     Optional<com.yorel.muxon.providers.ProviderContext> ctx =
-        createContextForProvider(UUID.fromString(providerIdOpt.get()), tenantDatacenterGrantId);
+        createContextForProvider(
+            UUID.fromString(providerIdOpt.get()), tenantDatacenterGrantId, newVm);
     if (ctx.isEmpty()) {
       logger.debug(
           "createContext: failed for tenantDatacenterGrantId={}, providerId={}",
@@ -113,7 +140,7 @@ public class TenantAwareVmProviderRegistry {
   }
 
   private Optional<com.yorel.muxon.providers.ProviderContext> createContextForProvider(
-      UUID providerId, UUID tenantDatacenterGrantId) {
+      UUID providerId, UUID tenantDatacenterGrantId, NewVm newVm) {
     Optional<ProviderEntity> providerEntityOpt = providerRepository.findById(providerId);
     if (providerEntityOpt.isEmpty()) {
       return Optional.empty();
@@ -122,7 +149,7 @@ public class TenantAwareVmProviderRegistry {
     ProviderType type = providerEntity.getType();
     return switch (type) {
       case LIBVIRT -> createLibvirtContext(providerEntity, tenantDatacenterGrantId);
-      case PROXMOX -> createProxmoxContext(providerEntity, tenantDatacenterGrantId);
+      case PROXMOX -> createProxmoxContext(providerEntity, tenantDatacenterGrantId, newVm);
       default -> Optional.empty();
     };
   }
@@ -139,8 +166,9 @@ public class TenantAwareVmProviderRegistry {
   }
 
   private Optional<com.yorel.muxon.providers.ProviderContext> createProxmoxContext(
-      ProviderEntity providerEntity, UUID tenantDatacenterGrantId) {
-    ProxmoxNodeInfo nodeInfo = selectTargetNodeForProxmox(providerEntity, tenantDatacenterGrantId);
+      ProviderEntity providerEntity, UUID tenantDatacenterGrantId, NewVm newVm) {
+    ProxmoxNodeInfo nodeInfo =
+        selectTargetNodeForProxmox(providerEntity, tenantDatacenterGrantId, newVm);
     if (nodeInfo == null) {
       logger.warn(
           "No Proxmox node available for provider {} and tenant grant {}",
@@ -173,11 +201,13 @@ public class TenantAwareVmProviderRegistry {
   }
 
   private ProxmoxNodeInfo selectTargetNodeForProxmox(
-      ProviderEntity providerEntity, UUID tenantDatacenterGrantId) {
+      ProviderEntity providerEntity, UUID tenantDatacenterGrantId, NewVm newVm) {
     List<NodeEntity> nodes = nodeRepository.findByProviderId(providerEntity.getId());
     if (!nodes.isEmpty()) {
       NodeEntity selected =
-          nodes.stream().filter(NodeEntity::isActive).findFirst().orElse(nodes.getFirst());
+          newVm == null
+              ? nodes.stream().filter(NodeEntity::isActive).findFirst().orElse(nodes.getFirst())
+              : placeNewVm(newVm, tenantDatacenterGrantId, nodes);
       String nodeName = selected.getName();
       String nodeExternalId = selected.getExternalId();
       String proxmoxNodeId =

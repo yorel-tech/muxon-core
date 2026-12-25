@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -33,6 +34,13 @@ public interface SubnetRbacRepository extends JpaRepository<SubnetRbacEntity, UU
 
   Optional<SubnetRbacEntity> findBySubnetIdAndPrincipalTypeAndPrincipalId(
       UUID subnetId, SubnetPrincipalType principalType, UUID principalId);
+
+  /** Takes back everything a principal may do on any subnet. */
+  @Modifying
+  @Query(
+      "DELETE FROM SubnetRbacEntity r WHERE r.principalType = :type AND r.principalId = :principalId")
+  void deleteAllByPrincipal(
+      @Param("type") SubnetPrincipalType type, @Param("principalId") UUID principalId);
 
   // permissions is PG TEXT[] (basic array); JPQL MEMBER OF / IS NOT EMPTY need a plural path.
   @Query(

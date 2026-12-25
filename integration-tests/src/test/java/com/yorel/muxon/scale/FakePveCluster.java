@@ -1,0 +1,406 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.scale;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsServer;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * A Proxmox cluster that only keeps records: it answers the API calls Muxon makes to list nodes and
+ * storage and to create, start, stop and delete VMs, with no hypervisor behind them. It serves
+ * HTTPS with a certificate of its own, which clients pin by its {@link #fingerprint()}.
+ */
+final class FakePveCluster implements AutoCloseable {
+
+  static final List<String> NODES = List.of("pve1", "pve2", "pve3");
+  private static final long GIB = 1024L * 1024 * 1024;
+  private static final char[] STORE_PASSWORD = "scale-test".toCharArray();
+  private static final Pattern QEMU = Pattern.compile("/nodes/([^/]+)/qemu/(\\d+)(/.*)?");
+
+  private record Vm(int vmid, String node, String name, boolean running) {
+    Vm withPower(boolean on) {
+      return new Vm(vmid, node, name, on);
+    }
+  }
+
+  private record Answer(int status, Object data) {}
+
+  private final ObjectMapper mapper = new ObjectMapper();
+  private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
+  private final Map<String, Long> tasks = new ConcurrentHashMap<>();
+  private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
+  private final AtomicInteger nextVmid = new AtomicInteger(100);
+  private final AtomicLong nextTask = new AtomicLong();
+  private final ExecutorService executor = Executors.newFixedThreadPool(16);
+  private final Duration taskTime;
+  private final HttpsServer server;
+  private final String fingerprint;
+
+  FakePveCluster(Duration taskTime) {
+    this.taskTime = taskTime;
+    try {
+      KeyStore keys = selfSignedKeys();
+      fingerprint =
+          HexFormat.ofDelimiter(":")
+              .withUpperCase()
+              .formatHex(
+                  MessageDigest.getInstance("SHA-256")
+                      .digest(keys.getCertificate("pve").getEncoded()));
+      KeyManagerFactory managers =
+          KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+      managers.init(keys, STORE_PASSWORD);
+      SSLContext tls = SSLContext.getInstance("TLS");
+      tls.init(managers.getKeyManagers(), null, null);
+      server = HttpsServer.create(new InetSocketAddress("0.0.0.0", 0), 0);
+      server.setHttpsConfigurator(new HttpsConfigurator(tls));
+    } catch (IOException | GeneralSecurityException e) {
+      throw new IllegalStateException("Unable to start the fake Proxmox cluster", e);
+    }
+    server.createContext("/api2/json", this::handle);
+    server.setExecutor(executor);
+    server.start();
+  }
+
+  int port() {
+    return server.getAddress().getPort();
+  }
+
+  String fingerprint() {
+    return fingerprint;
+  }
+
+  /** VMs on each node. */
+  Map<String, Long> vmsPerNode() {
+    Map<String, Long> counts = new java.util.TreeMap<>();
+    NODES.forEach(node -> counts.put(node, 0L));
+    vms.values().forEach(vm -> counts.merge(vm.node(), 1L, Long::sum));
+    return counts;
+  }
+
+  long runningVms() {
+    return vms.values().stream().filter(Vm::running).count();
+  }
+
+  /** Requests this cluster has no answer for, as {@code METHOD path}. */
+  Set<String> unknownRequests() {
+    return Set.copyOf(unknownRequests);
+  }
+
+  @Override
+  public void close() {
+    server.stop(0);
+    executor.shutdownNow();
+  }
+
+  private static KeyStore selfSignedKeys() throws IOException, GeneralSecurityException {
+    Path directory = Files.createTempDirectory("fake-pve");
+    Path store = directory.resolve("pve.p12");
+    Process keytool =
+        new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair",
+                "-alias",
+                "pve",
+                "-keyalg",
+                "RSA",
+                "-keysize",
+                "2048",
+                "-dname",
+                "CN=host.testcontainers.internal",
+                "-ext",
+                "SAN=dns:host.testcontainers.internal,dns:localhost,ip:127.0.0.1",
+                "-validity",
+                "2",
+                "-storetype",
+                "PKCS12",
+                "-keystore",
+                store.toString(),
+                "-storepass",
+                new String(STORE_PASSWORD))
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start();
+    try {
+      if (keytool.waitFor() != 0) {
+        throw new IOException("keytool could not create the certificate");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException(e);
+    }
+    KeyStore keys = KeyStore.getInstance("PKCS12");
+    try (InputStream in = Files.newInputStream(store)) {
+      keys.load(in, STORE_PASSWORD);
+    }
+    Files.delete(store);
+    Files.delete(directory);
+    return keys;
+  }
+
+  private void handle(HttpExchange exchange) throws IOException {
+    String method = exchange.getRequestMethod();
+    // PVE4J ends some paths with a slash.
+    String path =
+        exchange.getRequestURI().getPath().substring("/api2/json".length()).replaceAll("/+$", "");
+    String query = exchange.getRequestURI().getRawQuery();
+    Map<String, String> form =
+        parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+    System.out.println("PVE " + method + " " + path);
+    Answer answer;
+    try {
+      answer = answer(method, path, parse(query), form);
+    } catch (RuntimeException e) {
+      unknownRequests.add(method + " " + path + " failed: " + e);
+      answer = new Answer(500, null);
+    }
+    Map<String, Object> body = new HashMap<>();
+    body.put("data", answer.data());
+    byte[] payload = mapper.writeValueAsBytes(body);
+    exchange.getResponseHeaders().add("Content-Type", "application/json");
+    exchange.sendResponseHeaders(answer.status(), payload.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(payload);
+    }
+  }
+
+  private static Map<String, String> parse(String encoded) {
+    Map<String, String> values = new HashMap<>();
+    if (encoded == null || encoded.isBlank() || encoded.startsWith("{")) {
+      return values;
+    }
+    for (String pair : encoded.split("&")) {
+      String[] parts = pair.split("=", 2);
+      values.put(
+          URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
+          parts.length < 2 ? "" : URLDecoder.decode(parts[1], StandardCharsets.UTF_8));
+    }
+    return values;
+  }
+
+  private Answer answer(
+      String method, String path, Map<String, String> query, Map<String, String> form) {
+    Matcher qemu = QEMU.matcher(path);
+    if (qemu.matches()) {
+      return vmAnswer(method, Integer.parseInt(qemu.group(2)), qemu.group(3), path);
+    }
+    if (method.equals("POST") && path.equals("/access/ticket")) {
+      return ok(
+          Map.of(
+              "username", form.getOrDefault("username", "root@pam"),
+              "ticket", "PVE:root@pam:scale",
+              "CSRFPreventionToken", "scale"));
+    }
+    String[] parts = path.split("/");
+    if (method.equals("POST") && path.matches("/nodes/[^/]+/qemu")) {
+      int vmid = Integer.parseInt(form.getOrDefault("vmid", query.get("vmid")));
+      String name = form.getOrDefault("name", query.getOrDefault("name", "vm-" + vmid));
+      Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, false));
+      return previous == null ? ok(task(parts[2], "qmcreate")) : new Answer(500, null);
+    }
+    if (method.equals("GET")) {
+      if (path.matches("/nodes/[^/]+/tasks/[^/]+/status")) {
+        return taskStatus(parts[2], parts[4]);
+      }
+      if (path.matches("/nodes/[^/]+/storage")) {
+        return ok(storages());
+      }
+      switch (path) {
+        case "/cluster/nextid":
+          return ok(String.valueOf(nextVmid.getAndIncrement()));
+        case "/cluster/status":
+          return ok(List.of(Map.of("type", "cluster", "name", "scale", "nodes", NODES.size())));
+        case "/cluster/resources":
+          return ok(resources(query.get("type")));
+        case "/nodes":
+          return ok(nodes());
+        case "/version":
+          return ok(Map.of("version", "9.0.0", "release", "9.0"));
+        default:
+          break;
+      }
+    }
+    unknownRequests.add(method + " " + path);
+    return new Answer(501, null);
+  }
+
+  private Answer vmAnswer(String method, int vmid, String rest, String path) {
+    Vm vm = vms.get(vmid);
+    if (vm == null || !path.startsWith("/nodes/" + vm.node() + "/")) {
+      return new Answer(500, null);
+    }
+    String action = method + " " + (rest == null ? "" : rest);
+    switch (action) {
+      case "GET /status/current", "GET /status":
+        return ok(
+            Map.of(
+                "vmid",
+                vmid,
+                "name",
+                vm.name(),
+                "status",
+                vm.running() ? "running" : "stopped",
+                "uptime",
+                vm.running() ? 1 : 0));
+      case "GET /config":
+        return ok(Map.of("name", vm.name()));
+      case "PUT /config", "POST /config":
+        return ok(null);
+      case "POST /status/start":
+        vms.put(vmid, vm.withPower(true));
+        return ok(task(vm.node(), "qmstart"));
+      case "POST /status/stop", "POST /status/shutdown":
+        vms.put(vmid, vm.withPower(false));
+        return ok(task(vm.node(), "qmstop"));
+      case "DELETE ":
+        vms.remove(vmid);
+        return ok(task(vm.node(), "qmdestroy"));
+      default:
+        unknownRequests.add(method + " " + path);
+        return new Answer(501, null);
+    }
+  }
+
+  private static Answer ok(Object data) {
+    return new Answer(200, data);
+  }
+
+  private String task(String node, String type) {
+    String upid =
+        "UPID:%s:%08X:%08X:%08X:%s::root@pam:"
+            .formatted(node, 1, 1, nextTask.incrementAndGet(), type);
+    tasks.put(upid, System.nanoTime() + taskTime.toNanos());
+    return upid;
+  }
+
+  private Answer taskStatus(String node, String upid) {
+    Long done = tasks.get(upid);
+    if (done == null) {
+      return new Answer(500, null);
+    }
+    Map<String, Object> status = new HashMap<>();
+    status.put("upid", upid);
+    status.put("node", node);
+    if (System.nanoTime() >= done) {
+      status.put("status", "stopped");
+      status.put("exitstatus", "OK");
+    } else {
+      status.put("status", "running");
+    }
+    return ok(status);
+  }
+
+  private static List<Map<String, Object>> nodes() {
+    return NODES.stream()
+        .<Map<String, Object>>map(
+            node ->
+                Map.of(
+                    "node",
+                    node,
+                    "status",
+                    "online",
+                    "type",
+                    "node",
+                    "maxcpu",
+                    128,
+                    "maxmem",
+                    1024 * GIB,
+                    "maxdisk",
+                    20000 * GIB))
+        .toList();
+  }
+
+  private static List<Map<String, Object>> storages() {
+    return List.of(
+        storage("local", "dir", "images,import,iso"), storage("local-lvm", "lvmthin", "images"));
+  }
+
+  private static Map<String, Object> storage(String name, String type, String content) {
+    return Map.of(
+        "storage",
+        name,
+        "type",
+        type,
+        "content",
+        content,
+        "active",
+        1,
+        "enabled",
+        1,
+        "total",
+        20000 * GIB,
+        "used",
+        0,
+        "avail",
+        20000 * GIB);
+  }
+
+  private List<Map<String, Object>> resources(String type) {
+    List<Map<String, Object>> resources = new ArrayList<>();
+    if (!"vm".equals(type)) {
+      resources.addAll(nodes());
+    }
+    if (type == null || "vm".equals(type)) {
+      vms.values()
+          .forEach(
+              vm ->
+                  resources.add(
+                      Map.of(
+                          "type",
+                          "qemu",
+                          "id",
+                          "qemu/" + vm.vmid(),
+                          "vmid",
+                          vm.vmid(),
+                          "node",
+                          vm.node(),
+                          "name",
+                          vm.name(),
+                          "status",
+                          vm.running() ? "running" : "stopped")));
+    }
+    return resources;
+  }
+}
