@@ -43,6 +43,7 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderContext;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmCreationRequest;
@@ -220,7 +221,8 @@ public class VmTaskExecutor {
     if (vm == null) return;
 
     Optional<ProviderContext> contextOpt =
-        providerRegistry.createContextForTenantDatacenter(vm.getTenantDatacenterGrantId());
+        providerRegistry.createContextForNewVm(
+            vm.getTenantDatacenterGrantId(), vmId, VmComputeSize.fromSpec(vm.getSpec()).memoryMb());
     if (contextOpt.isEmpty()) {
       log.debug(
           "VM create: no provider context for grantId={} vmId={}",

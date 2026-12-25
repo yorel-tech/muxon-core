@@ -80,6 +80,14 @@ class MuxonScaleTest extends BaseIntegrationTest {
       assertEquals("ACTIVE|" + settings.vms(), states, "VM states");
       assertEquals(settings.vms(), proxmox.runningVms(), "VMs running on the cluster");
       assertEquals(List.of(), leaks, "Tenants that see the wrong VMs");
+      // The nodes are alike and so are the VMs, so each node gets an equal share.
+      proxmox
+          .vmsPerNode()
+          .forEach(
+              (node, count) ->
+                  assertTrue(
+                      Math.abs(count - settings.vms() / 3.0) < 1,
+                      node + " has " + count + " VMs: " + proxmox.vmsPerNode()));
       stats.forEach(
           (name, latency) -> {
             if (name.startsWith("Read")) {
