@@ -71,10 +71,13 @@ public class TenantQuotaService {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public void checkVmFits(UUID grantId, VmSpec requestedSpec) {
-    check(
-        grantId,
-        lockGrant(grantId),
-        sum(List.of(requestedSpec != null ? requestedSpec : new VmSpec())));
+    checkVmsFit(grantId, List.of(requestedSpec != null ? requestedSpec : new VmSpec()));
+  }
+
+  /** Like {@link #checkVmFits}, for several VMs that are inserted together. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkVmsFit(UUID grantId, List<VmSpec> requestedSpecs) {
+    check(grantId, lockGrant(grantId), sum(requestedSpecs));
   }
 
   /** Fails if adding {@code requested} to what the grant uses would exceed one of its limits. */
