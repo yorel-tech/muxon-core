@@ -212,4 +212,28 @@ class RoleRegistryTest {
             .get("contentLibrary")
             .get("write"));
   }
+
+  @org.junit.jupiter.api.Test
+  void customRolesHaveTheAvailableActionsTheyList() {
+    RoleRegistry registry = new RoleRegistry();
+    registry.setCustomRoleSource(
+        name ->
+            name.equals("viewer")
+                ? java.util.Set.of("vm:read", "plugin:gone")
+                : java.util.Set.of());
+
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.Set.of("vm:read"), registry.getActionsForRole("viewer"));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.Set.of(), registry.getActionsForRole("unknown"));
+  }
+
+  @org.junit.jupiter.api.Test
+  void aCustomRoleCannotReplaceABuiltInRole() {
+    RoleRegistry registry = new RoleRegistry();
+    registry.setCustomRoleSource(name -> java.util.Set.of("provider:manage"));
+
+    org.junit.jupiter.api.Assertions.assertFalse(
+        registry.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("provider:manage"));
+  }
 }
