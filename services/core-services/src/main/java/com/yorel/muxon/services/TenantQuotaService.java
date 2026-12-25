@@ -71,6 +71,12 @@ public class TenantQuotaService {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public void checkVmFits(UUID grantId, VmSpec requestedSpec) {
+    checkVmsFit(grantId, List.of(requestedSpec != null ? requestedSpec : new VmSpec()));
+  }
+
+  /** Like {@link #checkVmFits}, for several VMs that are inserted together. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkVmsFit(UUID grantId, List<VmSpec> requestedSpecs) {
     TenantDatacenterGrantEntity grant =
         entityManager.find(TenantDatacenterGrantEntity.class, grantId);
     if (grant == null) {
@@ -85,7 +91,7 @@ public class TenantQuotaService {
 
     ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
     Usage used = getUsage(grantId);
-    Usage requested = sum(List.of(requestedSpec != null ? requestedSpec : new VmSpec()));
+    Usage requested = sum(requestedSpecs);
 
     Map<String, String> violations = new LinkedHashMap<>();
     checkCount(violations, "maxVms", "VMs", limits.getMaxVms(), used.vms(), requested.vms());

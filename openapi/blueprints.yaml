@@ -1,0 +1,318 @@
+openapi: 3.0.3
+info:
+  title: Blueprints API
+  version: 2026-12-24
+
+components:
+  parameters:
+    blueprintId:
+      name: blueprintId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Blueprint UUID
+
+  schemas:
+    BlueprintInput:
+      type: object
+      description: A value the person deploying the blueprint provides.
+      required:
+        - name
+        - type
+        - required
+        - secret
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          enum: [string, integer, boolean, subnet, template, profile]
+          description: >
+            subnet, template and profile take the ID or the name of a subnet, VM template or compute
+            profile.
+        title:
+          type: string
+        description:
+          type: string
+        required:
+          type: boolean
+          description: True when the blueprint gives no default.
+        secret:
+          type: boolean
+          description: The value is a password. It is not stored with the blueprint or the stack.
+        default:
+          description: Value used when none is given. Has the type of the input.
+        options:
+          type: array
+          items: {}
+          description: The only values allowed, if the blueprint limits them.
+        minimum:
+          type: integer
+        maximum:
+          type: integer
+
+    Blueprint:
+      type: object
+      required:
+        - id
+        - name
+        - definition
+        - inputs
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        definition:
+          type: string
+          description: The blueprint in YAML.
+        inputs:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlueprintInput'
+          description: The inputs that the definition declares.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    BlueprintWrite:
+      type: object
+      required:
+        - name
+        - definition
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 1000
+        definition:
+          type: string
+          minLength: 1
+          maxLength: 65536
+
+    BlueprintDeployRequest:
+      type: object
+      required:
+        - tenantDatacenterGrantId
+        - stackName
+      properties:
+        tenantDatacenterGrantId:
+          type: string
+          format: uuid
+          description: The tenant's access to the datacenter to deploy in.
+        stackName:
+          type: string
+          minLength: 1
+          maxLength: 63
+          pattern: '^[a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?$'
+        description:
+          type: string
+          maxLength: 1000
+        inputs:
+          type: object
+          additionalProperties: true
+          description: Input values by input name.
+
+    BlueprintVm:
+      type: object
+      required:
+        - resource
+        - id
+        - name
+        - status
+      properties:
+        resource:
+          type: string
+          description: Name of the VM's resource in the blueprint.
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, ERROR]
+          description: ERROR when creation could not be started; see error.
+        jobId:
+          type: string
+          format: uuid
+        error:
+          type: string
+
+    BlueprintDeployment:
+      type: object
+      required:
+        - stackId
+        - stackName
+        - datacenterId
+        - vms
+      properties:
+        stackId:
+          type: string
+          format: uuid
+        stackName:
+          type: string
+        datacenterId:
+          type: string
+          format: uuid
+        vms:
+          type: array
+          items:
+            $ref: '#/components/schemas/BlueprintVm'
+
+paths:
+  /tenants/{tenantId}/blueprints:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+    get:
+      tags: [Blueprints]
+      summary: List the tenant's blueprints
+      operationId: listBlueprints
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Blueprints, by name
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Blueprint'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+    post:
+      tags: [Blueprints]
+      summary: Create a blueprint
+      operationId: createBlueprint
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlueprintWrite'
+      responses:
+        '201':
+          description: Created blueprint
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Blueprint'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+
+  /tenants/{tenantId}/blueprints/{blueprintId}:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/blueprintId'
+    get:
+      tags: [Blueprints]
+      summary: Get a blueprint
+      operationId: getBlueprint
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Blueprint
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Blueprint'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    put:
+      tags: [Blueprints]
+      summary: Replace a blueprint. Stacks already deployed from it do not change.
+      operationId: updateBlueprint
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlueprintWrite'
+      responses:
+        '200':
+          description: Updated blueprint
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Blueprint'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+    delete:
+      tags: [Blueprints]
+      summary: Delete a blueprint. Stacks already deployed from it stay.
+      operationId: deleteBlueprint
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+
+  /tenants/{tenantId}/blueprints/{blueprintId}/deploy:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/blueprintId'
+    post:
+      tags: [Blueprints]
+      summary: Deploy a blueprint as a new stack
+      description: >
+        Creates the stack and all of its VMs, or nothing when an input, a limit or a permission does
+        not allow one of them. Needs blueprint:read, stack:manage and vm:manage.
+      operationId: deployBlueprint
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlueprintDeployRequest'
+      responses:
+        '202':
+          description: The stack exists and its VMs are being created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlueprintDeployment'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+        '422':
+          $ref: './commons.yaml#/components/responses/UnprocessableEntity'

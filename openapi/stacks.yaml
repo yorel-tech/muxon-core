@@ -29,6 +29,10 @@ components:
               format: uuid
             status:
               $ref: '#/components/schemas/StackStatus'
+            blueprintId:
+              type: string
+              format: uuid
+              description: The blueprint that the stack was deployed from, while it exists.
             createdAt:
               type: string
               format: date-time
