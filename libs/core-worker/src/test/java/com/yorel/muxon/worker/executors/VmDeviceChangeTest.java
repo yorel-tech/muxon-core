@@ -1,0 +1,150 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.worker.executors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.StorageOverrideRepository;
+import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.providers.ProviderContext;
+import com.yorel.muxon.providers.VmDiskChangeRequest;
+import com.yorel.muxon.providers.VmNicChangeRequest;
+import com.yorel.muxon.providers.VmOperationResult;
+import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.CommandQueue;
+import com.yorel.muxon.spi.queue.EntityEventQueue;
+import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
+import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.ObjectMapper;
+
+class VmDeviceChangeTest {
+
+  private final CommandQueue commands = mock(CommandQueue.class);
+  private final EntityEventQueue events = mock(EntityEventQueue.class);
+  private final VmRepository vms = mock(VmRepository.class);
+  private final TenantAwareVmProviderRegistry registry = mock(TenantAwareVmProviderRegistry.class);
+  private final VmProvider provider = mock(VmProvider.class);
+  private final VmTaskExecutor executor = new VmTaskExecutor();
+  private final VmEntity vm = new VmEntity();
+
+  @BeforeEach
+  void setUp() {
+    ReflectionTestUtils.setField(executor, "commandQueue", commands);
+    ReflectionTestUtils.setField(executor, "taskEventQueue", mock(TaskEventQueue.class));
+    ReflectionTestUtils.setField(executor, "entityEventQueue", events);
+    ReflectionTestUtils.setField(executor, "vmRepository", vms);
+    ReflectionTestUtils.setField(executor, "providerRegistry", registry);
+    ReflectionTestUtils.setField(
+        executor, "storageOverrideRepository", mock(StorageOverrideRepository.class));
+    ReflectionTestUtils.setField(executor, "objectMapper", new ObjectMapper());
+    vm.setId(UUID.randomUUID());
+    vm.setExternalId("101");
+    vm.setTenantDatacenterGrantId(UUID.randomUUID());
+    vm.setSpec(
+        "{\"storage\":{\"disks\":[{\"sizeMb\":1024,\"slot\":0},{\"sizeMb\":2048,\"slot\":3}]},"
+            + "\"network\":{\"nics\":[{\"slot\":0},{\"slot\":1,\"macAddress\":\"02:00:00:00:00:01\"}]}}");
+    when(vms.findById(vm.getId())).thenReturn(Optional.of(vm));
+    when(registry.createContextForTenantDatacenter(vm.getTenantDatacenterGrantId()))
+        .thenReturn(Optional.of(mock(ProviderContext.class)));
+    when(registry.resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId()))
+        .thenReturn(Optional.of(provider));
+    when(provider.id()).thenReturn("proxmox-1");
+  }
+
+  @Test
+  void addsTheDiskRecordedInTheSlot() {
+    when(provider.addDisk(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.success(null)));
+    CommandMessage command = command("disk", "add", 3);
+
+    executor.execute(command);
+
+    ArgumentCaptor<VmDiskChangeRequest> sent = ArgumentCaptor.forClass(VmDiskChangeRequest.class);
+    verify(provider).addDisk(sent.capture());
+    assertEquals(3, sent.getValue().slot());
+    assertEquals(2048, sent.getValue().sizeMb());
+    verifyEvent(EntityEventTypes.VM_DEVICE_CHANGED);
+    verify(commands).markCompleted(command.id());
+  }
+
+  @Test
+  void removesTheNetworkCardByItsAddressAndPosition() {
+    when(provider.removeNic(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.success(null)));
+
+    executor.execute(command("nic", "remove", 1));
+
+    ArgumentCaptor<VmNicChangeRequest> sent = ArgumentCaptor.forClass(VmNicChangeRequest.class);
+    verify(provider).removeNic(sent.capture());
+    assertEquals(1, sent.getValue().position());
+    assertEquals(2, sent.getValue().nicCount());
+    assertEquals("02:00:00:00:00:01", sent.getValue().macAddress());
+  }
+
+  @Test
+  void reportsAChangeTheProviderRefused() {
+    when(provider.removeDisk(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.failure("disk is busy")));
+    CommandMessage command = command("disk", "remove", 3);
+
+    executor.execute(command);
+
+    verifyEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED);
+    verify(commands).markFailed(command.id(), "disk is busy");
+  }
+
+  @Test
+  void settlesTheSpecWhenTheChangeThrows() {
+    when(provider.removeDisk(any())).thenThrow(new IllegalStateException("unreachable"));
+
+    executor.execute(command("disk", "remove", 3));
+
+    verifyEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED);
+    verify(commands).markFailed(any(), anyString());
+  }
+
+  private void verifyEvent(String type) {
+    verify(events).publishEntityEvent(eq(EntityType.VM), eq(vm.getId()), eq(type), any(), any());
+  }
+
+  private CommandMessage command(String kind, String action, int slot) {
+    return CommandMessage.builder()
+        .id(UUID.randomUUID())
+        .queueType("VM_DEVICE_CHANGE_COMMAND")
+        .entityType(EntityType.VM)
+        .entityId(vm.getId())
+        .payload(Map.of("deviceKind", kind, "action", action, "slot", slot))
+        .build();
+  }
+}

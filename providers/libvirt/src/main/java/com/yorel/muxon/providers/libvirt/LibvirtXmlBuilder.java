@@ -20,6 +20,7 @@ import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
@@ -104,6 +105,25 @@ public class LibvirtXmlBuilder {
       CustomizationSeed customizationSeed,
       boolean enableGuestAgent,
       ResolvedNicAttachment resolvedNic) {
+    return buildDomainXmlWithNics(
+        vmId,
+        spec,
+        diskPaths,
+        isoAttachments,
+        customizationSeed,
+        enableGuestAgent,
+        resolvedNic == null ? List.of() : List.of(resolvedNic));
+  }
+
+  /** As above, with one interface for each attachment, in order. */
+  public static String buildDomainXmlWithNics(
+      UUID vmId,
+      String spec,
+      List<String> diskPaths,
+      List<IsoAttachment> isoAttachments,
+      CustomizationSeed customizationSeed,
+      boolean enableGuestAgent,
+      List<ResolvedNicAttachment> nics) {
     List<IsoAttachment> isos = isoAttachments == null ? List.of() : isoAttachments;
     boolean anyBootableIso = isos.stream().anyMatch(IsoAttachment::bootable);
 
@@ -185,24 +205,10 @@ public class LibvirtXmlBuilder {
       usedTargets.add("sdb");
     }
 
-    // NIC: use resolved subnet attachment if available; fall back to 'default' for legacy VMs
-    if (resolvedNic != null
-        && resolvedNic.attachmentType() == ResolvedNicAttachment.AttachmentType.BRIDGE) {
-      xml.append("    <interface type='bridge'>\n");
-      xml.append("      <source bridge='")
-          .append(escapeXmlAttr(resolvedNic.bridgeName()))
-          .append("'/>\n");
-      xml.append("      <model type='virtio'/>\n");
-      xml.append("    </interface>\n");
-    } else {
-      String networkName =
-          (resolvedNic != null && resolvedNic.networkName() != null)
-              ? resolvedNic.networkName()
-              : "default";
-      xml.append("    <interface type='network'>\n");
-      xml.append("      <source network='").append(escapeXmlAttr(networkName)).append("'/>\n");
-      xml.append("      <model type='virtio'/>\n");
-      xml.append("    </interface>\n");
+    // One interface per resolved attachment; a VM without any gets the default network
+    for (ResolvedNicAttachment nic :
+        nics.isEmpty() ? Arrays.asList(new ResolvedNicAttachment[1]) : nics) {
+      xml.append("    ").append(LibvirtDeviceXml.nic(nic)).append("\n");
     }
 
     xml.append("    <console type='pty'>\n");
