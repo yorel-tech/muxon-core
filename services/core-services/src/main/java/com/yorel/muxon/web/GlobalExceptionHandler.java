@@ -82,9 +82,12 @@ public class GlobalExceptionHandler {
   }
 
   /** Handle entity not found exceptions from services. Returns HTTP 404 Not Found. */
-  @ExceptionHandler(EntityNotFoundException.class)
+  @ExceptionHandler({
+    EntityNotFoundException.class,
+    jakarta.persistence.EntityNotFoundException.class
+  })
   public ResponseEntity<ErrorResponse> handleEntityNotFound(
-      EntityNotFoundException ex, WebRequest request) {
+      RuntimeException ex, WebRequest request) {
 
     logError("Entity not found", ex, request);
     auditService.logAction("resource:not_found", null);
