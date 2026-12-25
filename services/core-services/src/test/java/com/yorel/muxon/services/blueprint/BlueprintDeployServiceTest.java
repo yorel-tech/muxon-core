@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -34,6 +35,7 @@ import com.yorel.muxon.api.model.ComputeProfile;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmJob;
+import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
@@ -340,5 +342,36 @@ class BlueprintDeployServiceTest {
 
     assertThrows(
         EntityNotFoundException.class, () -> service.deploy(other, blueprint.getId(), request));
+  }
+
+  @Test
+  void previewsTheVmsWithoutCreatingAnything() {
+    List<VmSpec> specs = List.of(new VmSpec(), new VmSpec(), new VmSpec());
+    when(vms.previewSpecs(eq(tenantId), any())).thenReturn(specs);
+
+    // The password is not needed.
+    assertEquals(
+        specs, service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
+    verify(vms).previewSpecs(eq(tenantId), captor.capture());
+    VmCreateRequest web = captor.getValue().get(0);
+    assertEquals(profileId, web.getComputeProfileId());
+    assertEquals(null, web.getCustomization());
+    assertEquals(null, web.getStackId());
+    verify(vms, never()).saveVms(any(), any(), any());
+    verify(stacks, never()).create(any(), any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void previewChecksInputsAndPermissions() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.preview(tenantId, blueprint.getId(), grantId, Map.of()));
+    when(authorization.isAllowedForTenant(any(), eq("vm:manage"), any())).thenReturn(false);
+    assertThrows(
+        PermissionDeniedException.class,
+        () -> service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
   }
 }

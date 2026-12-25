@@ -38,6 +38,7 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.services.StackService;
 import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
+import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintRenderer.RenderedVm;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Disk;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Network;
@@ -109,21 +110,8 @@ public class BlueprintDeployService {
     requirePermissions(tenantId);
     BlueprintEntity blueprint = blueprintService.require(tenantId, blueprintId);
     BlueprintDefinition definition = BlueprintParser.parse(blueprint.getDefinition());
-
-    Map<String, JsonNode> given = new LinkedHashMap<>();
-    if (request.getInputs() != null) {
-      request
-          .getInputs()
-          .forEach((name, value) -> given.put(name, objectMapper.valueToTree(value)));
-    }
     List<RenderedVm> rendered =
-        BlueprintRenderer.render(
-            definition,
-            BlueprintInputs.resolve(definition.inputs(), given),
-            request.getStackName());
-    if (rendered.isEmpty()) {
-      throw new IllegalArgumentException("With these inputs the blueprint creates no VM");
-    }
+        render(definition, toJson(request.getInputs()), request.getStackName());
 
     Saved saved = transaction.execute(status -> save(tenantId, blueprint, request, rendered));
 
@@ -136,6 +124,46 @@ public class BlueprintDeployService {
         .stackName(request.getStackName())
         .datacenterId(saved.datacenterId())
         .vms(vms);
+  }
+
+  /**
+   * The specs of the VMs that a deployment with these inputs would create, after the same checks
+   * but without quota and names. Secret inputs may be left out, because they are used for passwords
+   * only.
+   */
+  public List<VmSpec> preview(
+      UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
+    requirePermissions(tenantId);
+    BlueprintDefinition definition =
+        BlueprintParser.parse(blueprintService.require(tenantId, blueprintId).getDefinition());
+    Map<String, JsonNode> given = toJson(inputs);
+    definition.inputs().values().stream()
+        .filter(Input::secret)
+        .forEach(input -> given.put(input.name(), objectMapper.valueToTree("preview")));
+    return vmsService.previewSpecs(
+        tenantId,
+        render(definition, given, "preview").stream()
+            .map(vm -> toRequest(tenantId, grantId, null, vm).customization(null))
+            .toList());
+  }
+
+  private Map<String, JsonNode> toJson(Map<String, Object> inputs) {
+    Map<String, JsonNode> json = new LinkedHashMap<>();
+    if (inputs != null) {
+      inputs.forEach((name, value) -> json.put(name, objectMapper.valueToTree(value)));
+    }
+    return json;
+  }
+
+  private static List<RenderedVm> render(
+      BlueprintDefinition definition, Map<String, JsonNode> given, String stackName) {
+    List<RenderedVm> rendered =
+        BlueprintRenderer.render(
+            definition, BlueprintInputs.resolve(definition.inputs(), given), stackName);
+    if (rendered.isEmpty()) {
+      throw new IllegalArgumentException("With these inputs the blueprint creates no VM");
+    }
+    return rendered;
   }
 
   private Saved save(

@@ -241,6 +241,12 @@ public class VmsService {
     return vms;
   }
 
+  /** The specs that these requests would give their VMs, with profile and template applied. */
+  @Transactional(readOnly = true)
+  public List<VmSpec> previewSpecs(UUID tenantId, List<VmCreateRequest> requests) {
+    return requests.stream().map(request -> prepareVm(tenantId, request).spec()).toList();
+  }
+
   private void save(UUID tenantId, NewVm vm) {
     vmRepository.save(vm.entity());
     leaseService.created(LeaseTarget.vm(vm.entity().getId(), tenantId), vm.expiresAt());
