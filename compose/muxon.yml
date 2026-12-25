@@ -134,6 +134,8 @@ services:
     restart: unless-stopped
     environment:
       MUXON_SKIP_BOOTSTRAP: "1"
+      # Bearer token a Prometheus server sends to read /metrics. Empty: nothing can read them.
+      MUXON_METRICS_TOKEN: ${MUXON_METRICS_TOKEN:-}
       SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS: static://orchestrator:9090
       MUXON_CONSOLE_PROXYWSBASEURL: ${MUXON_CONSOLE_WS_URL:?run ./install.sh or see INSTALL.md}
     ports:

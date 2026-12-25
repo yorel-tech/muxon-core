@@ -1,0 +1,161 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+)
+
+// vmServer is a Muxon that can build VMs.
+type vmServer struct {
+	mu        sync.Mutex
+	vm        map[string]any
+	jobStatus string
+	creates   []string
+}
+
+func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/tenants/t")
+	switch {
+	case r.Method == http.MethodPost && path == "/vms":
+		body, _ := io.ReadAll(r.Body)
+		s.creates = append(s.creates, string(body))
+		var req map[string]any
+		_ = json.Unmarshal(body, &req)
+		req["id"], req["status"], req["ip_addresses"] = "vm1", "ACTIVE", []string{"10.0.0.9"}
+		req["spec"].(map[string]any)["compute"] = map[string]any{"cpus": 2, "memorySizeMb": 4096}
+		s.vm = req
+		_, _ = io.WriteString(w, `{"id":"vm1","job":{"id":"j"}}`)
+	case path == "/jobs/removal":
+		_, _ = io.WriteString(w, `{"id":"removal","status":"COMPLETED"}`)
+	case path == "/jobs/j":
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": "j", "status": s.jobStatus, "errorMessage": "no room"})
+	case s.vm == nil:
+		w.WriteHeader(http.StatusNotFound)
+	case r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(s.vm)
+	case r.Method == http.MethodPatch:
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		s.vm["description"] = req["description"]
+		_ = json.NewEncoder(w).Encode(s.vm)
+	case r.Method == http.MethodDelete:
+		s.vm = nil
+		_, _ = io.WriteString(w, `{"operation_id":"removal"}`)
+	}
+}
+
+func factories() map[string]func() (tfprotov6.ProviderServer, error) {
+	p := &muxonProvider{version: "test", pollInterval: time.Millisecond}
+	return map[string]func() (tfprotov6.ProviderServer, error){
+		"muxon": providerserver.NewProtocol6WithError(p),
+	}
+}
+
+func needsTerraform(t *testing.T) {
+	if os.Getenv("TF_ACC_TERRAFORM_PATH") == "" {
+		t.Skip("set TF_ACC_TERRAFORM_PATH to a terraform or tofu binary to run the provider tests")
+	}
+}
+
+func config(url, description string) string {
+	return `
+provider "muxon" {
+  endpoint = "` + url + `"
+  token    = "t"
+}
+
+resource "muxon_vm" "web" {
+  tenant_id           = "t"
+  datacenter_grant_id = "g"
+  name                = "web"
+  description         = "` + description + `"
+  disk {
+    size_gb = 10
+  }
+  network_interface {
+    subnet_id          = "sn"
+    security_group_ids = ["sg"]
+  }
+}
+`
+}
+
+func TestVMLifecycle(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED"}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: config(srv.URL, "one"), Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckResourceAttr("muxon_vm.web", "id", "vm1"),
+				resource.TestCheckResourceAttr("muxon_vm.web", "cpus", "2"),
+				resource.TestCheckResourceAttr("muxon_vm.web", "memory_mb", "4096"),
+				resource.TestCheckResourceAttr("muxon_vm.web", "ip_addresses.0", "10.0.0.9"),
+			)},
+			{Config: config(srv.URL, "two"), Check: resource.TestCheckResourceAttr("muxon_vm.web", "description", "two")},
+			{ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1", ImportStateVerify: true},
+		},
+	})
+	if len(s.creates) != 1 || !strings.Contains(s.creates[0], `"sizeMb":10240`) {
+		t.Errorf("creates %v", s.creates)
+	}
+	if s.vm != nil {
+		t.Error("the VM was not destroyed")
+	}
+}
+
+func TestVMThatIsNotBuiltIsAnError(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "FAILED"}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps:                    []resource.TestStep{{Config: config(srv.URL, "one"), ExpectError: regexp.MustCompile("no room")}},
+	})
+}
+
+func TestImportIDs(t *testing.T) {
+	if parts, err := importID("a/b", "tenant_id", "id"); err != nil || parts[1] != "b" {
+		t.Error(parts, err)
+	}
+	for _, bad := range []string{"a", "a/", "a/b/c"} {
+		if _, err := importID(bad, "tenant_id", "id"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestSchemasAreValid(t *testing.T) {
+	server, err := providerserver.NewProtocol6WithError(New("test")())()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := server.GetProviderSchema(context.Background(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range resp.Diagnostics {
+		t.Error(d.Summary, d.Detail)
+	}
+	if len(resp.ResourceSchemas) != 8 || len(resp.DataSourceSchemas) != 3 {
+		t.Errorf("%d resources, %d data sources", len(resp.ResourceSchemas), len(resp.DataSourceSchemas))
+	}
+}
