@@ -24,6 +24,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -216,7 +217,7 @@ class VmsServiceCreateQuotaTest {
     UUID groupId = UUID.randomUUID();
     when(stacks.existsByIdAndTenantDatacenterGrantId(stackId, grantId)).thenReturn(true);
     when(subnets.belongsToGrant(subnetId, grantId)).thenReturn(true);
-    when(subnetRbac.hasPermission(subnetId, stackId, "ATTACH")).thenReturn(true);
+    when(subnetRbac.canAttach(subnetId, tenantId, stackId)).thenReturn(true);
     when(securityGroups.countInVpcOfSubnet(Set.of(groupId), subnetId)).thenReturn(1L);
     when(workflow.createVM(any())).thenReturn(job);
     request.setStackId(stackId);
@@ -309,7 +310,7 @@ class VmsServiceCreateQuotaTest {
   private UUID usableSubnet() {
     UUID id = UUID.randomUUID();
     when(subnets.belongsToGrant(id, grantId)).thenReturn(true);
-    when(subnetRbac.hasPermission(id, tenantId, "ATTACH")).thenReturn(true);
+    when(subnetRbac.canAttach(id, tenantId, null)).thenReturn(true);
     return id;
   }
 
@@ -335,6 +336,54 @@ class VmsServiceCreateQuotaTest {
 
     verify(vms, never()).save(any());
     verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void rejectsANameAlreadyInUse() {
+    when(vms.findNamesInUse(grantId, List.of("web-1"))).thenReturn(List.of("web-1"));
+
+    IllegalStateException error =
+        assertThrows(IllegalStateException.class, () -> service.createVm(tenantId, request));
+
+    assertEquals("The datacenter already has a VM named web-1", error.getMessage());
+    verify(vms, never()).save(any());
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void severalVmsAreCheckedTogetherAndNotDispatchedYet() {
+    VmCreateRequest second = new VmCreateRequest();
+    second.setName("web-2");
+    second.setTenantDatacenterGrantId(grantId);
+    second.setSpec(new VmSpec().compute(new ComputeSpec().cpus(1).memorySizeMb(512)));
+
+    assertEquals(2, service.saveVms(tenantId, grantId, List.of(request, second)).size());
+
+    verify(quota)
+        .checkVmsFit(
+            eq(grantId),
+            argThat(
+                specs ->
+                    specs.stream()
+                        .map(s -> s.getCompute().getCpus())
+                        .toList()
+                        .equals(List.of(2, 1))));
+    verify(vms, times(2)).save(any());
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void savesNoneOfSeveralVmsWhenOneIsRejected() {
+    VmCreateRequest second = new VmCreateRequest();
+    second.setName("web-2");
+    second.setTenantDatacenterGrantId(grantId);
+    second.setSpec(new VmSpec());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.saveVms(tenantId, grantId, List.of(request, second)));
+
+    verify(vms, never()).save(any());
   }
 
   @Test

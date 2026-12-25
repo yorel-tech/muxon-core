@@ -52,7 +52,7 @@ public class SubnetsController {
       @RequestParam(required = false) UUID stack) {
     List<SubnetEntity> subnets =
         stack != null
-            ? subnetService.listByVpcForStack(vpcId, stack)
+            ? subnetService.listByVpcForStack(tenantId, vpcId, stack)
             : subnetService.listByVpc(vpcId);
     return ResponseEntity.ok(subnets);
   }

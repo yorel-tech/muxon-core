@@ -33,6 +33,10 @@ components:
               $ref: './leases.yaml#/components/schemas/LeaseInfo'
               nullable: true
               description: When the stack and its VMs expire. Null when they do not.
+            blueprintId:
+              type: string
+              format: uuid
+              description: The blueprint that the stack was deployed from, while it exists.
             createdAt:
               type: string
               format: date-time

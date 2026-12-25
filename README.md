@@ -10,7 +10,6 @@ Open, source-available foundation for private cloud control.
 - `libs/core-commons` — Common utilities
 - `services/core-services` — Spring Boot API
 - `services/orchestrator` — Quarkus queue/gRPC workers
-- `services/usage-billing` — Quarkus usage aggregator
 - `services/console-proxy` — Netty/noVNC bridge
 - `providers/*` — Provider adapters
 
