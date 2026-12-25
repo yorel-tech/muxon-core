@@ -27,6 +27,7 @@ import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
 import java.util.ArrayList;
@@ -40,6 +41,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
+import tools.jackson.databind.ObjectMapper;
 
 /** Every recorded VM change is announced once, with the VM as it is afterwards. */
 class VmChangedEventTest {
@@ -56,6 +58,8 @@ class VmChangedEventTest {
     ApplicationEventPublisher publisher = published::add;
     ReflectionTestUtils.setField(handler, "vmRepository", vms);
     ReflectionTestUtils.setField(handler, "eventPublisher", publisher);
+    ReflectionTestUtils.setField(handler, "objectMapper", new ObjectMapper());
+    ReflectionTestUtils.setField(handler, "snapshotRepository", mock(VmSnapshotRepository.class));
     vm.setId(UUID.randomUUID());
     vm.setName("web-1");
     vm.setTenantDatacenterGrantId(UUID.randomUUID());
@@ -91,6 +95,13 @@ class VmChangedEventTest {
     assertEquals(
         List.of(VmStatus.STOPPED, VmStatus.ACTIVE, VmStatus.DELETED),
         published.stream().map(e -> ((VmChangedEvent) e).status()).toList());
+  }
+
+  @Test
+  void resizeIsAnnouncedWithTheNewSize() {
+    handler.onResized(event(EntityEventTypes.VM_RESIZED, Map.of("cpus", 4)));
+
+    assertTrue(onlyEvent().spec().contains("\"cpus\":4"), onlyEvent().spec());
   }
 
   @Test
