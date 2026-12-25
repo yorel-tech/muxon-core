@@ -49,6 +49,9 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   @Query("SELECT v FROM VmEntity v WHERE v.tenantDatacenterGrantId = :tenantDatacenterGrantId")
   Page<VmEntity> findByTenantDatacenterGrantId(UUID tenantDatacenterGrantId, Pageable pageable);
 
+  /** A stack's VMs in any status but this one. */
+  Page<VmEntity> findByStackIdAndStatusNot(UUID stackId, VmStatus status, Pageable pageable);
+
   /** Find VMs by status */
   Page<VmEntity> findByStatus(VmStatus status, Pageable pageable);
 

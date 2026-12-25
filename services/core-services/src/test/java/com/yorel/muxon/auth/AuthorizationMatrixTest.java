@@ -158,6 +158,7 @@ class AuthorizationMatrixTest {
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", NOT_USER},
     {"DELETE", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}", NOT_USER},
+    {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms", EVERYONE},
     {"GET", "/api/v1/tenants/{tenantId}/blueprints", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/blueprints", ADMINS},
     {"PUT", "/api/v1/tenants/{tenantId}/blueprints/{blueprintId}", ADMINS},

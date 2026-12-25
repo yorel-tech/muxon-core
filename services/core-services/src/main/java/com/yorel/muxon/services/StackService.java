@@ -17,8 +17,11 @@ package com.yorel.muxon.services;
 
 import com.yorel.muxon.db.model.StackEntity;
 import com.yorel.muxon.db.model.StackEntity.StackStatus;
+import com.yorel.muxon.db.model.SubnetRbacEntity.SubnetPrincipalType;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.repository.IpamPrefixDelegationRepository;
 import com.yorel.muxon.db.repository.StackRepository;
+import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
@@ -34,6 +37,10 @@ public class StackService {
   @Autowired private StackRepository stackRepository;
 
   @Autowired private TenantDatacenterGrantRepository grantRepository;
+
+  @Autowired private IpamPrefixDelegationRepository delegationRepository;
+
+  @Autowired private SubnetRbacRepository subnetRbacRepository;
 
   public List<StackEntity> listByGrant(UUID tenantId, UUID datacenterId) {
     TenantDatacenterGrantEntity grant = findGrant(tenantId, datacenterId);
@@ -69,6 +76,7 @@ public class StackService {
         .orElseThrow(() -> new EntityNotFoundException("Stack not found: " + stackId));
   }
 
+  @Transactional(readOnly = true)
   public StackEntity getByIdAndTenant(UUID stackId, UUID tenantId) {
     StackEntity stack = getById(stackId);
     if (!stack.getTenantDatacenterGrant().getTenant().getId().equals(tenantId)) {
@@ -87,6 +95,7 @@ public class StackService {
     return stackRepository.save(entity);
   }
 
+  /** Removes a stack without VMs, so that its name can be used again. */
   @Transactional
   public void delete(UUID stackId) {
     StackEntity entity = getById(stackId);
@@ -94,8 +103,10 @@ public class StackService {
       throw new IllegalStateException(
           "CONFLICT: Stack has active VMs; delete or terminate them first");
     }
-    entity.setStatus(StackStatus.DELETING);
-    stackRepository.save(entity);
+    // Only deleted VMs are left. They keep their row and lose the reference to the stack.
+    delegationRepository.deleteAllByStackId(stackId);
+    subnetRbacRepository.deleteAllByPrincipal(SubnetPrincipalType.STACK, stackId);
+    stackRepository.delete(entity);
   }
 
   private TenantDatacenterGrantEntity findGrant(UUID tenantId, UUID datacenterId) {
