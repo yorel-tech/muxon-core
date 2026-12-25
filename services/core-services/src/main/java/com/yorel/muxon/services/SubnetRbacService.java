@@ -73,12 +73,24 @@ public class SubnetRbacService {
     rbacRepository.deleteById(rbacId);
   }
 
+  /**
+   * True if the stack may attach VMs to the subnet. A binding of the tenant covers all its stacks
+   * and VMs without a stack.
+   *
+   * @param stackId stack of the VM, or null
+   */
+  public boolean canAttach(UUID subnetId, UUID tenantId, UUID stackId) {
+    return hasPermission(subnetId, tenantId, "ATTACH")
+        || (stackId != null && hasPermission(subnetId, stackId, "ATTACH"));
+  }
+
   public boolean hasPermission(UUID subnetId, UUID principalId, String permission) {
     return rbacRepository.hasPermission(subnetId, principalId, permission);
   }
 
   public List<SubnetEntity> getAuthorizedSubnets(UUID tenantId, UUID vpcId, UUID stackId) {
-    List<UUID> authorizedIds = rbacRepository.findAuthorizedSubnetIds(stackId, vpcId);
+    List<UUID> authorizedIds =
+        rbacRepository.findAuthorizedSubnetIds(List.of(stackId, tenantId), vpcId);
     return subnetRepository.findByVpcId(vpcId).stream()
         .filter(s -> authorizedIds.contains(s.getId()))
         .toList();

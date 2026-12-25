@@ -37,6 +37,8 @@ tags:
   description: Infrastructure provider management
 - name: VMs
   description: Virtual machine management operations
+- name: Blueprints
+  description: Blueprints, and deploying them as stacks
 - name: ComputeProfiles
   description: Compute profile (VM spec template) management
 - name: System Settings
@@ -441,6 +443,14 @@ paths:
     $ref: './stacks.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}'
   /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms:
     $ref: './stacks.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1vms'
+
+  # Blueprints
+  /api/v1/tenants/{tenantId}/blueprints:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}/deploy:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}~1deploy'
 
   # VPCs and Subnets
   /api/v1/tenants/{tenantId}/vpcs:

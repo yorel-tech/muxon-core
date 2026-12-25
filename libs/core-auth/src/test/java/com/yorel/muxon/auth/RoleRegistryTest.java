@@ -107,7 +107,8 @@ class RoleRegistryTest {
             "vpc:read",
             "stack:read",
             "stack:edit",
-            "stack:manage"),
+            "stack:manage",
+            "blueprint:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
   }
 
@@ -120,7 +121,8 @@ class RoleRegistryTest {
             "compute_profile:read",
             "content_library:read",
             "vpc:read",
-            "stack:read"),
+            "stack:read",
+            "blueprint:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_USER));
   }
 
@@ -134,6 +136,19 @@ class RoleRegistryTest {
     }
     assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("stack:manage"));
     assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("vm:create"));
+  }
+
+  @Test
+  void deployingABlueprintNeedsToReadItAndToManageStacksAndVms() {
+    assertEquals(
+        true,
+        RoleRegistry.capabilitiesFromActions(Set.of("blueprint:read", "stack:manage", "vm:manage"))
+            .get("blueprint")
+            .get("deploy"));
+    assertEquals(
+        Map.of("view", true, "manage", false, "deploy", false),
+        RoleRegistry.capabilitiesFromActions(Set.of("blueprint:read", "stack:manage"))
+            .get("blueprint"));
   }
 
   @Test
