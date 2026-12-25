@@ -133,6 +133,28 @@ class GroupMembershipSyncTest {
   }
 
   @Test
+  @SuppressWarnings("unchecked")
+  void aRequestWithoutATokenOfTheProviderAlsoDropsALeftGroup() {
+    IdpUserEntity user = new IdpUserEntity();
+    user.setId(UUID.randomUUID());
+    when(users.findByExternalId(externalId)).thenReturn(List.of(user));
+    when(groups.findByIdpUserId(user.getId()))
+        .thenReturn(List.of(new IdpUserGroupEntity(user.getId(), "/admins")));
+    memberOf("[]");
+
+    sync.refresh(externalId);
+    sync.refresh(externalId);
+
+    verifyLookups(1);
+    ArgumentCaptor<List<IdpUserGroupEntity>> removed = ArgumentCaptor.forClass(List.class);
+    verify(groups).deleteAll(removed.capture());
+    assertEquals(1, removed.getValue().size());
+    // A sign-in token is still looked up afterwards.
+    sync.sync(token("alice", Instant.now()));
+    verifyLookups(2);
+  }
+
+  @Test
   void eachNewTokenIsLookedUpOnce() {
     memberOf("[]");
     Instant first = Instant.now();

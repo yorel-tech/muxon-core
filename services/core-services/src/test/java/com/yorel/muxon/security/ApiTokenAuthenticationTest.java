@@ -31,6 +31,7 @@ import com.yorel.muxon.db.model.IdpUserEntity;
 import com.yorel.muxon.db.repository.ApiTokenRepository;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
+import com.yorel.muxon.services.GroupMembershipSync;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -45,9 +46,10 @@ class ApiTokenAuthenticationTest {
   private final ApiTokenRepository tokens = mock(ApiTokenRepository.class);
   private final IdpUserRepository users = mock(IdpUserRepository.class);
   private final IdpAccountStatus status = mock(IdpAccountStatus.class);
+  private final GroupMembershipSync groupSync = mock(GroupMembershipSync.class);
   private final ApiTokenAuthenticationProvider provider =
       new ApiTokenAuthenticationProvider(
-          tokens, users, mock(UserRoleBindingViewRepository.class), status);
+          tokens, users, mock(UserRoleBindingViewRepository.class), status, groupSync);
 
   private final String secret = ApiTokenSecrets.generate();
   private final ApiTokenEntity token = new ApiTokenEntity();
@@ -71,6 +73,7 @@ class ApiTokenAuthenticationTest {
 
     assertEquals("ext-1", principal.id());
     assertTrue(principal.apiToken());
+    verify(groupSync).refresh("ext-1");
     verify(tokens).touch(any(), any());
   }
 

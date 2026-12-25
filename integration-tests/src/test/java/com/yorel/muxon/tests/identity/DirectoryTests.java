@@ -238,6 +238,11 @@ public class DirectoryTests extends BaseIntegrationTest {
     assertEquals(200, vms(alice, tenantId));
     assertEquals(403, vms(alice, otherTenantId));
     assertEquals(403, vms(getAccessToken("bob", PASSWORD), tenantId));
+    // An API token carries the owner's group role too.
+    Response apiToken = as(alice).body("{\"name\": \"ci\"}").post("/me/api-tokens");
+    apiToken.then().statusCode(201);
+    assertEquals(200, vms(apiToken.jsonPath().getString("token"), tenantId));
+    assertEquals(403, vms(apiToken.jsonPath().getString("token"), otherTenantId));
     as(accessToken)
         .get("/tenants/{id}/users", tenantId)
         .then()

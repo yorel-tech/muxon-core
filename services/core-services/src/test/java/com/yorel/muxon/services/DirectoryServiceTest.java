@@ -18,11 +18,13 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.api.enums.RoleScopeType;
 import com.yorel.muxon.api.model.DirectorySettings;
 import com.yorel.muxon.api.model.GroupMappingCreate;
 import com.yorel.muxon.auth.AuthorizationService;
@@ -39,9 +41,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 class DirectoryServiceTest {
@@ -53,6 +57,7 @@ class DirectoryServiceTest {
   private final TenantRepository tenants = mock(TenantRepository.class);
   private final AuthorizationService authorization = mock(AuthorizationService.class);
   private final ObjectMapper json = new ObjectMapper();
+  private final RoleAssignmentPolicy policy = mock(RoleAssignmentPolicy.class);
   private final DirectoryService service =
       new DirectoryService(
           keycloak,
@@ -65,7 +70,8 @@ class DirectoryServiceTest {
           mock(AuditService.class),
           authorization,
           mock(GroupMembershipSync.class),
-          mock(TransactionTemplate.class));
+          mock(TransactionTemplate.class),
+          policy);
 
   @BeforeEach
   void noDirectory() {
@@ -193,6 +199,23 @@ class DirectoryServiceTest {
 
     assertThrows(
         IllegalArgumentException.class,
+        () -> service.createMapping(mapping("tenant:admin", tenant)));
+    verify(bindings, never()).save(any());
+  }
+
+  @Test
+  void aGroupIsNotGivenMoreThanTheCallerHolds() {
+    connected();
+    when(keycloak.get(Map.of(), "group-by-path", "g"))
+        .thenReturn(json.readTree("{\"path\": \"/g\"}"));
+    UUID tenant = UUID.randomUUID();
+    when(tenants.existsById(tenant)).thenReturn(true);
+    doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN))
+        .when(policy)
+        .requireAssignable("tenant:admin", RoleScopeType.TENANT, tenant);
+
+    assertThrows(
+        ResponseStatusException.class,
         () -> service.createMapping(mapping("tenant:admin", tenant)));
     verify(bindings, never()).save(any());
   }

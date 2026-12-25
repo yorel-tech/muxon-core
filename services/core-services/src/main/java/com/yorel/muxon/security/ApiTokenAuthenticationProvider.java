@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.ApiTokenRepository;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
+import com.yorel.muxon.services.GroupMembershipSync;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -47,15 +48,19 @@ public class ApiTokenAuthenticationProvider {
   private final UserRoleBindingViewRepository bindings;
   private final IdpAccountStatus accountStatus;
 
+  private final GroupMembershipSync groupSync;
+
   public ApiTokenAuthenticationProvider(
       ApiTokenRepository tokens,
       IdpUserRepository users,
       UserRoleBindingViewRepository bindings,
-      IdpAccountStatus accountStatus) {
+      IdpAccountStatus accountStatus,
+      GroupMembershipSync groupSync) {
     this.tokens = tokens;
     this.users = users;
     this.bindings = bindings;
     this.accountStatus = accountStatus;
+    this.groupSync = groupSync;
   }
 
   public Authentication authenticate(Authentication authentication) throws AuthenticationException {
@@ -71,6 +76,7 @@ public class ApiTokenAuthenticationProvider {
             .findById(token.getUserId())
             .orElseThrow(() -> new InvalidBearerTokenException("Invalid or expired API token"));
     requireActive(user);
+    groupSync.refresh(user.getExternalId());
 
     if (token.getLastUsedAt() == null
         || token.getLastUsedAt().isBefore(now.minus(LAST_USED_PRECISION))) {

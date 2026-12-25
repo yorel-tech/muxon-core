@@ -101,11 +101,30 @@ public class GroupMembershipSync {
     }
     try {
       if (roleBindings.existsBySubjectType(RoleBindingSubjectType.GROUP)) {
-        store(jwt, groupsOf(externalId));
+        store(externalId, jwt, groupsOf(externalId));
       }
       synced.put(externalId, issuedAt);
     } catch (RuntimeException e) {
       // The stored groups stay in use; the next request tries again.
+      log.warn("Could not read the groups of user {}: {}", externalId, e.getMessage());
+    }
+  }
+
+  /**
+   * The same for a request that carries no token of the identity provider, such as one with an API
+   * token, so that such a request does not keep a group's role after its owner left the group.
+   */
+  public void refresh(String externalId) {
+    if (synced.getIfPresent(externalId) != null) {
+      return;
+    }
+    try {
+      if (roleBindings.existsBySubjectType(RoleBindingSubjectType.GROUP)) {
+        store(externalId, null, groupsOf(externalId));
+      }
+      // Any token of the identity provider is newer than this, and is looked up again.
+      synced.put(externalId, Instant.EPOCH);
+    } catch (RuntimeException e) {
       log.warn("Could not read the groups of user {}: {}", externalId, e.getMessage());
     }
   }
@@ -130,8 +149,7 @@ public class GroupMembershipSync {
     return paths;
   }
 
-  private void store(Jwt jwt, Set<String> groups) {
-    String externalId = jwt.getSubject();
+  private void store(String externalId, Jwt jwt, Set<String> groups) {
     Set<String> mapped =
         roleBindings.findBySubjectType(RoleBindingSubjectType.GROUP).stream()
             .map(b -> b.getSubjectId())
@@ -143,7 +161,7 @@ public class GroupMembershipSync {
                   idpUsers.findByExternalId(externalId).stream().findFirst().orElse(null);
               if (user == null) {
                 // Only people a group gives something to get a record.
-                if (groups.stream().noneMatch(mapped::contains)) {
+                if (jwt == null || groups.stream().noneMatch(mapped::contains)) {
                   return false;
                 }
                 user = newUser(jwt);

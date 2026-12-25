@@ -78,6 +78,7 @@ public class DirectoryService {
   private final AuthorizationService authorizationService;
   private final GroupMembershipSync groupSync;
   private final TransactionTemplate transaction;
+  private final RoleAssignmentPolicy roleAssignmentPolicy;
 
   public DirectoryService(
       KeycloakAdmin keycloak,
@@ -90,7 +91,8 @@ public class DirectoryService {
       AuditService auditService,
       AuthorizationService authorizationService,
       GroupMembershipSync groupSync,
-      TransactionTemplate transaction) {
+      TransactionTemplate transaction,
+      RoleAssignmentPolicy roleAssignmentPolicy) {
     this.keycloak = keycloak;
     this.roleBindings = roleBindings;
     this.userGroups = userGroups;
@@ -102,6 +104,7 @@ public class DirectoryService {
     this.authorizationService = authorizationService;
     this.groupSync = groupSync;
     this.transaction = transaction;
+    this.roleAssignmentPolicy = roleAssignmentPolicy;
   }
 
   public Directory get() {
@@ -253,6 +256,8 @@ public class DirectoryService {
       refuseOwnPermanentTenantRole(group);
     }
     RoleScopeType scopeType = system ? RoleScopeType.SYSTEM : RoleScopeType.TENANT;
+    // A custom role that manages users must not give a group more than its holder has.
+    roleAssignmentPolicy.requireAssignable(role.name(), scopeType, scopeId);
     RoleBindingEntity binding =
         transaction.execute(
             status -> {
