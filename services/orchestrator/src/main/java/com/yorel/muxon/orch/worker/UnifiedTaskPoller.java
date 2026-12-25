@@ -50,13 +50,14 @@ public class UnifiedTaskPoller {
   @Autowired private CommandQueue commandQueue;
   @Autowired private TaskRouter taskRouter;
   @Autowired private ClaimedCommands claimedCommands;
+  @Autowired private VmCommandSlots vmCommands;
 
   @Scheduled(fixedDelayString = "${muxon.worker.poll-delay-ms:5000}")
   public void pollAllQueues() {
     try {
+      fillVmSlots();
       for (EntityType type :
-          List.of(
-              EntityType.VM, EntityType.PROVIDER, EntityType.CONTENT_LIBRARY, EntityType.SUBNET)) {
+          List.of(EntityType.PROVIDER, EntityType.CONTENT_LIBRARY, EntityType.SUBNET)) {
         List<CommandMessage> commands = commandQueue.pollCommands(type, pollBatchSize);
         if (commands.isEmpty()) {
           continue;
@@ -75,6 +76,28 @@ public class UnifiedTaskPoller {
       }
     } catch (Exception e) {
       log.error("Error polling command queues", e);
+    }
+  }
+
+  /**
+   * Takes on as many VM commands as there are free slots. It runs on every poll and again whenever
+   * a command finishes, so a long queue does not wait out the poll delay.
+   */
+  synchronized void fillVmSlots() {
+    try {
+      int free = Math.min(vmCommands.free(), pollBatchSize);
+      if (free == 0) {
+        return;
+      }
+      for (CommandMessage cmd : commandQueue.pollCommands(EntityType.VM, free)) {
+        claimedCommands.add(cmd.id());
+        vmCommands.run(
+            cmd.entityId(),
+            () -> claimedCommands.run(cmd.id(), () -> taskRouter.route(cmd)),
+            this::fillVmSlots);
+      }
+    } catch (Exception e) {
+      log.error("Error polling the VM command queue", e);
     }
   }
 
