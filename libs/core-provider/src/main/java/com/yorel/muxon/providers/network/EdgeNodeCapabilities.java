@@ -21,8 +21,8 @@ import tools.jackson.databind.ObjectMapper;
 /**
  * Typed view of {@code network_edge_node.capabilities}.
  *
- * <p>{@code advertisementMode} and {@code upstreamNextHop} are optional and describe the public
- * uplink. The other fields are the ones {@link EdgeNodeReadiness} requires.
+ * <p>{@code advertisementMode}, {@code upstreamNextHop} and {@code upstreamOnLinkCidr} are optional
+ * and describe the public uplink. The other fields are the ones {@link EdgeNodeReadiness} requires.
  */
 public record EdgeNodeCapabilities(
     String providerVmId,
@@ -34,7 +34,8 @@ public record EdgeNodeCapabilities(
     int maxSubnets,
     String managementEndpoint,
     String advertisementMode,
-    String upstreamNextHop) {
+    String upstreamNextHop,
+    String upstreamOnLinkCidr) {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -59,7 +60,8 @@ public record EdgeNodeCapabilities(
         root.path("maxSubnets").asInt(0),
         text(root, "managementEndpoint"),
         mode == null ? "ON_LINK" : mode,
-        text(root, "upstreamNextHop"));
+        text(root, "upstreamNextHop"),
+        text(root, "upstreamOnLinkCidr"));
   }
 
   private static String text(JsonNode root, String field) {

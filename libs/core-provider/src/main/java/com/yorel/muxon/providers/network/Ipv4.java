@@ -88,4 +88,13 @@ public final class Ipv4 {
     long offset = toLong(address) - network(cidr);
     return offset >= 0 && offset < size(cidr);
   }
+
+  /** False when either value is not an IPv4 CIDR. */
+  public static boolean overlaps(String first, String second) {
+    if (!isCidr(first) || !isCidr(second)) {
+      return false;
+    }
+    return network(first) < network(second) + size(second)
+        && network(second) < network(first) + size(first);
+  }
 }

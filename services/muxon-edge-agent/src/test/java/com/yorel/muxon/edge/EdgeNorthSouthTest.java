@@ -137,8 +137,19 @@ class EdgeNorthSouthTest {
         machine; WORLD=$PID
         ip link set up0 netns $WORLD
         inside $WORLD ip link set lo up
+        # WORLD is the router of the shared segment. It does not pass on what it did not open.
+        inside $WORLD sysctl -qw net.ipv4.ip_forward=0
+        inside $WORLD ip link add br0 type bridge
+        inside $WORLD ip link set br0 up
+        inside $WORLD ip link set up0 master br0
         inside $WORLD ip link set up0 up
-        inside $WORLD ip addr add 203.0.113.2/24 dev up0
+        inside $WORLD ip addr add 203.0.113.2/24 dev br0
+        machine; NEIGHBOUR=$PID
+        inside $WORLD ip link add lan type veth peer name eth0 netns $NEIGHBOUR
+        inside $WORLD ip link set lan master br0
+        inside $WORLD ip link set lan up
+        inside $NEIGHBOUR ip addr add 203.0.113.3/24 dev eth0
+        inside $NEIGHBOUR ip link set eth0 up
         inside $WORLD ip addr add 198.51.100.1/32 dev lo
         # like a real router, ask for addresses with the address of the shared segment
         inside $WORLD sysctl -qw net.ipv4.conf.all.arp_announce=2
@@ -159,6 +170,9 @@ class EdgeNorthSouthTest {
         """
         expect "floating IP reaches VPC A" "$(ask $WORLD 203.0.113.20 8080)" "A5 203.0.113.2"
         expect "floating IP reaches VPC B" "$(ask $WORLD 203.0.113.30 8080)" "B5 203.0.113.2"
+        expect "another machine on the segment reaches it" "$(ask $NEIGHBOUR 203.0.113.20 8080)" "A5 203.0.113.3"
+        expect "another machine reaches the load balancer" \
+          "$(ask $NEIGHBOUR 203.0.113.40 80 | cut -d' ' -f2)" "203.0.113.3"
         expect "floating IP is the source" "$(ask $A5 198.51.100.1 443)" "world 203.0.113.20"
         expect "same address in VPC B has its own" "$(ask $B5 198.51.100.1 443)" "world 203.0.113.30"
         expect "NAT gateway is the source" "$(ask $A6 198.51.100.1 443)" "world 203.0.113.10"
@@ -332,6 +346,7 @@ class EdgeNorthSouthTest {
             1,
             "ON_LINK",
             "203.0.113.2",
+            "203.0.113.0/24",
             List.of(
                 new SubnetNic(SUBNET_A, "10.0.1.0/24", "10.0.1.1", null),
                 new SubnetNic(SUBNET_B, "10.0.2.0/24", "10.0.2.1", null)),
@@ -362,6 +377,7 @@ class EdgeNorthSouthTest {
             1,
             "ON_LINK",
             "203.0.113.2",
+            "203.0.113.0/24",
             List.of(new SubnetNic(SUBNET_OTHER, "10.0.1.0/24", "10.0.1.1", null)),
             List.of(new RouteEntry("0.0.0.0/0", "INTERNET_GATEWAY", "igw")),
             List.of(),

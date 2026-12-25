@@ -175,6 +175,7 @@ public class GatewayTests extends BaseIntegrationTest {
         .body("status", equalTo("INACTIVE"))
         .body("capabilities.agentIdentity", equalTo("edge.example.net"))
         .body("capabilities.maxNics", equalTo(16))
+        .body("capabilities.upstreamOnLinkCidr", equalTo("192.0.2.0/24"))
         .body("capabilities.upstreamNextHop", nullValue());
   }
 
@@ -192,6 +193,7 @@ public class GatewayTests extends BaseIntegrationTest {
                     "agentIdentity", "edge.example.net",
                     "managementEndpoint", "192.0.2.10:7443",
                     "publicBridge", "vmbr0",
+                    "upstreamOnLinkCidr", "192.0.2.0/24",
                     "attachmentMode", "SDN_VNET",
                     "maxNics", 16,
                     "maxSubnets", 14)));

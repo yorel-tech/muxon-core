@@ -205,6 +205,7 @@ public class EdgeStateReconciler {
                 1,
                 capabilities.advertisementMode(),
                 capabilities.upstreamNextHop(),
+                capabilities.upstreamOnLinkCidr(),
                 attachments,
                 demand.routes(),
                 demand.natGateways(),

@@ -41,6 +41,7 @@ import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeNetworkProvider;
+import com.yorel.muxon.providers.network.EdgeVpcSnapshot.RouteEntry;
 import com.yorel.muxon.providers.network.NetworkProviderException;
 import com.yorel.muxon.providers.network.ProviderErrorCategory;
 import com.yorel.muxon.worker.edge.EdgeTenantNics.Nic;
@@ -118,6 +119,23 @@ class EdgeStateReconcilerTest {
   }
 
   @Test
+  void theNetworkOfTheUplinkIsSentWhenTheNodeNamesIt() {
+    node.setCapabilities(
+        "{\"upstreamNextHop\":\"203.0.113.1\",\"upstreamOnLinkCidr\":\"203.0.113.0/24\"}");
+    demand(
+        List.of(subnet),
+        List.of(new RouteEntry("0.0.0.0/0", "NAT_GATEWAY", gatewayId.toString())),
+        Optional.of(gatewayId));
+    reconciler.reconcile(vpcId);
+    assertTrue(
+        agent.sent.get(0).routes().stream()
+            .anyMatch(
+                route ->
+                    "ON_LINK".equals(route.targetType())
+                        && "203.0.113.0/24".equals(route.destinationCidr())));
+  }
+
+  @Test
   void unchangedContentIsNotSentAgainButAReplacedMachineGetsIt() {
     reconciler.reconcile(vpcId);
     assertFalse(reconciler.reconcile(vpcId));
@@ -169,10 +187,14 @@ class EdgeStateReconcilerTest {
   }
 
   private void demand(List<SubnetEntity> active, Optional<UUID> gateway) {
+    demand(active, List.of(), gateway);
+  }
+
+  private void demand(List<SubnetEntity> active, List<RouteEntry> routes, Optional<UUID> gateway) {
     when(loader.load(vpcId, datacenterId))
         .thenReturn(
             new Demand(
-                active, List.of(), gateway, List.of(), List.of(), List.of(), List.of(), Map.of()));
+                active, routes, gateway, List.of(), List.of(), List.of(), List.of(), Map.of()));
   }
 
   private static final UUID PROVIDER = UUID.randomUUID();

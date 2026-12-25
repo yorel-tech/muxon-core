@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.edge;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -40,13 +42,26 @@ public final class NftablesApplicator {
     runNft(script, false);
   }
 
+  private static void deleteQuietly(Path file) {
+    try {
+      Files.deleteIfExists(file);
+    } catch (IOException e) {
+      file.toFile().deleteOnExit();
+    }
+  }
+
   private void runNft(String script, boolean checkOnly) {
     Path file = CommandRunner.writeTemp(script);
     List<String> argv =
         checkOnly
             ? List.of("nft", "-c", "-f", file.toString())
             : List.of("nft", "-f", file.toString());
-    CommandRunner.Result result = runner.run(argv, null);
+    CommandRunner.Result result;
+    try {
+      result = runner.run(argv, null);
+    } finally {
+      deleteQuietly(file);
+    }
     if (result.exitCode() != 0) {
       throw new EdgeAgentException(
           EdgeAgentException.Reason.APPLY_FAILED,
