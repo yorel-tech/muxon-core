@@ -91,6 +91,7 @@ public final class LibvirtUsageReader {
     return new NodeUsage(
         true,
         cpus,
+        LibvirtNodeInventorySupport.sockets(info),
         Math.min(cpus, (double) cpuNanos / elapsedNanos),
         info.memory * 1024,
         memoryKib * 1024,
