@@ -215,6 +215,43 @@ public class VmTests extends BaseIntegrationTest {
   }
 
   @Test
+  public void testDeleteVmWhoseBuildFailed() {
+    Response created =
+        VmTestUtil.createBasicVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId);
+    assertStatusCode(created, 202);
+    String vmId = created.jsonPath().getString("id");
+    // No hypervisor is behind these tests, so the build fails.
+    awaitJobStatus(vmId, "VM_CREATE", "FAILED");
+
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+
+    awaitJobStatus(vmId, "VM_DELETE", "COMPLETED");
+  }
+
+  private static void awaitJobStatus(String vmId, String jobType, String expected) {
+    long deadline = System.currentTimeMillis() + 120_000;
+    String status = null;
+    while (System.currentTimeMillis() < deadline) {
+      Response jobs =
+          given()
+              .header("Authorization", "Bearer " + accessToken)
+              .when()
+              .get("/tenants/" + tenantId + "/jobs?entityId=" + vmId);
+      assertStatusCode(jobs, 200);
+      status = jobs.jsonPath().getString("jobs.find { it.jobType == '" + jobType + "' }.status");
+      if (expected.equals(status)) return;
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    throw new AssertionError(
+        jobType + " job of VM " + vmId + " is " + status + ", not " + expected);
+  }
+
+  @Test
   public void testListVms() {
     // Create a VM first
     String vmName = VmTestUtil.generateUniqueVmName();
