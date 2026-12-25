@@ -59,6 +59,8 @@ tags:
   description: Content library item CRUD, upload, and download
 - name: TenantContentLibraries
   description: Tenant content library CRUD, publish to datacenters, and items (local libraries only)
+- name: Monitoring
+  description: Alerts, alert notifications and VM usage metrics
 - name: Overview
   description: Dashboard aggregate counts for system and tenant scope
 - name: Stacks
@@ -288,6 +290,18 @@ paths:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1notifications'
   /api/v1/tenants/{tenantId}/settings/appearance:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1appearance'
+
+  # Monitoring
+  /api/v1/alerts:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts'
+  /api/v1/alerts/{alertId}/acknowledge:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts~1{alertId}~1acknowledge'
+  /api/v1/alert-notification-settings:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings'
+  /api/v1/alert-notification-settings/test:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings~1test'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1metrics'
 
   # Providers
   /api/v1/providers:
