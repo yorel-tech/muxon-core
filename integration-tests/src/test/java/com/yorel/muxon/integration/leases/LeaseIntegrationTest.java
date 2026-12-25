@@ -37,6 +37,7 @@ import com.yorel.muxon.services.SmtpMailer;
 import com.yorel.muxon.services.leases.LeaseEnforcer;
 import com.yorel.muxon.services.leases.LeaseJob;
 import com.yorel.muxon.services.leases.LeaseNotifier;
+import com.yorel.muxon.services.leases.LeaseService;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -72,6 +73,7 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
   @Autowired private LeaseEnforcer enforcer;
   @Autowired private LeaseNotifier notifier;
   @Autowired private LeaseJob job;
+  @Autowired private LeaseService leases;
   @Autowired private ObjectMapper json;
   @LocalServerPort private int port;
 
@@ -271,11 +273,7 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
 
   @Test
   void aStackDateReplacesThoseOfItsVms() throws Exception {
-    UUID stackId = UUID.randomUUID();
-    db.update(
-        "INSERT INTO stack (id, tenant_datacenter_grant_id, name) VALUES (?, ?, 'old')",
-        stackId,
-        grantId);
+    UUID stackId = stack("old");
     UUID member = vm("ACTIVE", stackId);
     ok(call("PUT", vmLease(member), expiresAt(now.plus(1, ChronoUnit.DAYS)), operator));
 
@@ -289,6 +287,30 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
 
     assertEquals(
         0, db.queryForObject("SELECT count(*) FROM leases WHERE vm_id = ?", Integer.class, member));
+  }
+
+  @Test
+  void aDateForEverythingWithoutOneKeepsTheDatesThatAreThere() throws Exception {
+    UUID stackId = stack("empty");
+    UUID mixedStackId = stack("mixed");
+    UUID inStack = vm("ACTIVE", stackId);
+    UUID own = vm("ACTIVE", mixedStackId);
+    UUID other = vm("STOPPED", mixedStackId);
+    vm("DELETED", null);
+    Instant later = now.plus(20, ChronoUnit.DAYS);
+    ok(call("PUT", vmLease(own), expiresAt(later), operator));
+
+    Instant end = now.plus(10, ChronoUnit.DAYS);
+    assertEquals(2, leases.setWhereMissing(tenantId, end));
+    assertEquals(0, leases.setWhereMissing(tenantId, end));
+
+    assertEquals("STACK", lease(inStack).get("source").asString());
+    assertEquals(later, Instant.parse(lease(own).get("expiresAt").asString()));
+    assertEquals(end, Instant.parse(lease(other).get("expiresAt").asString()));
+  }
+
+  private JsonNode lease(UUID vmId) throws Exception {
+    return ok(call("GET", vm(vmId), null, operator)).get("lease");
   }
 
   @Test
@@ -318,6 +340,16 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
     if (db.update("UPDATE system_settings SET smtp_enabled = true, smtp_host = 'mail'") == 0) {
       db.update("INSERT INTO system_settings (smtp_enabled, smtp_host) VALUES (true, 'mail')");
     }
+  }
+
+  private UUID stack(String name) {
+    UUID id = UUID.randomUUID();
+    db.update(
+        "INSERT INTO stack (id, tenant_datacenter_grant_id, name) VALUES (?, ?, ?)",
+        id,
+        grantId,
+        name);
+    return id;
   }
 
   private UUID vm(String status, UUID stackId) {

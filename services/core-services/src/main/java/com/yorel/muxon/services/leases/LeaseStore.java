@@ -116,6 +116,44 @@ public class LeaseStore {
         Timestamp.from(now));
   }
 
+  /**
+   * Gives a date to every stack and VM of a tenant that has none. A stack in which a VM has its own
+   * date is left alone, because the date of the stack would replace it; its other VMs get their
+   * own.
+   *
+   * @return how many stacks and VMs got a date
+   */
+  int saveWhereMissing(UUID tenantId, Instant expiresAt, UUID setBy, Instant now) {
+    int stacks =
+        db.update(
+            "INSERT INTO leases (stack_id, expires_at, set_at, set_by, created_at)"
+                + " SELECT s.id, ?, ?, ?, ? FROM stack s"
+                + " JOIN tenant_datacenter_grants g ON g.id = s.tenant_datacenter_grant_id"
+                + " WHERE g.tenant_id = ? AND s.status <> 'DELETING'"
+                + " AND NOT EXISTS (SELECT 1 FROM leases l JOIN vms v ON v.id = l.vm_id"
+                + " WHERE v.stack_id = s.id)"
+                + " ON CONFLICT DO NOTHING",
+            Timestamp.from(expiresAt),
+            Timestamp.from(now),
+            setBy,
+            Timestamp.from(now),
+            tenantId);
+    int vms =
+        db.update(
+            "INSERT INTO leases (vm_id, expires_at, set_at, set_by, created_at)"
+                + " SELECT v.id, ?, ?, COALESCE(v.created_by, ?), ? FROM vms v"
+                + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
+                + " WHERE g.tenant_id = ? AND v.status NOT IN ('DELETED', 'DELETING')"
+                + " AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.stack_id = v.stack_id)"
+                + " ON CONFLICT DO NOTHING",
+            Timestamp.from(expiresAt),
+            Timestamp.from(now),
+            setBy,
+            Timestamp.from(now),
+            tenantId);
+    return stacks + vms;
+  }
+
   void delete(LeaseTarget target) {
     db.update("DELETE FROM leases WHERE " + column(target) + " = ?", target.id());
   }

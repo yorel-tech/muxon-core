@@ -147,6 +147,19 @@ public class LeaseService {
     return changed;
   }
 
+  /**
+   * Gives a date to every VM and stack of a tenant that has none. For an edition whose
+   * administrators apply rules to what already exists.
+   *
+   * @return how many VMs and stacks got a date
+   */
+  @Transactional
+  public int setWhereMissing(UUID tenantId, Instant expiresAt) {
+    Instant now = Instant.now();
+    requireFuture(expiresAt, now);
+    return store.saveWhereMissing(tenantId, truncate(expiresAt), currentUserId(), now);
+  }
+
   private Optional<Lease> change(LeaseTarget target, Instant requested) {
     Instant now = Instant.now();
     requireFuture(requested, now);
