@@ -42,6 +42,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -66,6 +67,8 @@ public class VmEntityEventHandler {
   @Autowired private VmSnapshotRepository snapshotRepository;
 
   @Autowired private ObjectMapper objectMapper;
+
+  @Autowired private ApplicationEventPublisher eventPublisher;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -426,12 +429,14 @@ public class VmEntityEventHandler {
     VmStatus status = vm.getStatus();
     List<String> addresses = vm.getIpAddresses();
     updater.update(vm);
-    vm.setUpdatedAt(Instant.now());
+    Instant now = Instant.now();
+    vm.setUpdatedAt(now);
     vmRepository.save(vm);
     // Floating IPs follow the VM address, and load balancers skip VMs that are not running.
     if (vm.getStatus() != status || !Objects.equals(vm.getIpAddresses(), addresses)) {
       reconcileEdge(vm);
     }
+    eventPublisher.publishEvent(VmChangedEvent.of(vm, now));
   }
 
   private void reconcileEdge(VmEntity vm) {

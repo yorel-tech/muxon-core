@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
@@ -49,6 +50,7 @@ class VmEntityEventHandlerDeviceTest {
   void setUp() {
     ReflectionTestUtils.setField(handler, "vmRepository", vms);
     ReflectionTestUtils.setField(handler, "objectMapper", objectMapper);
+    ReflectionTestUtils.setField(handler, "eventPublisher", mock(ApplicationEventPublisher.class));
     vm.setId(UUID.randomUUID());
     vm.setStatus(VmStatus.ACTIVE);
     vm.setSubnetId(first);

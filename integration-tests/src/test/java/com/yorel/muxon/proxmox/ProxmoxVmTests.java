@@ -182,7 +182,7 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
 
     Response added = as(accessToken).body(Map.of("sizeMb", 2048)).post(vmPath + "/disks");
 
-    assertStatusCode(added, 202);
+    assertAccepted(added);
     waitFor("disk added", () -> proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
     waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
     assertDisks(vm, 1, 2);
@@ -256,10 +256,12 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     CreatedVm vm = createVm(null, 1);
     assertAccepted(VmTestUtil.stopVm(vm.id()));
     waitForStatus(vm.id(), "STOPPED");
+    waitUntilIdle(vm.id());
 
     String path = "/tenants/" + tenantId + "/vms/" + vm.id();
     assertAccepted(as(accessToken).body(Map.of("name", "before-resize")).post(path + "/snapshots"));
     waitFor("Snapshot available", () -> "AVAILABLE".equals(snapshotStatus(path)));
+    waitUntilIdle(vm.id());
 
     assertAccepted(
         as(accessToken)
@@ -278,6 +280,7 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     assertEquals(2, config.path("cores").asInt());
     assertEquals(768, config.path("memory").asInt());
     assertDisks(vm, 2);
+    waitUntilIdle(vm.id());
 
     String snapshotId =
         as(accessToken).get(path + "/snapshots").jsonPath().getString("items[0].id");
@@ -286,9 +289,11 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
         "VM reverted", () -> VmTestUtil.getVm(vm.id()).jsonPath().getInt("spec.compute.cpus") == 1);
     assertEquals(512, proxmox.config(vm.node(), vm.vmid()).path("memory").asInt());
     assertDisks(vm, 1);
+    waitUntilIdle(vm.id());
 
     assertAccepted(as(accessToken).delete(path + "/snapshots/" + snapshotId));
     waitFor("Snapshot deleted", () -> snapshotStatus(path) == null);
+    waitUntilIdle(vm.id());
   }
 
   private static String snapshotStatus(String vmPath) {
@@ -323,6 +328,10 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     createdVms.add(id);
 
     waitForStatus(id, "ACTIVE");
+    // The VM is ACTIVE a moment before its create job ends, and takes no change until then.
+    waitFor(
+        "VM " + id + " has no job left",
+        () -> VmTestUtil.getVm(id).jsonPath().get("current_task") == null);
     String vmid = VmTestUtil.getVm(id).jsonPath().getString("external_id");
     assertNotNull(vmid, "Muxon knows the VM's Proxmox ID");
     String node = proxmox.nodeOf(vmid);
@@ -479,6 +488,16 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
           assertFalse("ERROR".equals(current), () -> "VM failed. Its jobs: " + jobErrors());
           return status.equals(current);
         });
+  }
+
+  /**
+   * A VM shows its new state before the job that changed it has ended, and takes no other change
+   * until then.
+   */
+  private static void waitUntilIdle(String vmId) {
+    waitFor(
+        "VM " + vmId + " idle",
+        () -> VmTestUtil.getVm(vmId).jsonPath().get("current_task") == null);
   }
 
   private static String jobErrors() {

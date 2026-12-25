@@ -35,6 +35,7 @@ import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.events.FloatingIpChangedEvent;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.providers.network.Ipv4;
 import jakarta.persistence.EntityNotFoundException;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -69,6 +71,8 @@ public class GatewaysService {
   @Autowired private VmRepository vmRepository;
 
   @Autowired private LoadBalancerRepository loadBalancerRepository;
+
+  @Autowired private ApplicationEventPublisher eventPublisher;
 
   @Autowired(required = false)
   private EdgeReconcileTriggers edgeReconcileTriggers;
@@ -222,7 +226,9 @@ public class GatewaysService {
     entity.setPublicIpPool(pool);
     entity.setIpAddress(ip);
     entity.setStatus(FloatingIpStatus.AVAILABLE);
-    return floatingIpRepository.save(entity);
+    FloatingIpEntity saved = floatingIpRepository.save(entity);
+    eventPublisher.publishEvent(FloatingIpChangedEvent.of(saved, true));
+    return saved;
   }
 
   public FloatingIpEntity getFloatingIp(UUID tenantId, UUID floatingIpId) {
@@ -288,6 +294,7 @@ public class GatewaysService {
     UUID vmId = entity.getAssociatedVmId();
     poolsService.decrementAllocated(entity.getPublicIpPool().getId());
     floatingIpRepository.delete(entity);
+    eventPublisher.publishEvent(FloatingIpChangedEvent.of(entity, false));
     reconcileVm(vmId);
   }
 

@@ -104,6 +104,17 @@ components:
           $ref: "#/components/schemas/ProjectCapabilities"
         orchestration:
           $ref: "#/components/schemas/OrchestrationCapabilities"
+        showback:
+          $ref: "#/components/schemas/ShowbackCapabilities"
+
+    ShowbackCapabilities:
+      type: object
+      description: Cost reports and prices of the enterprise edition. Always false in Core.
+      properties:
+        view: { type: boolean, description: "Read the cost reports of a tenant (showback:read)." }
+        viewAll: { type: boolean, description: "Read the cost reports of all tenants (showback:read_all)." }
+        viewPrices: { type: boolean, description: "Read price lists (price_list:read)." }
+        managePrices: { type: boolean, description: "Change price lists (price_list:manage)." }
 
     InfraCapabilities:
       type: object
