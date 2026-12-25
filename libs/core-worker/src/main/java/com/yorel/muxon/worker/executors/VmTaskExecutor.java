@@ -29,6 +29,7 @@ import com.yorel.muxon.customization.renderer.CustomizationRenderer;
 import com.yorel.muxon.customization.renderer.CustomizationRendererFactory;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
+import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
@@ -67,6 +68,7 @@ import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.network.TenantAwareNetworkProviderRegistry;
 import com.yorel.muxon.providers.proxmox.ProxmoxApiClient;
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewallAdmin;
+import com.yorel.muxon.providers.proxmox.ProxmoxNetworkProvider;
 import com.yorel.muxon.providers.proxmox.ProxmoxNicRenderer;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupApplier;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator;
@@ -378,7 +380,7 @@ public class VmTaskExecutor {
                   nicIntents,
                   selectedNode(createContext),
                   this::eligibleNodes,
-                  subnetId -> resolveSubnetNic(subnetId, createContext));
+                  this::resolveSubnetNic);
       UUID requestSubnetId =
           nicIntents.stream()
               .map(VmNicPlanner.NicIntent::subnetId)
@@ -1604,7 +1606,7 @@ public class VmTaskExecutor {
         .toList();
   }
 
-  private ResolvedNicAttachment resolveSubnetNic(UUID subnetId, ProviderContext context) {
+  private ResolvedNicAttachment resolveSubnetNic(UUID subnetId) {
     SubnetEntity subnet = loadSubnet(subnetId);
     if (subnet.getStatus() != SubnetStatus.ACTIVE
         || subnet.getProviderHandle() == null
@@ -1615,13 +1617,11 @@ public class VmTaskExecutor {
     if (networkProviders == null) {
       throw new IllegalStateException("network provider registry is not configured");
     }
-    UUID providerId = networkProviderId(context, subnet);
+    ProviderEntity provider = networkProvider(subnet);
     NetworkProvider network =
         networkProviders.getNetworkProvider(
-            providerId,
-            () -> {
-              throw new IllegalStateException("no network provider for " + providerId);
-            });
+            provider.getId(),
+            () -> new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials()));
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     NicAttachmentRef ref =
         new NicAttachmentRef(
@@ -1647,18 +1647,13 @@ public class VmTaskExecutor {
                     "subnet " + subnetId + " was not found; VM create was not sent"));
   }
 
-  private static UUID networkProviderId(ProviderContext context, SubnetEntity subnet) {
-    Object fromContext =
-        context.getMetadata() == null ? null : context.getMetadata().get("providerId");
-    if (fromContext != null && !fromContext.toString().isBlank()) {
-      return UUID.fromString(fromContext.toString());
-    }
+  private static ProviderEntity networkProvider(SubnetEntity subnet) {
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
-    if (fabric != null
-        && fabric.getNodeCluster() != null
-        && fabric.getNodeCluster().getProvider() != null) {
-      return fabric.getNodeCluster().getProvider().getId();
+    if (fabric == null
+        || fabric.getNodeCluster() == null
+        || fabric.getNodeCluster().getProvider() == null) {
+      throw new IllegalStateException("subnet " + subnet.getId() + " has no network provider");
     }
-    throw new IllegalStateException("subnet " + subnet.getId() + " has no network provider");
+    return fabric.getNodeCluster().getProvider();
   }
 }

@@ -33,9 +33,8 @@ import com.yorel.muxon.providers.ProviderContext;
 import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmProvider;
-import com.yorel.muxon.providers.network.NetworkProvider;
-import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.providers.network.SubnetProviderHandleCodec;
 import com.yorel.muxon.providers.network.TenantAwareNetworkProviderRegistry;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -62,7 +61,8 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * The worker creates a VM on a subnet that it reads from the database, without a transaction around
- * the job. Only the hypervisor and the queues are replaced.
+ * the job. The network provider is built like after a restart. Only the hypervisor and the queues
+ * are replaced.
  */
 @SpringBootTest(
     classes = CoreServicesApplication.class,
@@ -82,7 +82,6 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
   private final UUID vmId = UUID.randomUUID();
   private final CommandQueue commands = mock(CommandQueue.class);
   private final VmProvider hypervisor = mock(VmProvider.class);
-  private final NetworkProvider network = mock(NetworkProvider.class);
   private final ProviderContext context = mock(ProviderContext.class);
   private final VmTaskExecutor worker = new VmTaskExecutor();
   private final CommandMessage command =
@@ -100,8 +99,8 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
     UUID fabricId = UUID.randomUUID();
     UUID vpcId = UUID.randomUUID();
     db.update(
-        "INSERT INTO providers (id, name, type, endpoint)"
-            + " VALUES (?, ?, 'PROXMOX', 'https://pve:8006')",
+        "INSERT INTO providers (id, name, type, endpoint, credentials)"
+            + " VALUES (?, ?, 'PROXMOX', 'https://pve:8006', '{\"apiToken\": \"t\"}')",
         providerId,
         "provider-" + providerId);
     db.update(
@@ -136,11 +135,13 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
         tenantId);
     db.update(
         "INSERT INTO subnet (id, vpc_id, datacenter_id, fabric_network_id, name, cidr, status,"
-            + " provider_handle) VALUES (?, ?, ?, ?, 'web', '10.0.1.0/24', 'ACTIVE', 'mxabcdef')",
+            + " provider_handle) VALUES (?, ?, ?, ?, 'web', '10.0.1.0/24', 'ACTIVE', ?)",
         subnetId,
         vpcId,
         datacenterId,
-        fabricId);
+        fabricId,
+        SubnetProviderHandleCodec.encode(
+            providerId, "SDN", "zone1", "mxabcdef", null, null, null, subnetId));
     db.update(
         "INSERT INTO vms (id, tenant_datacenter_grant_id, name, spec, status, subnet_id)"
             + " VALUES (?, ?, 'web', '{}', 'PENDING', ?)",
@@ -163,9 +164,6 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
         request.getValue().nicAttachments().stream()
             .map(ResolvedNicAttachment::networkName)
             .toList());
-    ArgumentCaptor<NicAttachmentRef> nic = ArgumentCaptor.forClass(NicAttachmentRef.class);
-    verify(network).resolveNicAttachment(nic.capture());
-    assertEquals("10.0.1.0/24", nic.getValue().subnetCidr());
     verify(commands, never()).markFailed(any(), any());
   }
 
@@ -180,33 +178,38 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
   }
 
   private void selectNode(String node) {
-    // The context names no provider, so the worker takes it from the cluster of the subnet.
     when(context.getMetadata()).thenReturn(Map.of("targetNode", node));
   }
 
   private void connectWorker() {
     TenantAwareVmProviderRegistry hypervisors = mock(TenantAwareVmProviderRegistry.class);
-    TenantAwareNetworkProviderRegistry networks = mock(TenantAwareNetworkProviderRegistry.class);
     when(hypervisors.createContextForTenantDatacenter(grantId)).thenReturn(Optional.of(context));
     when(hypervisors.resolveProviderForTenantDatacenter(grantId))
         .thenReturn(Optional.of(hypervisor));
-    when(networks.getNetworkProvider(eq(providerId), any())).thenReturn(network);
     when(hypervisor.id()).thenReturn("proxmox");
     when(hypervisor.createVm(any()))
         .thenReturn(CompletableFuture.completedFuture(VmCreationResult.success("101", null)));
-    when(network.resolveNicAttachment(any()))
-        .thenReturn(CompletableFuture.completedFuture(ResolvedNicAttachment.vnet("mxabcdef")));
     Map.of(
-            "commandQueue", commands,
-            "taskEventQueue", mock(TaskEventQueue.class),
-            "entityEventQueue", mock(EntityEventQueue.class),
-            "vmRepository", vms,
-            "subnetRepository", subnets,
-            "storageOverrideRepository", storageOverrides,
-            "providerRegistry", hypervisors,
-            "networkProviders", networks,
-            "objectMapper", new ObjectMapper(),
-            "seedStoragePath", seeds.toString())
+            "commandQueue",
+            commands,
+            "taskEventQueue",
+            mock(TaskEventQueue.class),
+            "entityEventQueue",
+            mock(EntityEventQueue.class),
+            "vmRepository",
+            vms,
+            "subnetRepository",
+            subnets,
+            "storageOverrideRepository",
+            storageOverrides,
+            "providerRegistry",
+            hypervisors,
+            "networkProviders",
+            new TenantAwareNetworkProviderRegistry(),
+            "objectMapper",
+            new ObjectMapper(),
+            "seedStoragePath",
+            seeds.toString())
         .forEach((field, value) -> ReflectionTestUtils.setField(worker, field, value));
   }
 }
