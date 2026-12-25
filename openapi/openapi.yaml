@@ -29,6 +29,8 @@ tags:
   description: Health endpoints
 - name: Roles
   description: Role operations for platform and tenant admins
+- name: ApiTokens
+  description: Personal API tokens for scripts, the CLI and Terraform
 - name: Capabilities
   description: Per-user derived capabilities
 - name: Providers
@@ -57,6 +59,8 @@ tags:
   description: Content library item CRUD, upload, and download
 - name: TenantContentLibraries
   description: Tenant content library CRUD, publish to datacenters, and items (local libraries only)
+- name: Monitoring
+  description: Alerts, alert notifications and VM usage metrics
 - name: Overview
   description: Dashboard aggregate counts for system and tenant scope
 - name: Stacks
@@ -234,8 +238,22 @@ paths:
   # Roles
   /api/v1/roles:
     $ref: './roles_capabilities.yaml#/paths/~1roles'
+  /api/v1/roles/{roleId}:
+    $ref: './roles_capabilities.yaml#/paths/~1roles~1{roleId}'
+  /api/v1/permissions:
+    $ref: './roles_capabilities.yaml#/paths/~1permissions'
   /api/v1/tenants/{tenantId}/roles:
     $ref: './roles_capabilities.yaml#/paths/~1tenants~1{tenantId}~1roles'
+
+  # API tokens
+  /api/v1/me/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens'
+  /api/v1/me/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens~1{tokenId}'
+  /api/v1/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens'
+  /api/v1/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens~1{tokenId}'
 
   # Capabilities
   /api/v1/me/capabilities:
@@ -272,6 +290,18 @@ paths:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1notifications'
   /api/v1/tenants/{tenantId}/settings/appearance:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1appearance'
+
+  # Monitoring
+  /api/v1/alerts:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts'
+  /api/v1/alerts/{alertId}/acknowledge:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts~1{alertId}~1acknowledge'
+  /api/v1/alert-notification-settings:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings'
+  /api/v1/alert-notification-settings/test:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings~1test'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1metrics'
 
   # Providers
   /api/v1/providers:
