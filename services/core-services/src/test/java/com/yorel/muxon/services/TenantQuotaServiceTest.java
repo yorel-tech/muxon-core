@@ -85,6 +85,24 @@ class TenantQuotaServiceTest {
   }
 
   @Test
+  void aChangeIsCheckedOnlyInWhatGrows() {
+    grant.setLimits(Map.of("maxVms", 1, "maxCpus", 4, "maxMemoryGb", 4, "maxStorageGb", 30));
+    VmSpec current = vm(2, 8192, disk(20480, null));
+    existing(current);
+
+    // Memory is already over the limit, so it may stay or shrink but not grow.
+    assertDoesNotThrow(
+        () -> service.checkChangeFits(grantId, current, vm(4, 8192, disk(30720, null))));
+    assertDoesNotThrow(
+        () -> service.checkChangeFits(grantId, current, vm(1, 4096, disk(20480, null))));
+    QuotaExceededException ex =
+        assertThrows(
+            QuotaExceededException.class,
+            () -> service.checkChangeFits(grantId, current, vm(5, 9216, disk(40960, null))));
+    assertEquals(Set.of("maxCpus", "maxMemoryGb", "maxStorageGb"), ex.getViolations().keySet());
+  }
+
+  @Test
   void comparesMemoryInMegabytesSoPartialGigabytesCount() {
     grant.setLimits(Map.of("maxMemoryGb", 4));
     existing(vm(1, 3584));

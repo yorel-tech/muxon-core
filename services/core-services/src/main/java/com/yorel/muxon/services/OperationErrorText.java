@@ -51,6 +51,11 @@ public class OperationErrorText {
               "(not enough|insufficient|out of|cannot allocate) (free )?memory",
               "There is not enough memory to run the VM. Ask a system administrator."),
           Rule.of(
+              "snapshot feature is not (available|supported)|does not support snapshot",
+              "The storage of this VM does not support snapshots."),
+          Rule.of(
+              "not most recent snapshot", "This storage can only revert to the newest snapshot."),
+          Rule.of(
               "not (yet )?(implemented|supported)", "This operation is not supported for this VM."),
           Rule.of("\\bis already running\\b", "The VM is already running."),
           Rule.of("\\bis already stopped\\b", "The VM is already stopped."),

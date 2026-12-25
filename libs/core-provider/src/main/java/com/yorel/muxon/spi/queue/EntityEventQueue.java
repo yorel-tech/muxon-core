@@ -79,6 +79,13 @@ public interface EntityEventQueue {
     String VM_MIGRATED = "vm.migrated";
     String VM_ISO_ATTACHED = "vm.iso.attached";
     String VM_ISO_DETACHED = "vm.iso.detached";
+    String VM_RESIZED = "vm.resized";
+    String VM_SNAPSHOT_CREATED = "vm.snapshot.created";
+    String VM_SNAPSHOT_CREATE_FAILED = "vm.snapshot.create_failed";
+    String VM_SNAPSHOT_DELETED = "vm.snapshot.deleted";
+    String VM_SNAPSHOT_DELETE_FAILED = "vm.snapshot.delete_failed";
+    String VM_SNAPSHOT_REVERTED = "vm.snapshot.reverted";
+    String VM_SNAPSHOT_REVERT_FAILED = "vm.snapshot.revert_failed";
 
     // Guest customization events
     String VM_CUSTOMIZATION_STATUS_UPDATED = "vm.customization.status_updated";
