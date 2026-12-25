@@ -50,10 +50,14 @@ public final class EdgeRouteRenderer {
     return List.copyOf(commands);
   }
 
-  /** Addresses the edge answers for on the uplink. Empty when the upstream router owns them. */
+  /**
+   * Addresses the edge answers for on the uplink. When the upstream router owns the public
+   * addresses, only the VPN addresses are left, because the edge itself is the end of a tunnel.
+   */
   static Set<String> publicAddresses(EdgeDesiredState state) {
     Set<String> addresses = new TreeSet<>();
     if (state.uplink() != null && "STATIC_ROUTE".equals(state.uplink().mode())) {
+      VpnRenderer.tunnels(state).forEach(tunnel -> addresses.add(tunnel.localIp()));
       return addresses;
     }
     return ownedAddresses(state);
@@ -75,6 +79,7 @@ public final class EdgeRouteRenderer {
         addresses.add(lb.frontendIp());
       }
     }
+    VpnRenderer.tunnels(state).forEach(tunnel -> addresses.add(tunnel.localIp()));
     return addresses;
   }
 

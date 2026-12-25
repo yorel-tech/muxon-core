@@ -68,7 +68,8 @@ public final class EdgeAgentMain {
             new GenerationStore(stateDir == null ? null : stateDir.resolve("generations.json")),
             new NftablesApplicator(runner),
             new DataplaneApplicator(runner),
-            new EdgeLinks(runner));
+            new EdgeLinks(runner),
+            new VpnApplicator(runner, stateDir));
     try {
       service.restore();
     } catch (EdgeAgentException e) {
@@ -101,6 +102,7 @@ public final class EdgeAgentMain {
         new GenerationStore(),
         new NftablesApplicator(runner),
         new DataplaneApplicator(runner),
-        new EdgeLinks(runner));
+        new EdgeLinks(runner),
+        new VpnApplicator(runner, null));
   }
 }

@@ -19,6 +19,7 @@ import com.yorel.muxon.db.model.EdgeVpcStateEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeStatus;
 import com.yorel.muxon.db.model.SubnetEntity;
+import com.yorel.muxon.db.model.VpnTunnelEntity;
 import com.yorel.muxon.db.repository.EdgeVpcStateRepository;
 import com.yorel.muxon.db.repository.InternetGatewayRepository;
 import com.yorel.muxon.db.repository.LoadBalancerRepository;
@@ -26,6 +27,7 @@ import com.yorel.muxon.db.repository.LoadBalancerTargetRepository;
 import com.yorel.muxon.db.repository.NatGatewayRepository;
 import com.yorel.muxon.db.repository.NetworkEdgeNodeRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.edge.EdgeAgentConnector;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeDesiredStateBuilder;
@@ -75,6 +77,7 @@ public class EdgeStateReconciler {
   private final NatGatewayRepository natGateways;
   private final LoadBalancerRepository loadBalancers;
   private final LoadBalancerTargetRepository targets;
+  private final VpnTunnelRepository vpnTunnels;
   private final EdgeTenantNics nics;
   private final Agents agents;
 
@@ -88,6 +91,7 @@ public class EdgeStateReconciler {
       NatGatewayRepository natGateways,
       LoadBalancerRepository loadBalancers,
       LoadBalancerTargetRepository targets,
+      VpnTunnelRepository vpnTunnels,
       EdgeTenantNics nics,
       EdgeAgentConnector connector) {
     this(
@@ -99,6 +103,7 @@ public class EdgeStateReconciler {
         natGateways,
         loadBalancers,
         targets,
+        vpnTunnels,
         nics,
         (Agents) connector::provider);
   }
@@ -112,6 +117,7 @@ public class EdgeStateReconciler {
       NatGatewayRepository natGateways,
       LoadBalancerRepository loadBalancers,
       LoadBalancerTargetRepository targets,
+      VpnTunnelRepository vpnTunnels,
       EdgeTenantNics nics,
       Agents agents) {
     this.loader = loader;
@@ -122,6 +128,7 @@ public class EdgeStateReconciler {
     this.natGateways = natGateways;
     this.loadBalancers = loadBalancers;
     this.targets = targets;
+    this.vpnTunnels = vpnTunnels;
     this.nics = nics;
     this.agents = agents;
   }
@@ -130,6 +137,7 @@ public class EdgeStateReconciler {
   public boolean reconcile(UUID vpcId) {
     boolean changed = false;
     List<UUID> served = new ArrayList<>();
+    List<UUID> appliedTunnels = new ArrayList<>();
     UUID internetGateway = null;
     NetworkEdgeNodeEntity internetNode = null;
     for (UUID datacenterId : subnets.findDatacenterIdsByVpcId(vpcId)) {
@@ -155,6 +163,7 @@ public class EdgeStateReconciler {
         continue;
       }
       changed |= apply(row, node, demand);
+      demand.vpnTunnels().forEach(tunnel -> appliedTunnels.add(tunnel.tunnelId()));
       if (demand.internetGateway().isPresent()) {
         internetGateway = demand.internetGateway().get();
         internetNode = internetNode == null ? node : internetNode;
@@ -162,6 +171,11 @@ public class EdgeStateReconciler {
     }
     if (internetGateway != null) {
       internetGateways.markApplied(internetGateway, "ACTIVE", internetNode);
+    }
+    for (VpnTunnelEntity tunnel : vpnTunnels.findByVpcId(vpcId)) {
+      if (!appliedTunnels.contains(tunnel.getId())) {
+        vpnTunnels.markNotApplied(tunnel.getId());
+      }
     }
     for (EdgeVpcStateEntity stale : states.findByVpcId(vpcId)) {
       if (!served.contains(stale.getEdgeNodeId())) {
@@ -176,6 +190,7 @@ public class EdgeStateReconciler {
     internetGateways.markPendingFailed(vpcId);
     natGateways.markPendingFailed(vpcId);
     loadBalancers.markPendingFailed(vpcId);
+    vpnTunnels.markPendingFailed(vpcId);
   }
 
   private boolean apply(EdgeVpcStateEntity row, NetworkEdgeNodeEntity node, Demand demand) {
@@ -211,13 +226,15 @@ public class EdgeStateReconciler {
                 demand.natGateways(),
                 demand.floatingIps(),
                 List.of(),
-                demand.loadBalancers()));
+                demand.loadBalancers(),
+                demand.vpnTunnels()));
     boolean changed = send(row, node, capabilities, desired);
 
     demand
         .natGateways()
         .forEach(nat -> natGateways.markApplied(nat.natGatewayId(), "ACTIVE", node));
     demand.loadBalancers().forEach(lb -> loadBalancers.updateStatus(lb.loadBalancerId(), "ACTIVE"));
+    demand.vpnTunnels().forEach(tunnel -> vpnTunnels.markApplied(tunnel.tunnelId(), node));
     demand.notReady().forEach(id -> loadBalancers.updateStatus(id, "PENDING"));
     demand.targetHealth().forEach(targets::updateStatus);
     detachExcept(row, wanted);

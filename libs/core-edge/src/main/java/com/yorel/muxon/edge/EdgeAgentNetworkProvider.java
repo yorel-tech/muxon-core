@@ -18,10 +18,12 @@ package com.yorel.muxon.edge;
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeNetworkProvider;
+import com.yorel.muxon.providers.network.EdgeTunnelState;
 import com.yorel.muxon.providers.network.NetworkProviderException;
 import com.yorel.muxon.providers.network.ProviderErrorCategory;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
@@ -59,6 +61,11 @@ public final class EdgeAgentNetworkProvider implements EdgeNetworkProvider {
   }
 
   @Override
+  public CompletableFuture<List<EdgeTunnelState>> observeTunnels() {
+    return call(client -> EdgeJson.tunnels(client.observeTunnels()));
+  }
+
+  @Override
   public CompletableFuture<EdgeApplyResult> rollbackToPrevious(UUID vpcId) {
     return call(client -> EdgeJson.result(client.rollback(vpcId)));
   }
@@ -80,6 +87,7 @@ public final class EdgeAgentNetworkProvider implements EdgeNetworkProvider {
           case PERMISSION_DENIED, UNAUTHENTICATED -> ProviderErrorCategory.PERMISSION_DENIED;
           case FAILED_PRECONDITION, INVALID_ARGUMENT -> ProviderErrorCategory.INVALID_CONFIGURATION;
           case DEADLINE_EXCEEDED -> ProviderErrorCategory.TIMEOUT_UNKNOWN;
+          case UNIMPLEMENTED -> ProviderErrorCategory.UNSUPPORTED;
           case UNAVAILABLE -> ProviderErrorCategory.UNAVAILABLE;
           default -> ProviderErrorCategory.PROVIDER_TASK_FAILED;
         };

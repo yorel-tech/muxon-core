@@ -122,6 +122,7 @@ public final class DataplaneRenderer {
               tableId));
     }
     commands.addAll(EdgeRouteRenderer.render(state, table));
+    commands.addAll(VpnRenderer.render(state, table));
     return List.copyOf(commands);
   }
 
@@ -148,6 +149,7 @@ public final class DataplaneRenderer {
                 tableId));
       }
     }
+    commands.addAll(VpnRenderer.cleanup(previous, next, table));
     Set<String> addresses = EdgeRouteRenderer.publicAddresses(previous);
     addresses.removeAll(EdgeRouteRenderer.publicAddresses(next));
     for (String address : addresses) {
@@ -214,7 +216,8 @@ public final class DataplaneRenderer {
     }
     if (!state.floatingIps().isEmpty()
         || !state.natGateways().isEmpty()
-        || !state.loadBalancers().isEmpty()) {
+        || !state.loadBalancers().isEmpty()
+        || !state.vpnTunnels().isEmpty()) {
       return true;
     }
     for (var route : state.routes()) {

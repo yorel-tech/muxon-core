@@ -25,15 +25,19 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.db.model.RouteTableEntity;
 import com.yorel.muxon.db.model.RouteTableEntryEntity;
+import com.yorel.muxon.db.model.RouteTableEntryEntity.RouteTargetType;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetRbacEntity;
 import com.yorel.muxon.db.model.VpcEntity;
+import com.yorel.muxon.db.model.VpnTunnelEntity;
 import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +53,7 @@ class VpcResourceScopeTest {
   private static final UUID OTHER = UUID.randomUUID();
 
   private final VpcRepository vpcs = mock(VpcRepository.class);
+  private final VpnTunnelRepository tunnels = mock(VpnTunnelRepository.class);
   private final SubnetRepository subnets = mock(SubnetRepository.class);
   private final RouteTableRepository routeTables = mock(RouteTableRepository.class);
   private final RouteTableEntryRepository entries = mock(RouteTableEntryRepository.class);
@@ -105,6 +110,36 @@ class VpcResourceScopeTest {
   }
 
   @Test
+  void aRouteCannotTakeANetworkOfTheVpnTunnel() {
+    RouteTableEntity table = new RouteTableEntity();
+    table.setVpc(vpc);
+    when(routeTables.findById(ID)).thenReturn(Optional.of(table));
+    VpnTunnelEntity tunnel = new VpnTunnelEntity();
+    tunnel.setRemoteCidrs(List.of("192.168.1.0/24"));
+    when(tunnels.findByVpcId(VPC)).thenReturn(List.of(tunnel));
+    RouteTablesService service = routeTablesService();
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.addEntry(ID, "192.168.1.0/24", RouteTargetType.INSTANCE, OTHER));
+    verify(entries, never()).save(any());
+    service.addEntry(ID, "192.168.2.0/24", RouteTargetType.INSTANCE, OTHER);
+    verify(entries).save(any());
+  }
+
+  @Test
+  void aVpcWithATunnelIsNotDeleted() {
+    VpcService service = new VpcService();
+    ReflectionTestUtils.setField(service, "vpcRepository", vpcs);
+    ReflectionTestUtils.setField(service, "subnetRepository", subnets);
+    ReflectionTestUtils.setField(service, "vpnTunnelRepository", tunnels);
+    when(vpcs.findById(VPC)).thenReturn(Optional.of(vpc));
+    when(tunnels.existsByVpcId(VPC)).thenReturn(true);
+    assertThrows(IllegalStateException.class, () -> service.delete(VPC));
+    verify(vpcs, never()).delete(any());
+  }
+
+  @Test
   void aBindingOfAnotherSubnetIsNotDeleted() {
     SubnetRbacService service = new SubnetRbacService();
     ReflectionTestUtils.setField(service, "rbacRepository", bindings);
@@ -126,6 +161,7 @@ class VpcResourceScopeTest {
     ReflectionTestUtils.setField(service, "routeTableRepository", routeTables);
     ReflectionTestUtils.setField(service, "routeTableEntryRepository", entries);
     ReflectionTestUtils.setField(service, "vpcRepository", vpcs);
+    ReflectionTestUtils.setField(service, "vpnTunnelRepository", tunnels);
     return service;
   }
 }

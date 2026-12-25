@@ -20,6 +20,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -38,6 +41,8 @@ import tools.jackson.databind.ObjectMapper;
 public final class GenerationStore {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final FileAttribute<Set<PosixFilePermission>> OWNER_ONLY =
+      PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
 
   /** {@code table} never changes while the VPC is known to this agent. */
   public record Slot(EdgeDesiredState current, EdgeDesiredState previous, int table) {}
@@ -145,6 +150,9 @@ public final class GenerationStore {
     if (file != null) {
       try {
         Path staged = file.resolveSibling(file.getFileName() + ".new");
+        // For the owner only, because the state holds the pre-shared keys of VPN tunnels.
+        Files.deleteIfExists(staged);
+        Files.createFile(staged, OWNER_ONLY);
         Files.writeString(
             staged, MAPPER.writeValueAsString(new Contents(List.copyOf(updated.values()))));
         Files.move(

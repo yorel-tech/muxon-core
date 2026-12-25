@@ -25,6 +25,7 @@ import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeLoadBalancer;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeNatGateway;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -42,6 +43,9 @@ final class NorthSouthNft {
     String uplink = "\"" + EdgeRouteRenderer.PUBLIC_IFACE + "\"";
     String vrf = "\"" + EdgeNames.vrf(state.vpcId()) + "\"";
     List<String> devices = new ArrayList<>();
+    for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
+      vpn(script, state, tunnel, mark);
+    }
     for (EdgeSubnetAttachment subnet : state.subnets()) {
       String device = "\"" + NftablesRenderer.deviceName(subnet) + "\"";
       devices.add(device);
@@ -56,6 +60,9 @@ final class NorthSouthNft {
               + " ip saddr != 0.0.0.0 counter drop");
       rule(script, "classify", "iifname " + device + " ct mark set " + mark);
     }
+    for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
+      devices.add("\"" + VpnRenderer.name(tunnel.tunnelId()) + "\"");
+    }
     String own = set(devices);
 
     // Tenants may ping their gateway and use its DHCP port. Nothing else on the edge is theirs.
@@ -64,6 +71,18 @@ final class NorthSouthNft {
     rule(script, "input", tenant + " ip protocol icmp accept");
     rule(script, "input", tenant + " udp dport 67 accept");
     rule(script, "input", tenant + " drop");
+    for (EdgeVpnTunnel tunnel : VpnRenderer.tunnels(state)) {
+      String peer =
+          "iifname "
+              + uplink
+              + " ip saddr "
+              + tunnel.peerIp()
+              + " ip daddr "
+              + tunnel.localIp()
+              + " ";
+      rule(script, "input", peer + "ip protocol esp accept");
+      rule(script, "input", peer + "udp dport { 500, 4500 } accept");
+    }
     Set<String> publicAddresses = EdgeRouteRenderer.ownedAddresses(state);
     if (!publicAddresses.isEmpty()) {
       rule(
@@ -111,6 +130,33 @@ final class NorthSouthNft {
         balance(script, uplink, lb.frontendIp(), listener);
       }
     }
+  }
+
+  /**
+   * Traffic of a tunnel stays in the conntrack zone of the VPC in both directions. A packet keeps
+   * the first zone it gets, so these rules must come before the general rule of the subnet.
+   */
+  private static void vpn(
+      StringBuilder script, EdgeDesiredState state, EdgeVpnTunnel tunnel, int mark) {
+    String device = "\"" + VpnRenderer.name(tunnel.tunnelId()) + "\"";
+    String remote = set(tunnel.remoteCidrs());
+    rule(script, "zones", "iifname " + device + " ct zone set " + mark);
+    for (EdgeSubnetAttachment subnet : state.subnets()) {
+      rule(
+          script,
+          "zones",
+          "iifname \""
+              + NftablesRenderer.deviceName(subnet)
+              + "\" ip daddr "
+              + remote
+              + " ct zone set "
+              + mark);
+    }
+    rule(script, "classify", "iifname " + device + " ct mark set " + mark);
+    // IPsec makes packets longer, and many networks drop the messages that would tell the sender.
+    String clamp = " tcp flags syn tcp option maxseg size set " + VpnRenderer.MSS;
+    rule(script, "mss", "oifname " + device + clamp);
+    rule(script, "mss", "ct mark " + mark + " ip saddr " + remote + clamp);
   }
 
   /** Marks new connections to a public address so they are routed inside this VPC. */

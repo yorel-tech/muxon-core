@@ -97,6 +97,7 @@ class EdgeDesiredStateBuilderTest {
                 List.of(),
                 List.of(),
                 List.of(),
+                List.of(),
                 List.of()))
         .routes()
         .stream()

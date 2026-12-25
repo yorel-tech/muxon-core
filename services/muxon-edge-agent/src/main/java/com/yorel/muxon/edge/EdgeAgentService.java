@@ -17,7 +17,9 @@ package com.yorel.muxon.edge;
 
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import com.yorel.muxon.providers.network.EdgeTunnelState;
 import com.yorel.muxon.providers.network.Ipv4;
+import com.yorel.muxon.providers.network.VpnPeerId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -35,18 +37,21 @@ public final class EdgeAgentService {
   private final NftablesApplicator nftables;
   private final DataplaneApplicator dataplane;
   private final EdgeLinks links;
+  private final VpnApplicator vpn;
 
   EdgeAgentService(
       EdgeIdentityGate identities,
       GenerationStore store,
       NftablesApplicator nftables,
       DataplaneApplicator dataplane,
-      EdgeLinks links) {
+      EdgeLinks links,
+      VpnApplicator vpn) {
     this.identities = identities;
     this.store = store;
     this.nftables = nftables;
     this.dataplane = dataplane;
     this.links = links;
+    this.vpn = vpn;
   }
 
   public String health(String commonName) {
@@ -71,6 +76,9 @@ public final class EdgeAgentService {
       dataplane.apply(DataplaneRenderer.render(state, store.table(state.vpcId())));
     }
     nftables.apply(script(active));
+    if (VpnApplicator.used(active)) {
+      vpn.apply(active, store::table);
+    }
   }
 
   public synchronized EdgeApplyResult apply(String commonName, EdgeDesiredState state) {
@@ -101,6 +109,17 @@ public final class EdgeAgentService {
     return store.generation(vpcId);
   }
 
+  /** Live state of every tunnel. Tunnels that strongSwan lost are loaded again first. */
+  public synchronized List<EdgeTunnelState> observeTunnels(String commonName) {
+    identities.requireTrusted(commonName);
+    List<EdgeDesiredState> active = store.active();
+    if (!VpnApplicator.used(active)) {
+      return List.of();
+    }
+    vpn.repair(active, store::table);
+    return vpn.observe(active);
+  }
+
   public synchronized EdgeApplyResult rollback(String commonName, UUID vpcId) {
     identities.requireTrusted(commonName);
     EdgeDesiredState restored = store.previous(vpcId);
@@ -117,11 +136,19 @@ public final class EdgeAgentService {
   private void install(List<EdgeDesiredState> snapshot, EdgeDesiredState changed) {
     String script = script(snapshot);
     nftables.check(script);
+    EdgeDesiredState current = store.current(changed.vpcId());
+    boolean tunnelsChanged = !VpnRenderer.tunnels(changed).equals(VpnRenderer.tunnels(current));
+    if (tunnelsChanged) {
+      vpn.check();
+    }
     int table = store.table(changed.vpcId());
     links.prepare(changed);
     dataplane.apply(DataplaneRenderer.render(changed, table));
     nftables.apply(script);
-    dataplane.apply(DataplaneRenderer.cleanup(store.current(changed.vpcId()), changed, table));
+    if (tunnelsChanged) {
+      vpn.apply(snapshot, store::table);
+    }
+    dataplane.apply(DataplaneRenderer.cleanup(current, changed, table));
   }
 
   private String script(List<EdgeDesiredState> states) {
@@ -147,6 +174,27 @@ public final class EdgeAgentService {
       }
     }
     requireIpv4(state);
+    requireTunnels(state);
+  }
+
+  /** These values become part of the strongSwan configuration. */
+  private static void requireTunnels(EdgeDesiredState state) {
+    if (state.vpnTunnels().size() > 1) {
+      throw new EdgeAgentException(
+          EdgeAgentException.Reason.INVALID, "this agent supports one VPN tunnel per VPC");
+    }
+    for (EdgeDesiredState.EdgeVpnTunnel tunnel : state.vpnTunnels()) {
+      if (tunnel.tunnelId() == null
+          || tunnel.localCidrs().isEmpty()
+          || tunnel.remoteCidrs().isEmpty()
+          || tunnel.psk() == null
+          || tunnel.psk().isEmpty()) {
+        throw new EdgeAgentException(EdgeAgentException.Reason.INVALID, "VPN tunnel is incomplete");
+      }
+      if (!VpnPeerId.isValid(tunnel.peerId())) {
+        throw new EdgeAgentException(EdgeAgentException.Reason.INVALID, "VPN peer id is not valid");
+      }
+    }
   }
 
   /** Every address becomes part of a firewall script or a command, so only plain IPv4 may pass. */
@@ -171,6 +219,12 @@ public final class EdgeAgentService {
       lb.listeners()
           .forEach(
               listener -> listener.targets().forEach(target -> addresses.add(target.ipAddress())));
+    }
+    for (EdgeDesiredState.EdgeVpnTunnel tunnel : state.vpnTunnels()) {
+      addresses.add(tunnel.localIp());
+      addresses.add(tunnel.peerIp());
+      cidrs.addAll(tunnel.localCidrs());
+      cidrs.addAll(tunnel.remoteCidrs());
     }
     if (state.uplink() != null && state.uplink().nextHop() != null) {
       addresses.add(state.uplink().nextHop());

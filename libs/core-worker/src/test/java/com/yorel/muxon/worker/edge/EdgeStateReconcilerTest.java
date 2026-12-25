@@ -31,6 +31,7 @@ import com.yorel.muxon.db.model.EdgeVpcStateEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity.NetworkEdgeNodeStatus;
 import com.yorel.muxon.db.model.SubnetEntity;
+import com.yorel.muxon.db.model.VpnTunnelEntity;
 import com.yorel.muxon.db.repository.EdgeVpcStateRepository;
 import com.yorel.muxon.db.repository.InternetGatewayRepository;
 import com.yorel.muxon.db.repository.LoadBalancerRepository;
@@ -38,8 +39,10 @@ import com.yorel.muxon.db.repository.LoadBalancerTargetRepository;
 import com.yorel.muxon.db.repository.NatGatewayRepository;
 import com.yorel.muxon.db.repository.NetworkEdgeNodeRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import com.yorel.muxon.providers.network.EdgeNetworkProvider;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.RouteEntry;
 import com.yorel.muxon.providers.network.NetworkProviderException;
@@ -68,6 +71,7 @@ class EdgeStateReconcilerTest {
   private final NatGatewayRepository nats = mock(NatGatewayRepository.class);
   private final LoadBalancerRepository balancers = mock(LoadBalancerRepository.class);
   private final LoadBalancerTargetRepository targets = mock(LoadBalancerTargetRepository.class);
+  private final VpnTunnelRepository tunnels = mock(VpnTunnelRepository.class);
   private final EdgeTenantNics nics = mock(EdgeTenantNics.class);
   private final FakeAgent agent = new FakeAgent();
   private final EdgeStateReconciler reconciler =
@@ -80,6 +84,7 @@ class EdgeStateReconcilerTest {
           nats,
           balancers,
           targets,
+          tunnels,
           nics,
           (id, capabilities) -> agent);
 
@@ -186,15 +191,76 @@ class EdgeStateReconcilerTest {
     assertTrue(agent.sent.isEmpty());
   }
 
-  private void demand(List<SubnetEntity> active, Optional<UUID> gateway) {
-    demand(active, List.of(), gateway);
+  @Test
+  void aVpnTunnelIsActiveOnceTheEdgeNodeHasItAndPendingAfterItsSubnetIsGone() {
+    UUID tunnelId = UUID.randomUUID();
+    VpnTunnelEntity saved = new VpnTunnelEntity();
+    saved.setId(tunnelId);
+    when(tunnels.findByVpcId(vpcId)).thenReturn(List.of(saved));
+    demand(List.of(subnet), Optional.empty(), tunnel(tunnelId, 1));
+
+    assertTrue(reconciler.reconcile(vpcId));
+
+    assertEquals(tunnelId, agent.sent.get(0).vpnTunnels().get(0).tunnelId());
+    verify(tunnels).markApplied(tunnelId, node);
+    verify(tunnels, never()).markNotApplied(any());
+
+    demand(List.of(), Optional.empty(), tunnel(tunnelId, 1));
+    reconciler.reconcile(vpcId);
+    assertEquals(List.of(), agent.sent.get(1).vpnTunnels());
+    verify(tunnels).markNotApplied(tunnelId);
   }
 
-  private void demand(List<SubnetEntity> active, List<RouteEntry> routes, Optional<UUID> gateway) {
+  @Test
+  void aNewPreSharedKeyIsSent() {
+    UUID tunnelId = UUID.randomUUID();
+    demand(List.of(subnet), Optional.empty(), tunnel(tunnelId, 1));
+    reconciler.reconcile(vpcId);
+    demand(List.of(subnet), Optional.empty(), tunnel(tunnelId, 2));
+    assertTrue(reconciler.reconcile(vpcId));
+    assertEquals(2, agent.sent.get(1).vpnTunnels().get(0).pskVersion());
+  }
+
+  @Test
+  void aTunnelThatNeverWorkedIsMarkedFailed() {
+    reconciler.markFailed(vpcId);
+    verify(tunnels).markPendingFailed(vpcId);
+  }
+
+  private static EdgeVpnTunnel tunnel(UUID id, int keyVersion) {
+    return new EdgeVpnTunnel(
+        id,
+        "203.0.113.11",
+        "198.51.100.2",
+        "198.51.100.2",
+        List.of("10.0.0.0/16"),
+        List.of("192.168.1.0/24"),
+        keyVersion,
+        "a-key-with-twenty-characters");
+  }
+
+  private void demand(
+      List<SubnetEntity> active, Optional<UUID> gateway, EdgeVpnTunnel... vpnTunnels) {
+    demand(active, List.of(), gateway, vpnTunnels);
+  }
+
+  private void demand(
+      List<SubnetEntity> active,
+      List<RouteEntry> routes,
+      Optional<UUID> gateway,
+      EdgeVpnTunnel... vpnTunnels) {
     when(loader.load(vpcId, datacenterId))
         .thenReturn(
             new Demand(
-                active, routes, gateway, List.of(), List.of(), List.of(), List.of(), Map.of()));
+                active,
+                routes,
+                gateway,
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(vpnTunnels),
+                List.of(),
+                Map.of()));
   }
 
   private static final UUID PROVIDER = UUID.randomUUID();

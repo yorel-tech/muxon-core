@@ -54,6 +54,7 @@ class EdgeMtlsServerTest {
         String json = EdgeJson.stateJson(state());
         assertTrue(trusted.validate(json));
         assertTrue(trusted.apply(json).contains("\"changed\":true"));
+        assertEquals(List.of(), EdgeJson.tunnels(trusted.observeTunnels()));
       }
       try (EdgeAgentClient intruder =
           new EdgeAgentClient(

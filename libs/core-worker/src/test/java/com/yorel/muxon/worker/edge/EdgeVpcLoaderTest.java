@@ -38,6 +38,8 @@ import com.yorel.muxon.db.model.RouteTableEntryEntity.RouteTargetType;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.model.VpcEntity;
+import com.yorel.muxon.db.model.VpnTunnelEntity;
 import com.yorel.muxon.db.repository.FloatingIpRepository;
 import com.yorel.muxon.db.repository.InternetGatewayRepository;
 import com.yorel.muxon.db.repository.LoadBalancerListenerRepository;
@@ -48,6 +50,7 @@ import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.FloatingAssociation;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.RouteEntry;
 import com.yorel.muxon.worker.edge.EdgeVpcLoader.Demand;
@@ -73,6 +76,7 @@ class EdgeVpcLoaderTest {
   private final LoadBalancerListenerRepository listeners =
       mock(LoadBalancerListenerRepository.class);
   private final LoadBalancerTargetRepository targets = mock(LoadBalancerTargetRepository.class);
+  private final VpnTunnelRepository tunnels = mock(VpnTunnelRepository.class);
   private final VmRepository vms = mock(VmRepository.class);
   private final EdgeVpcLoader loader =
       new EdgeVpcLoader(
@@ -85,6 +89,7 @@ class EdgeVpcLoaderTest {
           balancers,
           listeners,
           targets,
+          tunnels,
           vms);
 
   private final RouteTableEntity mainTable = table();
@@ -183,6 +188,36 @@ class EdgeVpcLoaderTest {
     assertEquals("10.0.1.5", members.get(0).ipAddress());
     assertEquals("HEALTHY", demand.targetHealth().get(running.getId()));
     assertEquals("UNHEALTHY", demand.targetHealth().get(stopped.getId()));
+  }
+
+  @Test
+  void aVpnTunnelIsServedOnlyInTheDatacenterOfItsFloatingIp() {
+    FloatingIpEntity floating = floatingIp("203.0.113.11");
+    floating.setDatacenter(datacenter);
+    VpcEntity vpc = new VpcEntity();
+    vpc.setCidr("10.0.0.0/16");
+    VpnTunnelEntity tunnel = new VpnTunnelEntity();
+    tunnel.setId(UUID.randomUUID());
+    tunnel.setVpc(vpc);
+    tunnel.setFloatingIp(floating);
+    tunnel.setPeerAddress("198.51.100.2");
+    tunnel.setRemoteCidrs(List.of("192.168.1.0/24"));
+    tunnel.setPreSharedKey("a-key-with-twenty-characters");
+    when(tunnels.findByVpcId(vpcId)).thenReturn(List.of(tunnel));
+
+    Demand demand = loader.load(vpcId, datacenterId);
+
+    assertTrue(demand.needsEdge());
+    var sent = demand.vpnTunnels().get(0);
+    assertEquals("203.0.113.11", sent.localIp());
+    assertEquals(List.of("10.0.0.0/16"), sent.localCidrs());
+    assertEquals(List.of("192.168.1.0/24"), sent.remoteCidrs());
+    assertEquals("198.51.100.2", sent.peerId());
+    assertEquals("a-key-with-twenty-characters", sent.psk());
+    tunnel.setPeerId("branch.example.net");
+    assertEquals(
+        "branch.example.net", loader.load(vpcId, datacenterId).vpnTunnels().get(0).peerId());
+    assertFalse(loader.load(vpcId, UUID.randomUUID()).needsEdge());
   }
 
   @Test

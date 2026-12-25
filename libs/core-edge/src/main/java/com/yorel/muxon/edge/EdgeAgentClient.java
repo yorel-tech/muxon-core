@@ -84,6 +84,11 @@ public final class EdgeAgentClient implements AutoCloseable {
     return EdgeProtoCodec.readVarint(response, 1);
   }
 
+  /** JSON list of the live state of every tunnel on the agent. */
+  public String observeTunnels() {
+    return EdgeProtoCodec.readString(call(EdgeRpc.TUNNELS, new byte[0]), 1);
+  }
+
   public String rollback(UUID vpcId) {
     byte[] response = call(EdgeRpc.ROLLBACK, EdgeProtoCodec.rollbackRequest(vpcId.toString()));
     return EdgeProtoCodec.readString(response, 1);

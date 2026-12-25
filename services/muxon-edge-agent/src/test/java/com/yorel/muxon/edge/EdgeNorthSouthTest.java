@@ -366,6 +366,7 @@ class EdgeNorthSouthTest {
                     "10.0.1.5",
                     UUID.fromString("77777777-7777-7777-7777-777777777777"))),
             List.of(),
+            List.of(),
             List.of()));
   }
 
@@ -401,7 +402,8 @@ class EdgeNorthSouthTest {
                             List.of(
                                 new EdgeTarget("10.0.1.5", 8080, 1),
                                 new EdgeTarget("10.0.1.6", 8080, 2),
-                                new EdgeTarget("10.0.1.7", 8080, 0))))))));
+                                new EdgeTarget("10.0.1.7", 8080, 0)))))),
+            List.of()));
   }
 
   private static EdgeDesiredState onLink() {

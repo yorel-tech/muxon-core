@@ -24,6 +24,7 @@ import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeRoute;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeSubnetAttachment;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeTarget;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeUplink;
+import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.AddressService;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.FloatingAssociation;
 import com.yorel.muxon.providers.network.EdgeVpcSnapshot.NatGateway;
@@ -98,7 +99,8 @@ public final class EdgeDesiredStateBuilder {
             nats,
             dhcp,
             loadBalancers,
-            new EdgeUplink(mode, blankToNull(snapshot.upstreamNextHop())))
+            new EdgeUplink(mode, blankToNull(snapshot.upstreamNextHop())),
+            tunnels(snapshot.vpnTunnels()))
         .withDigest();
   }
 
@@ -130,7 +132,8 @@ public final class EdgeDesiredStateBuilder {
             state.natGateways(),
             state.dhcpSubnets(),
             state.loadBalancers(),
-            state.uplink());
+            state.uplink(),
+            state.vpnTunnels());
     return EdgeDesiredState.computeDigest(normalized);
   }
 
@@ -173,8 +176,8 @@ public final class EdgeDesiredStateBuilder {
 
   /**
    * The network of the uplink itself. Without this route, answers to machines on that network go to
-   * the upstream router, which drops them because it did not see the request. Routes and subnets of
-   * the VPC win over it.
+   * the upstream router, which drops them because it did not see the request. Routes, subnets and
+   * remote VPN networks of the VPC win over it.
    */
   private static EdgeRoute onLinkRoute(
       EdgeVpcSnapshot snapshot, String mode, List<EdgeRoute> routes) {
@@ -190,8 +193,10 @@ public final class EdgeDesiredStateBuilder {
             .anyMatch(type -> "INTERNET_GATEWAY".equals(type) || "NAT_GATEWAY".equals(type));
     boolean taken =
         routes.stream().anyMatch(route -> network.equals(route.destinationCidr()))
-            || snapshot.subnets().stream()
-                .anyMatch(subnet -> Ipv4.overlaps(network, subnet.cidr()));
+            || snapshot.subnets().stream().anyMatch(subnet -> Ipv4.overlaps(network, subnet.cidr()))
+            || snapshot.vpnTunnels().stream()
+                .flatMap(tunnel -> tunnel.remoteCidrs().stream())
+                .anyMatch(remote -> Ipv4.overlaps(network, remote));
     return usesUplink && !taken ? new EdgeRoute(network, "ON_LINK", "") : null;
   }
 
@@ -225,6 +230,23 @@ public final class EdgeDesiredStateBuilder {
     }
     normalized.sort(Comparator.comparing(EdgeLoadBalancer::loadBalancerId));
     return List.copyOf(normalized);
+  }
+
+  private static List<EdgeVpnTunnel> tunnels(List<EdgeVpnTunnel> tunnels) {
+    return tunnels.stream()
+        .map(
+            tunnel ->
+                new EdgeVpnTunnel(
+                    tunnel.tunnelId(),
+                    tunnel.localIp(),
+                    tunnel.peerIp(),
+                    tunnel.peerId(),
+                    tunnel.localCidrs().stream().sorted().toList(),
+                    tunnel.remoteCidrs().stream().sorted().toList(),
+                    tunnel.pskVersion(),
+                    tunnel.psk()))
+        .sorted(Comparator.comparing(EdgeVpnTunnel::tunnelId))
+        .toList();
   }
 
   private static List<EdgeDhcpSubnet> dhcp(List<AddressService> services) {

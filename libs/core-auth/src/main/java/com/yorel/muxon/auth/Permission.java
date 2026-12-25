@@ -135,7 +135,7 @@ public enum Permission {
   NETWORK_EDIT(
       Actions.NETWORK_EDIT,
       "Create, update and delete resources inside a VPC (subnets, routes, security groups,"
-          + " gateways, floating IPs, load balancers)",
+          + " gateways, floating IPs, load balancers, VPN tunnels)",
       Scope.TENANT),
   IPAM_MANAGE(Actions.IPAM_MANAGE, "Manage IPAM prefix delegations", Scope.TENANT),
   NETWORK_OPERATION_READ(

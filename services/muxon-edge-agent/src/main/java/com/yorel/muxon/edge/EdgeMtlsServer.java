@@ -83,6 +83,7 @@ public final class EdgeMtlsServer implements AutoCloseable {
             .addMethod(EdgeRpc.VALIDATE, unary(request -> validate(service, request)))
             .addMethod(EdgeRpc.APPLY, unary(request -> apply(service, request)))
             .addMethod(EdgeRpc.OBSERVE, unary(request -> observe(service, request)))
+            .addMethod(EdgeRpc.TUNNELS, unary(request -> tunnels(service)))
             .addMethod(EdgeRpc.ROLLBACK, unary(request -> rollback(service, request)))
             .build();
     Server grpc =
@@ -150,6 +151,13 @@ public final class EdgeMtlsServer implements AutoCloseable {
           long generation = service.observe(CALLER.get(), java.util.UUID.fromString(vpc));
           return EdgeProtoCodec.observeResponse(generation);
         });
+  }
+
+  private static byte[] tunnels(EdgeAgentService service) {
+    return guard(
+        () ->
+            EdgeProtoCodec.observeTunnelsResponse(
+                EdgeJson.tunnels(service.observeTunnels(CALLER.get()))));
   }
 
   private static byte[] rollback(EdgeAgentService service, byte[] request) {

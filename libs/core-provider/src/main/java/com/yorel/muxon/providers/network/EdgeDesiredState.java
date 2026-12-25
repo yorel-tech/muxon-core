@@ -42,7 +42,8 @@ public record EdgeDesiredState(
     List<EdgeNatGateway> natGateways,
     List<EdgeDhcpSubnet> dhcpSubnets,
     List<EdgeLoadBalancer> loadBalancers,
-    EdgeUplink uplink) {
+    EdgeUplink uplink,
+    List<EdgeVpnTunnel> vpnTunnels) {
 
   public EdgeDesiredState {
     subnets = subnets == null ? List.of() : List.copyOf(subnets);
@@ -51,9 +52,13 @@ public record EdgeDesiredState(
     natGateways = natGateways == null ? List.of() : List.copyOf(natGateways);
     dhcpSubnets = dhcpSubnets == null ? List.of() : List.copyOf(dhcpSubnets);
     loadBalancers = loadBalancers == null ? List.of() : List.copyOf(loadBalancers);
+    vpnTunnels = vpnTunnels == null ? List.of() : List.copyOf(vpnTunnels);
   }
 
-  /** State without uplink settings: public addresses are on-link and there is no next hop. */
+  /**
+   * State without a VPN and without uplink settings: public addresses are on-link and there is no
+   * next hop.
+   */
   public EdgeDesiredState(
       UUID vpcId,
       UUID edgeNodeId,
@@ -76,6 +81,7 @@ public record EdgeDesiredState(
         natGateways,
         dhcpSubnets,
         loadBalancers,
+        null,
         null);
   }
 
@@ -98,7 +104,8 @@ public record EdgeDesiredState(
             natGateways,
             dhcpSubnets,
             loadBalancers,
-            uplink)
+            uplink,
+            vpnTunnels)
         .withDigest();
   }
 
@@ -154,6 +161,33 @@ public record EdgeDesiredState(
   public record EdgeTarget(String ipAddress, int port, int weight) {}
 
   /**
+   * Site-to-site IPsec tunnel between a public address of the VPC and a remote gateway.
+   *
+   * <p>{@code pskVersion} grows with every new pre-shared key. The digest contains the version and
+   * not the key, because the digest is saved and a weak key could be guessed from it.
+   */
+  public record EdgeVpnTunnel(
+      UUID tunnelId,
+      String localIp,
+      String peerIp,
+      String peerId,
+      List<String> localCidrs,
+      List<String> remoteCidrs,
+      int pskVersion,
+      String psk) {
+    public EdgeVpnTunnel {
+      localCidrs = localCidrs == null ? List.of() : List.copyOf(localCidrs);
+      remoteCidrs = remoteCidrs == null ? List.of() : List.copyOf(remoteCidrs);
+    }
+
+    /** Leaves the key out, so it cannot reach a log. */
+    @Override
+    public String toString() {
+      return "EdgeVpnTunnel[" + digestText(this) + "]";
+    }
+  }
+
+  /**
    * Compute the content digest for a state (generation excluded from the hash input is the caller's
    * choice; here generation is included so distinct generations never collide).
    */
@@ -199,12 +233,29 @@ public record EdgeDesiredState(
       if (state.uplink != null) {
         canonical.append(state.uplink.mode).append('=').append(state.uplink.nextHop).append('|');
       }
+      // Left out when empty, so an agent that does not know tunnels still accepts the digest.
+      if (!state.vpnTunnels.isEmpty()) {
+        appendSorted(
+            canonical, state.vpnTunnels.stream().map(EdgeDesiredState::digestText).toList());
+      }
       MessageDigest sha = MessageDigest.getInstance("SHA-256");
       byte[] hash = sha.digest(canonical.toString().getBytes(StandardCharsets.UTF_8));
       return HexFormat.of().formatHex(hash);
     } catch (Exception e) {
       throw new IllegalStateException("Failed to compute edge desired-state digest", e);
     }
+  }
+
+  private static String digestText(EdgeVpnTunnel tunnel) {
+    return String.join(
+        "=",
+        String.valueOf(tunnel.tunnelId),
+        tunnel.localIp,
+        tunnel.peerIp,
+        tunnel.peerId,
+        String.join(",", tunnel.localCidrs),
+        String.join(",", tunnel.remoteCidrs),
+        Integer.toString(tunnel.pskVersion));
   }
 
   private static String listenerDigest(EdgeLoadBalancer lb) {
@@ -251,6 +302,7 @@ public record EdgeDesiredState(
         natGateways,
         dhcpSubnets,
         loadBalancers,
-        uplink);
+        uplink,
+        vpnTunnels);
   }
 }

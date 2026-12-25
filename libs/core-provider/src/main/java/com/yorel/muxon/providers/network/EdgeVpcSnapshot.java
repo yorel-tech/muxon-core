@@ -34,7 +34,8 @@ public record EdgeVpcSnapshot(
     List<NatGateway> natGateways,
     List<FloatingAssociation> floatingIps,
     List<AddressService> addressServices,
-    List<EdgeDesiredState.EdgeLoadBalancer> loadBalancers) {
+    List<EdgeDesiredState.EdgeLoadBalancer> loadBalancers,
+    List<EdgeDesiredState.EdgeVpnTunnel> vpnTunnels) {
 
   public EdgeVpcSnapshot {
     subnets = subnets == null ? List.of() : List.copyOf(subnets);
@@ -43,9 +44,10 @@ public record EdgeVpcSnapshot(
     floatingIps = floatingIps == null ? List.of() : List.copyOf(floatingIps);
     addressServices = addressServices == null ? List.of() : List.copyOf(addressServices);
     loadBalancers = loadBalancers == null ? List.of() : List.copyOf(loadBalancers);
+    vpnTunnels = vpnTunnels == null ? List.of() : List.copyOf(vpnTunnels);
   }
 
-  /** A snapshot for an uplink whose own network is not known. */
+  /** A snapshot without a VPN, for an uplink whose own network is not known. */
   public EdgeVpcSnapshot(
       UUID vpcId,
       UUID edgeNodeId,
@@ -70,7 +72,8 @@ public record EdgeVpcSnapshot(
         natGateways,
         floatingIps,
         addressServices,
-        loadBalancers);
+        loadBalancers,
+        null);
   }
 
   public record SubnetNic(
