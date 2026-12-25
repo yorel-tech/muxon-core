@@ -182,7 +182,7 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
 
     Response added = as(accessToken).body(Map.of("sizeMb", 2048)).post(vmPath + "/disks");
 
-    assertStatusCode(added, 202);
+    assertAccepted(added);
     waitFor("disk added", () -> proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
     waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
     assertDisks(vm, 1, 2);
@@ -328,6 +328,10 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     createdVms.add(id);
 
     waitForStatus(id, "ACTIVE");
+    // The VM is ACTIVE a moment before its create job ends, and takes no change until then.
+    waitFor(
+        "VM " + id + " has no job left",
+        () -> VmTestUtil.getVm(id).jsonPath().get("current_task") == null);
     String vmid = VmTestUtil.getVm(id).jsonPath().getString("external_id");
     assertNotNull(vmid, "Muxon knows the VM's Proxmox ID");
     String node = proxmox.nodeOf(vmid);
