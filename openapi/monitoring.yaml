@@ -1,0 +1,198 @@
+openapi: 3.0.3
+info:
+  title: Monitoring
+  version: 0.1.0
+paths:
+  /api/v1/alerts:
+    get:
+      tags: [Monitoring]
+      operationId: listAlerts
+      summary: List alerts, newest first
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [open, resolved, all], default: open }
+        - name: severity
+          in: query
+          schema: { $ref: '#/components/schemas/AlertSeverityLevel' }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+      responses:
+        '200':
+          description: A page of alerts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertList' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+
+  /api/v1/alerts/{alertId}/acknowledge:
+    post:
+      tags: [Monitoring]
+      operationId: acknowledgeAlert
+      summary: Acknowledge an open alert
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The alert
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+        '404': { description: No such alert }
+        '409': { description: The alert is already resolved }
+
+  /api/v1/alert-notification-settings:
+    get:
+      tags: [Monitoring]
+      operationId: getAlertNotificationSettings
+      summary: Get where alerts are sent
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: The settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertNotificationSettings' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+    put:
+      tags: [Monitoring]
+      operationId: updateAlertNotificationSettings
+      summary: Set where alerts are sent
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlertNotificationSettings' }
+      responses:
+        '200':
+          description: The saved settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertNotificationSettings' }
+        '400': { $ref: './commons.yaml#/components/responses/BadRequest' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+
+  /api/v1/alert-notification-settings/test:
+    post:
+      tags: [Monitoring]
+      operationId: sendTestAlert
+      summary: Send a test alert to every enabled channel
+      security: [{ BearerAuth: [] }]
+      responses:
+        '204': { description: Every enabled channel accepted the test alert }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+        '409': { description: No channel is enabled }
+        '502': { description: A channel did not take the test alert }
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
+    get:
+      tags: [Monitoring]
+      operationId: getVmMetrics
+      summary: Usage history of a VM, read from its hypervisor
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: vmId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: range
+          in: query
+          schema: { type: string, enum: [hour, day, week], default: hour }
+      responses:
+        '200':
+          description: Samples in time order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VmMetrics' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+        '404': { description: No such VM in this tenant }
+        '409': { description: The VM's provider keeps no usage history }
+        '502': { description: The hypervisor did not answer }
+
+components:
+  schemas:
+    AlertSeverityLevel:
+      type: string
+      enum: [WARNING, CRITICAL]
+    Alert:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        rule: { type: string }
+        severity: { $ref: '#/components/schemas/AlertSeverityLevel' }
+        resourceType: { type: string }
+        resourceId: { type: string, format: uuid }
+        resourceName: { type: string }
+        message: { type: string }
+        openedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time }
+        acknowledgedAt: { type: string, format: date-time }
+        acknowledgedBy: { type: string }
+    AlertList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alert' }
+        page: { type: integer }
+        perPage: { type: integer }
+        total: { type: integer, format: int64 }
+    AlertNotificationSettings:
+      type: object
+      required: [emailEnabled, webhookEnabled, minimumSeverity]
+      properties:
+        emailEnabled: { type: boolean }
+        emailRecipients:
+          type: array
+          maxItems: 20
+          items: { type: string }
+        webhookEnabled: { type: boolean }
+        webhookUrl: { type: string, maxLength: 2000 }
+        webhookSecret:
+          type: string
+          maxLength: 500
+          writeOnly: true
+          description: >-
+            Signs each webhook call. Never returned. Leave out to keep the stored secret, send an
+            empty string to remove it. Changing the URL removes it.
+        webhookSecretSet: { type: boolean, readOnly: true }
+        minimumSeverity: { $ref: '#/components/schemas/AlertSeverityLevel' }
+    VmMetrics:
+      type: object
+      properties:
+        range: { type: string }
+        samples:
+          type: array
+          items: { $ref: '#/components/schemas/VmMetricSample' }
+    VmMetricSample:
+      type: object
+      properties:
+        time: { type: string, format: date-time }
+        cpuPercent: { type: number, format: double }
+        memoryUsedBytes: { type: integer, format: int64 }
+        memoryTotalBytes: { type: integer, format: int64 }
+        networkInBytesPerSecond: { type: number, format: double }
+        networkOutBytesPerSecond: { type: number, format: double }
+        diskReadBytesPerSecond: { type: number, format: double }
+        diskWriteBytesPerSecond: { type: number, format: double }

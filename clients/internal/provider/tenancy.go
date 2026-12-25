@@ -1,0 +1,248 @@
+package provider
+
+import (
+	"context"
+
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/yorel-tech/muxon-core/clients/muxon"
+)
+
+// Tenant
+
+type tenantResource struct{ base }
+
+type tenantModel struct {
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	DisplayName types.String `tfsdk:"display_name"`
+}
+
+func newTenantResource() resource.Resource { return &tenantResource{} }
+
+func (r *tenantResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_tenant"
+}
+
+func (r *tenantResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		Description: "A tenant. Needs a system role.",
+		Attributes: map[string]schema.Attribute{
+			"id":   idAttr(),
+			"name": fixed("Name of the tenant."),
+			"display_name": schema.StringAttribute{Optional: true, Computed: true, Description: "Name shown in the console.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+		},
+	}
+}
+
+func (m *tenantModel) set(t *muxon.Tenant) {
+	m.ID, m.Name, m.DisplayName = types.StringValue(t.ID), types.StringValue(t.Name), keep(m.DisplayName, t.DisplayName)
+}
+
+func (r *tenantResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var m tenantModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	t, err := r.client.CreateTenant(ctx, m.Name.ValueString(), m.DisplayName.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot create the tenant", err.Error())
+		return
+	}
+	m.set(t)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *tenantResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var m tenantModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	t, err := r.client.GetTenant(ctx, m.ID.ValueString())
+	if gone(ctx, err, resp, "tenant") {
+		return
+	}
+	m.set(t)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *tenantResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var m tenantModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	t, err := r.client.UpdateTenant(ctx, m.ID.ValueString(), m.DisplayName.ValueString())
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot update the tenant", err.Error())
+		return
+	}
+	m.set(t)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *tenantResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var m tenantModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	deleted(&resp.Diagnostics, r.client.DeleteTenant(ctx, m.ID.ValueString()), "tenant")
+}
+
+func (r *tenantResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	setImport(ctx, req, resp, "id")
+}
+
+// Datacenter grant
+
+type grantResource struct{ base }
+
+type grantModel struct {
+	ID           types.String `tfsdk:"id"`
+	TenantID     types.String `tfsdk:"tenant_id"`
+	DatacenterID types.String `tfsdk:"datacenter_id"`
+	MaxCPUs      types.Int64  `tfsdk:"max_cpus"`
+	MaxMemoryGb  types.Int64  `tfsdk:"max_memory_gb"`
+	MaxStorageGb types.Int64  `tfsdk:"max_storage_gb"`
+	MaxVMs       types.Int64  `tfsdk:"max_vms"`
+	StorageClass types.Map    `tfsdk:"storage_class_limits_gb"`
+}
+
+func newGrantResource() resource.Resource { return &grantResource{} }
+
+func (r *grantResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_datacenter_grant"
+}
+
+func (r *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	limit := func(desc string) schema.Int64Attribute {
+		return schema.Int64Attribute{Optional: true, Description: desc + " No limit when unset."}
+	}
+	resp.Schema = schema.Schema{
+		Description: "A tenant's access to a datacenter, with its quotas. Needs a system role.",
+		Attributes: map[string]schema.Attribute{
+			"id":             idAttr(),
+			"tenant_id":      fixed("Tenant ID."),
+			"datacenter_id":  fixed("Datacenter ID."),
+			"max_cpus":       limit("Most virtual CPUs."),
+			"max_memory_gb":  limit("Most memory in GB."),
+			"max_storage_gb": limit("Most storage in GB."),
+			"max_vms":        limit("Most VMs."),
+			"storage_class_limits_gb": schema.MapAttribute{Optional: true, ElementType: types.Int64Type,
+				Description: "Most storage in GB for each storage class."},
+		},
+	}
+}
+
+func (m *grantModel) limits(ctx context.Context) (*muxon.Limits, error) {
+	l := &muxon.Limits{
+		MaxCpus: m.MaxCPUs.ValueInt64Pointer(), MaxMemoryGb: m.MaxMemoryGb.ValueInt64Pointer(),
+		MaxStorageGb: m.MaxStorageGb.ValueInt64Pointer(), MaxVms: m.MaxVMs.ValueInt64Pointer(),
+	}
+	if !m.StorageClass.IsNull() {
+		if d := m.StorageClass.ElementsAs(ctx, &l.StorageClassLimitsGb, false); d.HasError() {
+			return nil, errorFrom(d)
+		}
+	}
+	return l, nil
+}
+
+func (m *grantModel) set(ctx context.Context, g *muxon.Grant) error {
+	l := g.Limits
+	if l == nil {
+		l = &muxon.Limits{}
+	}
+	m.ID = types.StringValue(g.ID)
+	m.TenantID, m.DatacenterID = types.StringValue(g.Tenant.ID), types.StringValue(g.Datacenter.ID)
+	m.MaxCPUs, m.MaxMemoryGb = types.Int64PointerValue(l.MaxCpus), types.Int64PointerValue(l.MaxMemoryGb)
+	m.MaxStorageGb, m.MaxVMs = types.Int64PointerValue(l.MaxStorageGb), types.Int64PointerValue(l.MaxVms)
+	// The server answers with an empty map when no class is limited.
+	if len(l.StorageClassLimitsGb) == 0 && (m.StorageClass.IsNull() || len(m.StorageClass.Elements()) > 0) {
+		m.StorageClass = types.MapNull(types.Int64Type)
+		return nil
+	}
+	v, d := types.MapValueFrom(ctx, types.Int64Type, l.StorageClassLimitsGb)
+	if d.HasError() {
+		return errorFrom(d)
+	}
+	m.StorageClass = v
+	return nil
+}
+
+func (r *grantResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var m grantModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	limits, err := m.limits(ctx)
+	if err == nil {
+		var g *muxon.Grant
+		if g, err = r.client.CreateGrant(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(), limits); err == nil {
+			err = m.set(ctx, g)
+		}
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot grant the datacenter", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *grantResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var m grantModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	g, err := r.client.GetGrant(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString())
+	if gone(ctx, err, resp, "datacenter grant") {
+		return
+	}
+	if err := m.set(ctx, g); err != nil {
+		resp.Diagnostics.AddError("Cannot read the datacenter grant", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *grantResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var m grantModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	limits, err := m.limits(ctx)
+	if err == nil {
+		var g *muxon.Grant
+		if g, err = r.client.UpdateGrantLimits(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(), limits); err == nil {
+			err = m.set(ctx, g)
+		}
+	}
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot update the datacenter grant", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+}
+
+func (r *grantResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var m grantModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &m)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	deleted(&resp.Diagnostics, r.client.DeleteGrant(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString()), "datacenter grant")
+}
+
+func (r *grantResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	setImport(ctx, req, resp, "tenant_id", "datacenter_id")
+}

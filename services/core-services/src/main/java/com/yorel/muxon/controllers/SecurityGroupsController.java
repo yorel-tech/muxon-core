@@ -15,10 +15,10 @@
  */
 package com.yorel.muxon.controllers;
 
+import com.yorel.muxon.api.model.SecurityGroup;
+import com.yorel.muxon.api.model.SecurityGroupRule;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.SecurityGroupEntity;
-import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity.SgDirection;
 import com.yorel.muxon.db.model.SecurityGroupRuleEntity.SgProtocol;
 import com.yorel.muxon.services.SecurityGroupsService;
@@ -43,27 +43,30 @@ public class SecurityGroupsController {
 
   @GetMapping
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<SecurityGroupEntity>> listSecurityGroups(
+  public ResponseEntity<List<SecurityGroup>> listSecurityGroups(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId) {
-    return ResponseEntity.ok(securityGroupsService.listByVpc(vpcId));
+    return ResponseEntity.ok(
+        securityGroupsService.listByVpc(vpcId).stream().map(StackResourceModels::toModel).toList());
   }
 
   @PostMapping
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<SecurityGroupEntity> createSecurityGroup(
+  public ResponseEntity<SecurityGroup> createSecurityGroup(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @RequestBody Map<String, Object> body) {
     String name = (String) body.get("name");
     String description = (String) body.get("description");
-    return ResponseEntity.status(201).body(securityGroupsService.create(vpcId, name, description));
+    return ResponseEntity.status(201)
+        .body(StackResourceModels.toModel(securityGroupsService.create(vpcId, name, description)));
   }
 
   @GetMapping("/{securityGroupId}")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<SecurityGroupEntity> getSecurityGroup(
+  public ResponseEntity<SecurityGroup> getSecurityGroup(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID securityGroupId) {
-    return ResponseEntity.ok(securityGroupsService.getById(securityGroupId));
+    return ResponseEntity.ok(
+        StackResourceModels.toModel(securityGroupsService.getById(securityGroupId)));
   }
 
   @DeleteMapping("/{securityGroupId}")
@@ -76,14 +79,17 @@ public class SecurityGroupsController {
 
   @GetMapping("/{securityGroupId}/rules")
   @RequiresPermission(Permission.Actions.VPC_READ)
-  public ResponseEntity<List<SecurityGroupRuleEntity>> listRules(
+  public ResponseEntity<List<SecurityGroupRule>> listRules(
       @PathVariable UUID tenantId, @PathVariable UUID vpcId, @PathVariable UUID securityGroupId) {
-    return ResponseEntity.ok(securityGroupsService.listRules(securityGroupId));
+    return ResponseEntity.ok(
+        securityGroupsService.listRules(securityGroupId).stream()
+            .map(StackResourceModels::toModel)
+            .toList());
   }
 
   @PostMapping("/{securityGroupId}/rules")
   @RequiresPermission(Permission.Actions.NETWORK_EDIT)
-  public ResponseEntity<SecurityGroupRuleEntity> createRule(
+  public ResponseEntity<SecurityGroupRule> createRule(
       @PathVariable UUID tenantId,
       @PathVariable UUID vpcId,
       @PathVariable UUID securityGroupId,
@@ -104,8 +110,9 @@ public class SecurityGroupsController {
             : null;
     return ResponseEntity.status(201)
         .body(
-            securityGroupsService.addRule(
-                securityGroupId, direction, protocol, portMin, portMax, cidr, sourceSgId));
+            StackResourceModels.toModel(
+                securityGroupsService.addRule(
+                    securityGroupId, direction, protocol, portMin, portMax, cidr, sourceSgId)));
   }
 
   @DeleteMapping("/{securityGroupId}/rules/{ruleId}")
