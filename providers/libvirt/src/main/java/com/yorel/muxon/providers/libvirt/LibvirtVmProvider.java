@@ -43,6 +43,9 @@ import com.yorel.muxon.providers.VmListRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.NetworkProvider;
@@ -595,6 +598,11 @@ public class LibvirtVmProvider implements VmProvider {
               domain.destroy();
             }
 
+            // Libvirt refuses to undefine a domain that still has snapshots.
+            for (String snapshot : domain.snapshotListNames()) {
+              domain.snapshotLookupByName(snapshot).delete(0);
+            }
+
             domain.undefine();
 
             synchronized (vmToNodeMapping) {
@@ -1014,6 +1022,127 @@ public class LibvirtVmProvider implements VmProvider {
                 .build();
           }
         });
+  }
+
+  /** VIR_DOMAIN_XML_INACTIVE */
+  private static final int XML_INACTIVE = 2;
+
+  @Override
+  public CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          Integer cpus = null;
+          Integer memoryMb = null;
+          Map<Integer, Long> disks = new java.util.TreeMap<>();
+          try {
+            Connect connection = connectionFor(request.vmId());
+            Domain domain = connection.domainLookupByUUIDString(request.vmId().toString());
+            boolean running = domain.isActive() == 1;
+            if (request.cpus() != null || request.memoryMb() != null) {
+              if (running) {
+                return VmResizeResult.failure("Stop the VM before you change its CPUs or memory");
+              }
+              connection.domainDefineXML(
+                  LibvirtDomainEdits.withSize(
+                      domain.getXMLDesc(XML_INACTIVE), request.cpus(), request.memoryMb()));
+              cpus = request.cpus();
+              memoryMb = request.memoryMb();
+            }
+            String xml = domain.getXMLDesc(0);
+            for (Map.Entry<Integer, Long> disk : request.diskSizesMb().entrySet()) {
+              String device = LibvirtXmlBuilder.diskDevice(disk.getKey());
+              String file = LibvirtDomainEdits.diskFile(xml, device);
+              long bytes = disk.getValue() * 1024L * 1024L;
+              if (running) {
+                domain.blockResize(device, bytes / 1024L, 0);
+              } else {
+                connection.storageVolLookupByPath(file).resize(bytes, 0);
+              }
+              disks.put(disk.getKey(), disk.getValue());
+            }
+            return new VmResizeResult(cpus, memoryMb, disks, null);
+          } catch (LibvirtException | RuntimeException e) {
+            logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
+            return new VmResizeResult(
+                cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "snapshot",
+        request,
+        domain -> {
+          if (hasSnapshot(domain, request.snapshotName())) {
+            return null;
+          }
+          // An internal snapshot of a running domain always holds its memory.
+          if (domain.isActive() == 1 && !request.includeMemory()) {
+            throw new IllegalStateException(
+                "On this hypervisor, a snapshot of a running VM must include its memory");
+          }
+          domain.snapshotCreateXML(
+              LibvirtDomainEdits.snapshotXml(request.snapshotName(), request.description()));
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "delete the snapshot of",
+        request,
+        domain -> {
+          if (hasSnapshot(domain, request.snapshotName())) {
+            domain.snapshotLookupByName(request.snapshotName()).delete(0);
+          }
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "revert",
+        request,
+        domain -> {
+          domain.revertToSnapshot(domain.snapshotLookupByName(request.snapshotName()));
+          return getVmInfoFromDomain(domain);
+        });
+  }
+
+  @FunctionalInterface
+  private interface DomainAction {
+    VmInfo apply(Domain domain) throws LibvirtException;
+  }
+
+  private CompletableFuture<VmOperationResult> snapshotOperation(
+      String operation, VmSnapshotRequest request, DomainAction action) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            Domain domain =
+                connectionFor(request.vmId()).domainLookupByUUIDString(request.vmId().toString());
+            return VmOperationResult.success(action.apply(domain));
+          } catch (LibvirtException | RuntimeException e) {
+            logger.error("Failed to {} VM {}: {}", operation, request.vmId(), e.getMessage(), e);
+            return VmOperationResult.failure("Failed to " + operation + " VM: " + e.getMessage());
+          }
+        });
+  }
+
+  private static boolean hasSnapshot(Domain domain, String name) throws LibvirtException {
+    return List.of(domain.snapshotListNames()).contains(name);
+  }
+
+  private Connect connectionFor(UUID vmId) throws LibvirtException {
+    UUID nodeId = findNodeForVm(vmId);
+    if (nodeId == null) {
+      throw new IllegalStateException("VM not found on any node");
+    }
+    return multiNodeManager.getConnection(nodeId);
   }
 
   @Override
