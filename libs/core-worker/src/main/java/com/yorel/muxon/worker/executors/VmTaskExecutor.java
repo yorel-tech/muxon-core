@@ -78,6 +78,7 @@ import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
 import com.yorel.muxon.spi.queue.VmQueueCommands;
 import com.yorel.muxon.worker.support.ContentItemResolution;
 import com.yorel.muxon.worker.support.GuestSecrets;
+import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -140,6 +141,8 @@ public class VmTaskExecutor {
   @Autowired private StorageOverrideRepository storageOverrideRepository;
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
+
+  @Autowired private NodeBuildSlots nodeBuildSlots;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -406,7 +409,10 @@ public class VmTaskExecutor {
           summarizeProviderContext(contextOpt.get()));
     }
     log.info("Creating VM {} with provider {}", vmId, provider.id());
-    VmCreationResult result = provider.createVm(createRequest).join();
+    VmCreationResult result =
+        nodeBuildSlots.build(
+            createContext.getMetadata().get("providerId") + "/" + selectedNode(createContext),
+            () -> provider.createVm(createRequest).join());
 
     if (result.resultType() == VmCreationResult.ResultType.SUCCESS) {
       Map<String, Object> payload = new HashMap<>();

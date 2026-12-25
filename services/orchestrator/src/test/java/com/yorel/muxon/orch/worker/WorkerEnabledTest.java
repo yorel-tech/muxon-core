@@ -50,7 +50,10 @@ class WorkerEnabledTest {
                 context.getBeanFactory().registerSingleton("taskRouter", router);
               })
           .withUserConfiguration(
-              ClaimedCommands.class, UnifiedTaskPoller.class, WorkerSettingsLogger.class);
+              ClaimedCommands.class,
+              VmCommandSlots.class,
+              UnifiedTaskPoller.class,
+              WorkerSettingsLogger.class);
 
   @Test
   void theWorkerRunsByDefault(CapturedOutput output) {
@@ -90,7 +93,8 @@ class WorkerEnabledTest {
                 assertThat(context)
                     .hasNotFailed()
                     .doesNotHaveBean(UnifiedTaskPoller.class)
-                    .doesNotHaveBean(ClaimedCommands.class));
+                    .doesNotHaveBean(ClaimedCommands.class)
+                    .doesNotHaveBean(VmCommandSlots.class));
 
     assertThat(output).contains("this instance does not carry out commands");
   }

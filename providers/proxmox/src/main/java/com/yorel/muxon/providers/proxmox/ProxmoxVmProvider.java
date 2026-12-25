@@ -50,12 +50,14 @@ import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import fr.freshperf.pve4j.Proxmox;
+import fr.freshperf.pve4j.entities.PveTask;
 import fr.freshperf.pve4j.entities.nodes.PveNodesIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuConfigUpdateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuCreateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuStatus;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuVmVncProxy;
+import fr.freshperf.pve4j.request.ProxmoxRequest;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -135,10 +137,6 @@ public class ProxmoxVmProvider implements VmProvider {
             ProxmoxProviderContext context = (ProxmoxProviderContext) request.providerContext();
             Proxmox client = getOrCreateClient(context);
 
-            // Get next available VMID from Proxmox
-            int nextVmId = client.getCluster().getNextId().execute();
-            String vmIdStr = String.valueOf(nextVmId);
-
             PveQemuCreateOptions createOptions = buildQemuCreateOptions(request, context);
 
             // Create VM on the target node
@@ -155,17 +153,22 @@ public class ProxmoxVmProvider implements VmProvider {
               uploadedSeedNode = nodeName;
             }
 
+            ProxmoxVmidClaim.Claimed<PveTask> claimed =
+                ProxmoxVmidClaim.claim(
+                    context.getClusterEndpoint(),
+                    () -> client.getCluster().getNextId().execute(),
+                    vmid ->
+                        client
+                            .getNodes()
+                            .get(nodeName)
+                            .getQemu()
+                            .create(vmid, createOptions)
+                            .execute());
+            int nextVmId = claimed.vmid();
+            String vmIdStr = String.valueOf(nextVmId);
             logger.info(
                 "Creating VM {} with VMID {} on node {}", request.vmId(), nextVmId, nodeName);
-
-            // Create VM and wait for completion
-            client
-                .getNodes()
-                .get(nodeName)
-                .getQemu()
-                .create(nextVmId, createOptions)
-                .waitForCompletion(client)
-                .execute();
+            ProxmoxRequest.waitForCompletion(client, claimed.result());
 
             List<Long> diskSizes = VmDiskSize.diskSizesMb(request.spec(), 0);
             for (int i = 0; i < diskSizes.size(); i++) {

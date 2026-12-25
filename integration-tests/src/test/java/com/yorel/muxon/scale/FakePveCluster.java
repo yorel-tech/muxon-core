@@ -40,7 +40,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -72,7 +71,6 @@ final class FakePveCluster implements AutoCloseable {
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
   private final Map<String, Long> tasks = new ConcurrentHashMap<>();
   private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
-  private final AtomicInteger nextVmid = new AtomicInteger(100);
   private final AtomicLong nextTask = new AtomicLong();
   private final ExecutorService executor = Executors.newFixedThreadPool(16);
   private final Duration taskTime;
@@ -249,7 +247,7 @@ final class FakePveCluster implements AutoCloseable {
       }
       switch (path) {
         case "/cluster/nextid":
-          return ok(String.valueOf(nextVmid.getAndIncrement()));
+          return ok(String.valueOf(lowestFreeVmid()));
         case "/cluster/status":
           return ok(List.of(Map.of("type", "cluster", "name", "scale", "nodes", NODES.size())));
         case "/cluster/resources":
@@ -264,6 +262,15 @@ final class FakePveCluster implements AutoCloseable {
     }
     unknownRequests.add(method + " " + path);
     return new Answer(501, null);
+  }
+
+  /** Proxmox hands out the lowest free number and does not hold it for the caller. */
+  private int lowestFreeVmid() {
+    int vmid = 100;
+    while (vms.containsKey(vmid)) {
+      vmid++;
+    }
+    return vmid;
   }
 
   private Answer vmAnswer(String method, int vmid, String rest, String path) {
