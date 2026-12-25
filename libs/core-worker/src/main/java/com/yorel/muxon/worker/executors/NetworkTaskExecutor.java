@@ -433,7 +433,9 @@ public class NetworkTaskExecutor {
       return;
     }
     String handle = subnet.getProviderHandle();
-    if (handle == null || handle.isBlank()) {
+    // Without a handle the creation did not finish, but it may have left objects behind.
+    boolean unfinished = handle == null || handle.isBlank();
+    if (unfinished && !hasProxmoxProvider(subnet)) {
       publishDeleted(entry, subnetId, "");
       releaseVlan(subnet);
       commandQueue.markCompleted(entry.id());
@@ -449,7 +451,11 @@ public class NetworkTaskExecutor {
         Map.of("subnetId", subnetId.toString(), "attempt", attempt));
     try {
       int timeout = executionTimeout(entry);
-      providerResolver.resolve(provider).deleteSubnetSegment(handle).get(timeout, TimeUnit.SECONDS);
+      NetworkProvider network = providerResolver.resolve(provider);
+      (unfinished
+              ? network.deleteUnfinishedSegment(buildSpec(subnet, provider, null))
+              : network.deleteSubnetSegment(handle))
+          .get(timeout, TimeUnit.SECONDS);
       recordOperation(subnetId, "SUBNET_DELETE", attempt, "SUCCEEDED", null, null, null);
       publishDeleted(entry, subnetId, handle);
       releaseVlan(subnet);
@@ -503,6 +509,14 @@ public class NetworkTaskExecutor {
         commandQueue.markFailed(entry.id(), decision.redactedMessage());
       }
     }
+  }
+
+  private static boolean hasProxmoxProvider(SubnetEntity subnet) {
+    FabricNetworkEntity fabric = subnet.getFabricNetwork();
+    return fabric != null
+        && fabric.getNodeCluster() != null
+        && fabric.getNodeCluster().getProvider() != null
+        && fabric.getNodeCluster().getProvider().getType() == ProviderType.PROXMOX;
   }
 
   private void publishDeleted(CommandMessage entry, UUID subnetId, String handle) {

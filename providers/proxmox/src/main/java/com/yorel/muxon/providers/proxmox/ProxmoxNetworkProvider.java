@@ -111,6 +111,14 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
   }
 
   @Override
+  public CompletableFuture<Void> deleteUnfinishedSegment(SubnetSpec spec) {
+    // A bridge/VLAN segment has no object on the cluster.
+    return bridgeVlan(spec)
+        ? CompletableFuture.completedFuture(null)
+        : CompletableFuture.runAsync(() -> provisioner().deleteUnfinishedSubnet(spec));
+  }
+
+  @Override
   public CompletableFuture<ResolvedNicAttachment> resolveNicAttachment(NicAttachmentRef ref) {
     return CompletableFuture.supplyAsync(
         () -> {

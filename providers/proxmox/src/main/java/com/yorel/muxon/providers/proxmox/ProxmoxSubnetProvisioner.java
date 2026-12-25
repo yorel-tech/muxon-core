@@ -179,6 +179,35 @@ public final class ProxmoxSubnetProvisioner {
     applyAndVerifyGone(generation, handle.zone(), handle.vnet());
   }
 
+  /**
+   * Deletes the segment of a subnet whose creation failed before a handle was stored. A same-name
+   * VNet of someone else is left alone, because it may be the reason for the failure.
+   */
+  public void deleteUnfinishedSubnet(SubnetSpec spec) {
+    String zone = spec.fabricNetworkExternalId();
+    if (zone == null || zone.isBlank()) {
+      return;
+    }
+    String vnet = ProxmoxVnetNaming.vnetForSubnet(spec.subnetId());
+    SdnVnet row = sdn.getVnet(vnet);
+    if (row != null
+        && !ProxmoxSubnetOwnership.ownedBy(row.alias(), spec.providerId(), spec.subnetId())) {
+      return;
+    }
+    SdnSubnet subnet = row == null ? null : findSubnetRow(vnet, spec.cidr());
+    deleteSubnet(
+        SubnetProviderHandleCodec.encode(
+            spec.providerId(),
+            "SDN",
+            zone,
+            vnet,
+            subnet == null ? null : subnet.id(),
+            vnet,
+            null,
+            spec.subnetId()),
+        spec.providerId());
+  }
+
   // ---- create path ----
 
   private FabricNetworkConfig.Sdn requireSdnConfig(SubnetSpec spec) {
