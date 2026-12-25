@@ -176,6 +176,30 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
   }
 
   @Test
+  public void diskAddedToAndRemovedFromARunningVm() {
+    CreatedVm vm = createVm(null, 1);
+    String vmPath = "/tenants/" + tenantId + "/vms/" + vm.id();
+
+    Response added = as(accessToken).body(Map.of("sizeMb", 2048)).post(vmPath + "/disks");
+
+    assertStatusCode(added, 202);
+    waitFor("disk added", () -> proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
+    waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
+    assertDisks(vm, 1, 2);
+
+    assertStatusCode(as(accessToken).delete(vmPath + "/disks/1"), 202);
+    waitFor("disk removed", () -> !proxmox.config(vm.node(), vm.vmid()).has("scsi1"));
+    waitFor("change recorded", () -> !hasUnfinishedChange(vm.id()));
+    assertDisks(vm, 1);
+  }
+
+  private static boolean hasUnfinishedChange(String vmId) {
+    Response vm = VmTestUtil.getVm(vmId);
+    return vm.jsonPath().getList("spec.storage.disks.state").stream().anyMatch(s -> s != null)
+        || vm.jsonPath().get("current_task") != null;
+  }
+
+  @Test
   public void diskGoesOnTheStorageNamedForItsClass() {
     String storage = "its-" + UUID.randomUUID().toString().substring(0, 8);
     proxmox.addDiskStorage(storage);

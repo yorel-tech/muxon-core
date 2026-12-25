@@ -1,0 +1,105 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.providers.libvirt;
+
+import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** The disk and interface elements of a libvirt domain. */
+final class LibvirtDeviceXml {
+
+  private static final Pattern DISK = Pattern.compile("(?s)<disk\\b.*?</disk>");
+  private static final Pattern INTERFACE = Pattern.compile("(?s)<interface\\b.*?</interface>");
+  private static final Pattern SOURCE_FILE = Pattern.compile("<source[^>]*\\bfile=['\"]([^'\"]+)");
+
+  private LibvirtDeviceXml() {}
+
+  static String disk(String path, String target) {
+    return "<disk type='file' device='disk'>"
+        + "<driver name='qemu' type='qcow2' cache='writeback'/>"
+        + "<source file='"
+        + escape(path)
+        + "'/><target dev='"
+        + target
+        + "' bus='virtio'/></disk>";
+  }
+
+  static String nic(ResolvedNicAttachment nic) {
+    boolean bridge =
+        nic != null && nic.attachmentType() == ResolvedNicAttachment.AttachmentType.BRIDGE;
+    String source =
+        bridge
+            ? nic.bridgeName()
+            : nic != null && nic.networkName() != null ? nic.networkName() : "default";
+    String type = bridge ? "bridge" : "network";
+    StringBuilder xml = new StringBuilder("<interface type='" + type + "'>\n");
+    xml.append("      <source ").append(type).append("='").append(escape(source)).append("'/>\n");
+    if (nic != null && nic.macAddress() != null) {
+      xml.append("      <mac address='").append(escape(nic.macAddress())).append("'/>\n");
+    }
+    xml.append("      <model type='virtio'/>\n    </interface>");
+    return xml.toString();
+  }
+
+  /** The domain's disk with this target name, such as {@code vdb}. */
+  static Optional<String> findDisk(String domainXml, String target) {
+    return elements(DISK, domainXml).stream()
+        .filter(
+            disk ->
+                disk.contains("<target dev='" + target + "'")
+                    || disk.contains("<target dev=\"" + target + "\""))
+        .findFirst();
+  }
+
+  static Optional<String> sourceFile(String diskXml) {
+    Matcher matcher = SOURCE_FILE.matcher(diskXml);
+    return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
+  }
+
+  /**
+   * The interface to remove: the one with the MAC address, or else the one in {@code position}
+   * while the domain still has all {@code nicCount} of them. Empty when it is already gone.
+   */
+  static Optional<String> findNic(String domainXml, String macAddress, int position, int nicCount) {
+    List<String> nics = elements(INTERFACE, domainXml);
+    if (macAddress != null) {
+      String mac = macAddress.toLowerCase(java.util.Locale.ROOT);
+      return nics.stream()
+          .filter(nic -> nic.toLowerCase(java.util.Locale.ROOT).contains(mac))
+          .findFirst();
+    }
+    return nics.size() >= nicCount && position < nics.size()
+        ? Optional.of(nics.get(position))
+        : Optional.empty();
+  }
+
+  private static List<String> elements(Pattern pattern, String xml) {
+    List<String> found = new ArrayList<>();
+    Matcher matcher = pattern.matcher(xml);
+    while (matcher.find()) {
+      found.add(matcher.group());
+    }
+    return found;
+  }
+
+  private static String escape(String value) {
+    return value.replace("&", "&amp;").replace("'", "&apos;").replace("<", "&lt;");
+  }
+}
