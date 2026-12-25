@@ -38,14 +38,19 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
 import com.yorel.muxon.providers.VmListRequest;
+import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -428,6 +433,78 @@ public class ProxmoxVmProvider implements VmProvider {
             .retryable(e instanceof ProxmoxApiException api && api.retryable())
             .build();
     return new VmOperationResult(type, null, message, error);
+  }
+
+  @Override
+  public CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    logger.info("VM {} resize on Proxmox provider {}", request.vmId(), providerId);
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            return dayTwo().resize(vmid(request.externalVmId()), request);
+          } catch (RuntimeException e) {
+            logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
+            return VmResizeResult.failure("Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "snapshot",
+        request,
+        (vms, vmid) -> {
+          vms.createSnapshot(vmid, request);
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "delete the snapshot of",
+        request,
+        (vms, vmid) -> {
+          vms.deleteSnapshot(vmid, request);
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation("revert", request, (vms, vmid) -> vms.revertSnapshot(vmid, request));
+  }
+
+  private CompletableFuture<VmOperationResult> snapshotOperation(
+      String operation,
+      VmSnapshotRequest request,
+      BiFunction<ProxmoxVmDayTwo, Integer, VmInfo> action) {
+    logger.info("VM {}: {} on Proxmox provider {}", request.vmId(), operation, providerId);
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            return VmOperationResult.success(action.apply(dayTwo(), vmid(request.externalVmId())));
+          } catch (RuntimeException e) {
+            logger.error("Failed to {} VM {}: {}", operation, request.vmId(), e.getMessage(), e);
+            return powerFailure(operation, e);
+          }
+        });
+  }
+
+  private ProxmoxVmDayTwo dayTwo() {
+    ProviderEntity provider =
+        providerRepository
+            .findById(providerId)
+            .orElseThrow(() -> new IllegalStateException("Provider not found"));
+    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getCredentials());
+  }
+
+  private static int vmid(String externalId) {
+    if (externalId == null || externalId.isBlank()) {
+      throw new IllegalStateException("VM has no external ID (Proxmox VMID)");
+    }
+    return Integer.parseInt(externalId.trim());
   }
 
   @Override
@@ -1011,6 +1088,70 @@ public class ProxmoxVmProvider implements VmProvider {
           } catch (Exception e) {
             logger.warn("ISO {} failed on VM {}: {}", verb, externalVmId, e.getMessage());
             return VmOperationResult.failure("ISO " + verb + " failed: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> addDisk(VmDiskChangeRequest request) {
+    return deviceOperation(
+        "Disk add",
+        request.externalVmId(),
+        (devices, node, vmid) ->
+            devices.addDisk(node, vmid, request.slot(), request.sizeMb(), request.storageName()));
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeDisk(VmDiskChangeRequest request) {
+    return deviceOperation(
+        "Disk removal",
+        request.externalVmId(),
+        (devices, node, vmid) -> devices.removeDisk(node, vmid, request.slot()));
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> addNic(VmNicChangeRequest request) {
+    return deviceOperation(
+        "Network card add",
+        request.externalVmId(),
+        (devices, node, vmid) ->
+            devices.addNic(
+                node, vmid, request.slot(), ProxmoxNicRenderer.render(request.attachment())));
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeNic(VmNicChangeRequest request) {
+    return deviceOperation(
+        "Network card removal",
+        request.externalVmId(),
+        (devices, node, vmid) -> devices.removeNic(node, vmid, request.slot()));
+  }
+
+  private interface DeviceChange {
+    void apply(ProxmoxVmDevices devices, String node, int vmid);
+  }
+
+  private CompletableFuture<VmOperationResult> deviceOperation(
+      String what, String externalVmId, DeviceChange change) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
+            if (providerOpt.isEmpty()) return VmOperationResult.failure("Provider not found");
+            ProxmoxProviderContext ctx =
+                new ProxmoxProviderContext(providerOpt.get(), "pve-node-01", "1", "local-lvm");
+            String node = findVmNode(getOrCreateClient(ctx), externalVmId);
+            if (node == null) return VmOperationResult.failure("VM not found");
+            change.apply(
+                ProxmoxVmDevices.connect(ctx.getClusterEndpoint(), ctx.getCredentials()),
+                node,
+                Integer.parseInt(externalVmId));
+            VmInfo info =
+                VmInfo.builder().externalVmId(externalVmId).metadata(Map.of("node", node)).build();
+            return VmOperationResult.success(info);
+          } catch (Exception e) {
+            logger.warn("{} failed on VM {}: {}", what, externalVmId, e.getMessage());
+            return VmOperationResult.failure(what + " failed: " + e.getMessage());
           }
         });
   }

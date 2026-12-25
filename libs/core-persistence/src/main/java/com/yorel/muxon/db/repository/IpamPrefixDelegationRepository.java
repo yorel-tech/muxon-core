@@ -45,6 +45,10 @@ public interface IpamPrefixDelegationRepository
           + "(SELECT s.id FROM StackEntity s WHERE s.tenantDatacenterGrant.id = :grantId)")
   void deleteAllByGrantId(@Param("grantId") UUID grantId);
 
+  @Modifying
+  @Query("DELETE FROM IpamPrefixDelegationEntity d WHERE d.stack.id = :stackId")
+  void deleteAllByStackId(@Param("stackId") UUID stackId);
+
   /** Check for CIDR overlap in active delegations within the same subnet. */
   @Query(
       value =

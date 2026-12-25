@@ -315,6 +315,7 @@ public class VmsService {
     vm.setName(request.getName());
     vm.setDescription(request.getDescription());
     VmSpec finalSpec = request.getSpec();
+    VmDevices.clearServerFields(finalSpec);
     if (request.getComputeProfileId() != null) {
       if (finalSpec == null) {
         finalSpec = new VmSpec();
@@ -432,7 +433,7 @@ public class VmsService {
    * Checks that the stack, subnets and security groups of a new VM are usable in its grant. Without
    * this, a caller could name another tenant's network by ID.
    */
-  private void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
+  void validatePlacement(UUID tenantId, UUID grantId, UUID stackId, List<NicSpec> nics) {
     if (stackId != null
         && !stackRepository.existsByIdAndTenantDatacenterGrantId(stackId, grantId)) {
       throw unprocessable("Stack " + stackId + " does not belong to the VM's datacenter grant");
@@ -468,8 +469,7 @@ public class VmsService {
    * the VM names. Where the grant limits storage by class, every disk must have a class, or it
    * would count toward none of those limits.
    */
-  private void requireAllowedStorageClasses(
-      UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
+  void requireAllowedStorageClasses(UUID tenantId, TenantDatacenterGrantEntity grant, VmSpec spec) {
     StorageSpec storage = spec.getStorage();
     String defaultClass = storage == null ? null : storage.getVmStorageClass();
     List<DiskSpec> disks =
@@ -558,6 +558,20 @@ public class VmsService {
       // entityPage = vmRepository.findByStatus(...);
     }
 
+    return toListResponse(entityPage, page, perPage);
+  }
+
+  /** The VMs in a stack, newest first. Deleted VMs are no longer part of it. */
+  public VmListResponse listStackVms(UUID stackId, int page, int perPage) {
+    Pageable pageable = PageRequest.of(page - 1, perPage, vmListSort(null, null));
+    return toListResponse(
+        vmRepository.findByStackIdAndStatusNot(
+            stackId, com.yorel.muxon.api.enums.VmStatus.DELETED, pageable),
+        page,
+        perPage);
+  }
+
+  private VmListResponse toListResponse(Page<VmEntity> entityPage, int page, int perPage) {
     boolean showsInfrastructure = infrastructureAccess.isAllowed();
     List<Vm> vms =
         entityPage.getContent().stream()
