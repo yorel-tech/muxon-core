@@ -40,6 +40,8 @@ import com.yorel.muxon.services.blueprint.BlueprintDeployService;
 import com.yorel.muxon.services.blueprint.BlueprintService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -206,6 +208,32 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
             deployment.getStackId(),
             "%s3cret-value%"));
     verify(orchestrator, Mockito.times(3)).createVM(any());
+  }
+
+  @Test
+  void aStackDeployedWithAnExpiryDateHasTheOnlyLease() {
+    OffsetDateTime end = OffsetDateTime.now(ZoneOffset.UTC).plusDays(5).withNano(0);
+    BlueprintDeployment deployment =
+        deployments.deploy(
+            tenantId,
+            blueprint("shop").getId(),
+            new BlueprintDeployRequest()
+                .tenantDatacenterGrantId(grantId)
+                .stackName("shop")
+                .expiresAt(end)
+                .inputs(Map.of("password", "s3cret-value")));
+
+    assertEquals(
+        1,
+        count(
+            "SELECT count(*) FROM leases WHERE stack_id = ? AND expires_at = ?",
+            deployment.getStackId(),
+            end));
+    assertEquals(
+        0,
+        count(
+            "SELECT count(*) FROM leases WHERE vm_id IN (SELECT id FROM vms WHERE stack_id = ?)",
+            deployment.getStackId()));
   }
 
   @Test
