@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -74,6 +75,7 @@ class UsersServiceTest {
       mock(IdentityProviderRepository.class);
   private final OidcUserService oidcUsers = mock(OidcUserService.class);
   private final RoleBindingAudit audit = mock(RoleBindingAudit.class);
+  private final RoleAssignmentPolicy policy = mock(RoleAssignmentPolicy.class);
   private final UsersService service = new UsersService();
 
   private final IdpUserEntity user = new IdpUserEntity();
@@ -87,6 +89,7 @@ class UsersServiceTest {
     ReflectionTestUtils.setField(service, "identityProviderRepository", identityProviders);
     ReflectionTestUtils.setField(service, "oidcUserService", oidcUsers);
     ReflectionTestUtils.setField(service, "roleBindingAudit", audit);
+    ReflectionTestUtils.setField(service, "roleAssignmentPolicy", policy);
     user.setId(UUID.randomUUID());
     user.setExternalId(externalId);
     when(idpUsers.findAll()).thenReturn(List.of(user));
@@ -126,6 +129,20 @@ class UsersServiceTest {
     service.addSystemUsers(request("system:admin", RoleBindingCreateItem.ScopeTypeEnum.SYSTEM));
 
     assertEquals(existing.getId(), savedBinding().getId());
+  }
+
+  @Test
+  void aBindingThePolicyRefusesIsNotStored() {
+    doThrow(new IllegalArgumentException("Unknown role: nobody"))
+        .when(policy)
+        .requireAssignable(eq("nobody"), eq(RoleScopeType.SYSTEM), any());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            service.addSystemUsers(request("nobody", RoleBindingCreateItem.ScopeTypeEnum.SYSTEM)));
+
+    verify(bindings, never()).saveAll(anyList());
   }
 
   @AfterEach

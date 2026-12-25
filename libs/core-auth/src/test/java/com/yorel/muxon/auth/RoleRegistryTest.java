@@ -107,7 +107,8 @@ class RoleRegistryTest {
             "vpc:read",
             "stack:read",
             "stack:edit",
-            "stack:manage"),
+            "stack:manage",
+            "blueprint:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
   }
 
@@ -120,7 +121,8 @@ class RoleRegistryTest {
             "compute_profile:read",
             "content_library:read",
             "vpc:read",
-            "stack:read"),
+            "stack:read",
+            "blueprint:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_USER));
   }
 
@@ -134,6 +136,19 @@ class RoleRegistryTest {
     }
     assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("stack:manage"));
     assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("vm:create"));
+  }
+
+  @Test
+  void deployingABlueprintNeedsToReadItAndToManageStacksAndVms() {
+    assertEquals(
+        true,
+        RoleRegistry.capabilitiesFromActions(Set.of("blueprint:read", "stack:manage", "vm:manage"))
+            .get("blueprint")
+            .get("deploy"));
+    assertEquals(
+        Map.of("view", true, "manage", false, "deploy", false),
+        RoleRegistry.capabilitiesFromActions(Set.of("blueprint:read", "stack:manage"))
+            .get("blueprint"));
   }
 
   @Test
@@ -211,5 +226,43 @@ class RoleRegistryTest {
             .getCapabilitiesForRoles(List.of(RoleRegistry.TENANT_ADMIN))
             .get("contentLibrary")
             .get("write"));
+  }
+
+  @org.junit.jupiter.api.Test
+  void customRolesHaveTheAvailableActionsTheyList() {
+    RoleRegistry registry = new RoleRegistry();
+    registry.setCustomRoleSource(
+        name ->
+            name.equals("viewer")
+                ? java.util.Set.of("vm:read", "plugin:gone")
+                : java.util.Set.of());
+
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.Set.of("vm:read"), registry.getActionsForRole("viewer"));
+    org.junit.jupiter.api.Assertions.assertEquals(
+        java.util.Set.of(), registry.getActionsForRole("unknown"));
+  }
+
+  @org.junit.jupiter.api.Test
+  void aCustomRoleCannotReplaceABuiltInRole() {
+    RoleRegistry registry = new RoleRegistry();
+    registry.setCustomRoleSource(name -> java.util.Set.of("provider:manage"));
+
+    org.junit.jupiter.api.Assertions.assertFalse(
+        registry.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("provider:manage"));
+  }
+
+  @Test
+  void showbackBucketFollowsTheEnterpriseActions() {
+    assertEquals(
+        Map.of("view", false, "viewAll", true, "viewPrices", true, "managePrices", false),
+        RoleRegistry.capabilitiesFromActions(Set.of("showback:read_all", "price_list:read"))
+            .get("showback"));
+    // Core has none of these actions, not even for its administrator.
+    assertEquals(
+        Map.of("view", false, "viewAll", false, "viewPrices", false, "managePrices", false),
+        new RoleRegistry()
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("showback"));
   }
 }

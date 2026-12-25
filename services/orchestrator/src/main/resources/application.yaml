@@ -68,6 +68,9 @@ muxon:
     enabled: true
     poll-delay-ms: 5000
     poll-batch-size: 10
+    # VM commands run side by side, at most this many at a time and this many creates per node.
+    vm-concurrency: 12
+    creates-per-node: 4
     stall-threshold-minutes: 10
   provider:
     # Default when queue metadata omits executionTimeoutSeconds (must match core-services).

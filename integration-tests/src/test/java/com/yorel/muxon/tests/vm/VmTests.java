@@ -24,6 +24,7 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DiskSpec;
@@ -35,10 +36,13 @@ import com.yorel.muxon.tests.BaseIntegrationTest;
 import com.yorel.muxon.tests.util.ProviderTestUtil;
 import com.yorel.muxon.tests.util.VmTestUtil;
 import io.restassured.response.Response;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -178,6 +182,100 @@ public class VmTests extends BaseIntegrationTest {
         .patch(grantPath);
   }
 
+  // The worker has no hypervisor to reach, so a change is accepted, fails in its job, and has to
+  // leave the VM as it was.
+  @Test
+  public void testDiskChangeThatFailsLeavesTheVmAsItWas() {
+    String vmId = createStoppedVm();
+    int disks = VmTestUtil.getVm(vmId).jsonPath().getList("spec.storage.disks").size();
+
+    Response added = post(vmId, "/disks", Map.of("sizeMb", 2048));
+
+    assertStatusCode(added, 202);
+    String jobId = added.jsonPath().getString("operation_id");
+    Response job = waitForJob(jobId);
+    assertEquals("VM_ADD_DISK", job.jsonPath().getString("jobType"));
+    assertEquals("FAILED", job.jsonPath().getString("status"));
+    await(() -> VmTestUtil.getVm(vmId).jsonPath().getList("spec.storage.disks").size() == disks);
+    assertEquals("STOPPED", VmTestUtil.getVm(vmId).jsonPath().getString("status"));
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+  }
+
+  @Test
+  public void testHardwareChangesThatAreNeverAllowed() {
+    String vmId = createStoppedVm();
+    String vmPath = "/tenants/" + tenantId + "/vms/" + vmId;
+
+    // The boot disk and the only network card stay.
+    assertStatusCode(
+        given().header("Authorization", "Bearer " + accessToken).delete(vmPath + "/disks/0"), 400);
+    assertStatusCode(
+        given().header("Authorization", "Bearer " + accessToken).delete(vmPath + "/nics/0"), 400);
+    assertStatusCode(
+        given().header("Authorization", "Bearer " + accessToken).delete(vmPath + "/disks/9"), 404);
+    assertStatusCode(post(vmId, "/disks", Map.of("sizeMb", 1)), 400);
+    assertStatusCode(
+        post(vmId, "/disks", Map.of("sizeMb", 2048, "storageClass", "no-such-class")), 422);
+    assertStatusCode(post(vmId, "/nics", Map.of("subnetId", UUID.randomUUID())), 422);
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+  }
+
+  @Test
+  public void testHardwareOfAVmThatIsNotRunningOrStoppedCannotBeChanged() {
+    String vmId = createStoppedVm();
+    environment.sql("UPDATE vms SET status = 'ERROR' WHERE id = '" + vmId + "'");
+
+    assertRefused(post(vmId, "/disks", Map.of("sizeMb", 2048)));
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+  }
+
+  /** A VM whose create job has ended, marked stopped as no hypervisor can bring it there. */
+  private static String createStoppedVm() {
+    Response created =
+        VmTestUtil.createBasicVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId);
+    assertStatusCode(created, 202);
+    String vmId = created.jsonPath().getString("id");
+    waitForJob(created.jsonPath().getString("job.id"));
+    // The failed build marks the VM a moment after its job ends, which would undo the update below.
+    await(() -> "ERROR".equals(VmTestUtil.getVm(vmId).jsonPath().getString("status")));
+    environment.sql("UPDATE vms SET status = 'STOPPED' WHERE id = '" + vmId + "'");
+    return vmId;
+  }
+
+  private static Response post(String vmId, String path, Map<String, Object> body) {
+    return given()
+        .header("Authorization", "Bearer " + accessToken)
+        .contentType("application/json")
+        .body(body)
+        .post("/tenants/" + tenantId + "/vms/" + vmId + path);
+  }
+
+  private static Response waitForJob(String jobId) {
+    String path = "/tenants/" + tenantId + "/jobs/" + jobId;
+    await(
+        () ->
+            List.of("COMPLETED", "FAILED")
+                .contains(
+                    given()
+                        .header("Authorization", "Bearer " + accessToken)
+                        .get(path)
+                        .jsonPath()
+                        .getString("status")));
+    return given().header("Authorization", "Bearer " + accessToken).get(path);
+  }
+
+  private static void await(BooleanSupplier condition) {
+    Instant deadline = Instant.now().plus(Duration.ofMinutes(2));
+    while (!condition.getAsBoolean()) {
+      assertTrue(Instant.now().isBefore(deadline), "Timed out");
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+  }
+
   @Test
   public void testCreateHighPerformanceVm() {
     String vmName = VmTestUtil.generateUniqueVmName();
@@ -212,6 +310,43 @@ public class VmTests extends BaseIntegrationTest {
 
     String vmId = response.jsonPath().getString("id");
     assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+  }
+
+  @Test
+  public void testDeleteVmWhoseBuildFailed() {
+    Response created =
+        VmTestUtil.createBasicVm(VmTestUtil.generateUniqueVmName(), tenantDatacenterGrantId);
+    assertStatusCode(created, 202);
+    String vmId = created.jsonPath().getString("id");
+    // No hypervisor is behind these tests, so the build fails.
+    awaitJobStatus(vmId, "VM_CREATE", "FAILED");
+
+    assertStatusCode(VmTestUtil.deleteVm(vmId), 200);
+
+    awaitJobStatus(vmId, "VM_DELETE", "COMPLETED");
+  }
+
+  private static void awaitJobStatus(String vmId, String jobType, String expected) {
+    long deadline = System.currentTimeMillis() + 120_000;
+    String status = null;
+    while (System.currentTimeMillis() < deadline) {
+      Response jobs =
+          given()
+              .header("Authorization", "Bearer " + accessToken)
+              .when()
+              .get("/tenants/" + tenantId + "/jobs?entityId=" + vmId);
+      assertStatusCode(jobs, 200);
+      status = jobs.jsonPath().getString("jobs.find { it.jobType == '" + jobType + "' }.status");
+      if (expected.equals(status)) return;
+      try {
+        Thread.sleep(1000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        break;
+      }
+    }
+    throw new AssertionError(
+        jobType + " job of VM " + vmId + " is " + status + ", not " + expected);
   }
 
   @Test

@@ -36,6 +36,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
 
@@ -53,6 +54,7 @@ class VmEntityEventHandlerIsoTest {
     ReflectionTestUtils.setField(handler, "vmRepository", vms);
     ReflectionTestUtils.setField(handler, "contentItemRepository", contentItems);
     ReflectionTestUtils.setField(handler, "objectMapper", objectMapper);
+    ReflectionTestUtils.setField(handler, "eventPublisher", mock(ApplicationEventPublisher.class));
     vm.setId(UUID.randomUUID());
     when(vms.findById(vm.getId())).thenReturn(Optional.of(vm));
     when(contentItems.findAllById(any())).thenReturn(List.of());

@@ -19,7 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Derives Proxmox {@code dhcp-range} ({@code start-end}) entries from a subnet CIDR.
+ * Derives Proxmox {@code dhcp-range} ({@code start-address=A,end-address=B}) entries from a subnet
+ * CIDR.
  *
  * <p>The ranges cover every usable host address except the gateway: the network and broadcast
  * addresses are never handed out, and a mid-range gateway splits the pool into two ranges. IPv6 and
@@ -55,8 +56,13 @@ public final class ProxmoxDhcpRanges {
 
   private static void addRange(List<String> ranges, long start, long end) {
     if (start <= end) {
-      ranges.add(format(start) + "-" + format(end));
+      ranges.add(entry(format(start), format(end)));
     }
+  }
+
+  /** One {@code dhcp-range} value as Proxmox expects it. */
+  static String entry(String start, String end) {
+    return "start-address=" + start + ",end-address=" + end;
   }
 
   /** Returns {@code [network, broadcast]} for an IPv4 CIDR, or null when unusable. */

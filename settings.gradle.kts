@@ -7,6 +7,7 @@ include(
     "libs:core-auth",
     "libs:core-commons",
     "libs:core-customization",
+    "libs:core-edge",
     "libs:core-initializer",
     "libs:core-provider",
     "libs:core-worker",

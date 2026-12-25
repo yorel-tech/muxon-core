@@ -29,12 +29,16 @@ tags:
   description: Health endpoints
 - name: Roles
   description: Role operations for platform and tenant admins
+- name: ApiTokens
+  description: Personal API tokens for scripts, the CLI and Terraform
 - name: Capabilities
   description: Per-user derived capabilities
 - name: Providers
   description: Infrastructure provider management
 - name: VMs
   description: Virtual machine management operations
+- name: Blueprints
+  description: Blueprints, and deploying them as stacks
 - name: ComputeProfiles
   description: Compute profile (VM spec template) management
 - name: System Settings
@@ -43,6 +47,8 @@ tags:
   description: Tenant settings management
 - name: VM Management
   description: VM lifecycle management operations under a tenant (`/tenants/{tenantId}/vms`)
+- name: Leases
+  description: Expiry dates of VMs and stacks
 - name: Users
   description: User management operations
 - name: Accounts
@@ -61,6 +67,8 @@ tags:
   description: Content library item CRUD, upload, and download
 - name: TenantContentLibraries
   description: Tenant content library CRUD, publish to datacenters, and items (local libraries only)
+- name: Monitoring
+  description: Alerts, alert notifications and VM usage metrics
 - name: Overview
   description: Dashboard aggregate counts for system and tenant scope
 - name: Stacks
@@ -222,8 +230,24 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1attach-iso'
   /api/v1/tenants/{tenantId}/vms/{vmId}/detach-iso:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1detach-iso'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks~1{slot}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics~1{slot}'
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/resize:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1resize'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}/revert:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}~1revert'
 
   # Compute Profiles
   /api/v1/tenants/{tenantId}/compute-profiles:
@@ -238,8 +262,22 @@ paths:
   # Roles
   /api/v1/roles:
     $ref: './roles_capabilities.yaml#/paths/~1roles'
+  /api/v1/roles/{roleId}:
+    $ref: './roles_capabilities.yaml#/paths/~1roles~1{roleId}'
+  /api/v1/permissions:
+    $ref: './roles_capabilities.yaml#/paths/~1permissions'
   /api/v1/tenants/{tenantId}/roles:
     $ref: './roles_capabilities.yaml#/paths/~1tenants~1{tenantId}~1roles'
+
+  # API tokens
+  /api/v1/me/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens'
+  /api/v1/me/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1me~1api-tokens~1{tokenId}'
+  /api/v1/api-tokens:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens'
+  /api/v1/api-tokens/{tokenId}:
+    $ref: './api_tokens.yaml#/paths/~1api-tokens~1{tokenId}'
 
   # Capabilities
   /api/v1/me/capabilities:
@@ -276,6 +314,24 @@ paths:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1notifications'
   /api/v1/tenants/{tenantId}/settings/appearance:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1appearance'
+
+  # Monitoring
+  /api/v1/alerts:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts'
+  /api/v1/alerts/{alertId}/acknowledge:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts~1{alertId}~1acknowledge'
+  /api/v1/alert-notification-settings:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings'
+  /api/v1/alert-notification-settings/test:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings~1test'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1metrics'
+
+  # Leases
+  /api/v1/tenants/{tenantId}/vms/{vmId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1vms~1{vmId}~1lease'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1lease'
 
   # Providers
   /api/v1/providers:
@@ -434,6 +490,14 @@ paths:
   /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms:
     $ref: './stacks.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1vms'
 
+  # Blueprints
+  /api/v1/tenants/{tenantId}/blueprints:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}/deploy:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}~1deploy'
+
   # VPCs and Subnets
   /api/v1/tenants/{tenantId}/vpcs:
     $ref: './vpcs.yaml#/paths/~1tenants~1{tenantId}~1vpcs'
@@ -473,6 +537,10 @@ paths:
   # Gateways and Floating IPs
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway:
     $ref: './gateways.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1internet-gateway'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels:
+    $ref: './vpn-tunnels.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1vpn-tunnels'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels/{vpnTunnelId}:
+    $ref: './vpn-tunnels.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1vpn-tunnels~1{vpnTunnelId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways:
     $ref: './gateways.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1nat-gateways'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/nat-gateways/{natGatewayId}:
@@ -493,5 +561,9 @@ paths:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/listeners:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1listeners'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/listeners/{listenerId}:
+    $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1listeners~1{listenerId}'
   /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/targets:
     $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1targets'
+  /api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/targets/{targetId}:
+    $ref: './load-balancers.yaml#/paths/~1tenants~1{tenantId}~1vpcs~1{vpcId}~1load-balancers~1{loadBalancerId}~1targets~1{targetId}'

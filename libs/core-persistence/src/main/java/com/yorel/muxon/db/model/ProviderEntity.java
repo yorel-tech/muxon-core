@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.db.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.yorel.muxon.api.model.ProviderType;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
@@ -49,6 +50,7 @@ public class ProviderEntity extends BaseEntity {
   @Convert(converter = EncryptedMapConverter.class)
   @JdbcTypeCode(SqlTypes.JSON)
   @Column(columnDefinition = "jsonb")
+  @JsonIgnore
   private Map<String, String> credentials; // JSONB
 
   @JdbcTypeCode(SqlTypes.JSON)

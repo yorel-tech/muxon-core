@@ -1,0 +1,101 @@
+# Muxon CLI and Terraform provider
+
+Both are written in Go and share the API client in [`muxon/`](muxon).
+
+```bash
+make build   # bin/muxon and bin/terraform-provider-muxon
+```
+
+## Signing in
+
+Use an API token, or a service account of the identity provider (OAuth2 client credentials). Both
+programs read these environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `MUXON_ENDPOINT` | URL of Muxon, such as `https://muxon.example.com` |
+| `MUXON_TOKEN` | API token |
+| `MUXON_CLIENT_ID`, `MUXON_CLIENT_SECRET`, `MUXON_TOKEN_URL` | Service account, instead of a token |
+| `MUXON_CA_FILE` | PEM file of the CA that signed the server certificate |
+| `MUXON_TENANT` | CLI only: tenant name or ID |
+
+## CLI
+
+```bash
+muxon login --endpoint https://muxon.example.com --token-stdin < token.txt
+export MUXON_TENANT=default
+muxon vpc create app --cidr 10.0.0.0/16
+muxon subnet create front --vpc app --cidr 10.0.1.0/24 --datacenter east
+muxon vm create web --datacenter east --compute-profile Small --disk 20
+muxon vm list -o json
+muxon api GET /storage-classes   # any other endpoint
+```
+
+Commands: `tenant`, `datacenter`, `compute-profile`, `vpc`, `subnet`, `security-group`, `stack`, `vm`,
+`job`, `api`. VM commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
+long a command waits.
+
+`muxon login` saves the credentials in your user configuration directory (`MUXON_CONFIG` overrides the
+file), readable only by you. A saved token is only sent to the endpoint it was saved for.
+
+## Terraform and OpenTofu
+
+The provider is not published to a registry yet. To use a local build, add this to `~/.terraformrc`
+(`~/.tofurc` for OpenTofu) and run `terraform plan` without `terraform init`:
+
+```hcl
+provider_installation {
+  dev_overrides {
+    "yorel-tech/muxon" = "/path/to/muxon-core/clients/bin"
+  }
+  direct {}
+}
+```
+
+See [`examples/basic`](examples/basic/main.tf).
+
+| Resource | Changes in place | Import ID |
+|---|---|---|
+| `muxon_tenant` | display name | `id` |
+| `muxon_datacenter_grant` | limits | `tenant_id/datacenter_id` |
+| `muxon_vpc` | name, description | `tenant_id/id` |
+| `muxon_subnet` | none | `tenant_id/vpc_id/id` |
+| `muxon_security_group` | none | `tenant_id/vpc_id/id` |
+| `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
+| `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
+| `muxon_vm` | description | `tenant_id/id` |
+
+A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
+plan.
+
+Data sources `muxon_tenant`, `muxon_datacenter` and `muxon_compute_profile` find an ID by `name`.
+`muxon_datacenter` needs a system role.
+
+## Current limits of the server
+
+- A VM that was never built cannot be deleted. Remove it from the Terraform state with a `removed` block.
+- A deleted VPC or stack keeps its name, so it cannot be created again under the same name.
+- A tenant that ever had a VPC cannot be deleted.
+
+## Tests
+
+```bash
+go test ./...
+```
+
+The provider tests start a real Terraform. They are skipped unless `TF_ACC_TERRAFORM_PATH` names a
+`terraform` or `tofu` binary.
+
+The integration tests in [`test/`](test) run the CLI and the provider against a running Core. Use one you
+can throw away: they create tenants, datacenters and networks and do not remove all of them. No hypervisor
+is needed. Pull request checks do not run these tests.
+
+```bash
+export MUXON_ITS_ENDPOINT=http://localhost:8080
+export MUXON_ITS_TOKEN=...            # of a system administrator
+export MUXON_ITS_CLIENT_ID=...        # a service account
+export MUXON_ITS_CLIENT_SECRET=...
+export MUXON_ITS_TOKEN_URL=http://keycloak:8085/realms/muxon-dev/protocol/openid-connect/token
+export TF_ACC_TERRAFORM_PATH="$(command -v terraform)"
+make integration-test
+```

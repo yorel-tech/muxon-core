@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.VpcEntity;
 import com.yorel.muxon.db.repository.RouteTableEntryRepository;
 import com.yorel.muxon.db.repository.RouteTableRepository;
 import com.yorel.muxon.db.repository.VpcRepository;
+import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
@@ -38,6 +39,8 @@ public class RouteTablesService {
   @Autowired private RouteTableEntryRepository routeTableEntryRepository;
 
   @Autowired private VpcRepository vpcRepository;
+
+  @Autowired private VpnTunnelRepository vpnTunnelRepository;
 
   @Autowired(required = false)
   private EdgeReconcileTriggers edgeReconcileTriggers;
@@ -67,6 +70,15 @@ public class RouteTablesService {
         .orElseThrow(() -> new EntityNotFoundException("Route table not found: " + routeTableId));
   }
 
+  /** The route table, if it belongs to this VPC and the VPC to this tenant. */
+  public RouteTableEntity getInVpc(UUID tenantId, UUID vpcId, UUID routeTableId) {
+    return routeTableRepository
+        .findById(routeTableId)
+        .filter(table -> table.getVpc().getId().equals(vpcId))
+        .filter(table -> vpcRepository.existsByIdAndTenantId(vpcId, tenantId))
+        .orElseThrow(() -> new EntityNotFoundException("Route table not found: " + routeTableId));
+  }
+
   @Transactional
   public void delete(UUID routeTableId) {
     RouteTableEntity entity = getById(routeTableId);
@@ -87,6 +99,7 @@ public class RouteTablesService {
   public RouteTableEntryEntity addEntry(
       UUID routeTableId, String destinationCidr, RouteTargetType targetType, UUID targetId) {
     RouteTableEntity rt = getById(routeTableId);
+    requireNoTunnel(rt, destinationCidr);
     RouteTableEntryEntity entry = new RouteTableEntryEntity();
     entry.setRouteTable(rt);
     entry.setDestinationCidr(destinationCidr);
@@ -100,18 +113,26 @@ public class RouteTablesService {
   }
 
   @Transactional
-  public void deleteEntry(UUID entryId) {
+  public void deleteEntry(UUID routeTableId, UUID entryId) {
     RouteTableEntryEntity entry =
         routeTableEntryRepository
             .findById(entryId)
+            .filter(found -> found.getRouteTable().getId().equals(routeTableId))
             .orElseThrow(
                 () -> new EntityNotFoundException("Route table entry not found: " + entryId));
-    UUID vpcId =
-        entry.getRouteTable() != null && entry.getRouteTable().getVpc() != null
-            ? entry.getRouteTable().getVpc().getId()
-            : null;
+    UUID vpcId = entry.getRouteTable().getVpc().getId();
     routeTableEntryRepository.deleteById(entryId);
     reconcile(vpcId);
+  }
+
+  /** A VPN tunnel brings its own routes, and a destination can have only one target. */
+  private void requireNoTunnel(RouteTableEntity table, String destinationCidr) {
+    if (table.getVpc() != null
+        && vpnTunnelRepository.findByVpcId(table.getVpc().getId()).stream()
+            .anyMatch(tunnel -> tunnel.getRemoteCidrs().contains(destinationCidr))) {
+      throw new IllegalStateException(
+          "CONFLICT: " + destinationCidr + " is a remote network of the VPN tunnel of this VPC");
+    }
   }
 
   private void reconcile(UUID vpcId) {

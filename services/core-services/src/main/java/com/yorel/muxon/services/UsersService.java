@@ -91,6 +91,8 @@ public class UsersService {
 
   @Autowired private RoleBindingAudit roleBindingAudit;
 
+  @Autowired private RoleAssignmentPolicy roleAssignmentPolicy;
+
   /** List system users. Returns users who have system-level role bindings. */
   public UserList listSystemUsers(Integer page, Integer perPage, String query) {
     Pageable pageable = PageRequest.of(page - 1, perPage, Sort.by("username").ascending());
@@ -287,6 +289,9 @@ public class UsersService {
             .orElseThrow(
                 () -> new RuntimeException("No system role binding found for user: " + userId));
 
+    roleAssignmentPolicy.requireAssignable(
+        request.getRoleName(), RoleScopeType.SYSTEM, systemBinding.getScopeId());
+
     String previousRole = systemBinding.getRoleName();
     Instant previousExpiry = systemBinding.getExpiresAt();
     systemBinding.setRoleName(request.getRoleName());
@@ -332,6 +337,8 @@ public class UsersService {
                 requireExpiryForOwnTenantRole(
                     user.getExternalId(), RoleScopeType.TENANT, expiresAt));
 
+    roleAssignmentPolicy.requireAssignable(request.getRoleName(), RoleScopeType.TENANT, tenantId);
+
     String previousRole = tenantBinding.getRoleName();
     Instant previousExpiry = tenantBinding.getExpiresAt();
     tenantBinding.setRoleName(request.getRoleName());
@@ -354,6 +361,7 @@ public class UsersService {
       RoleBindingSubjectType subjectType =
           RoleBindingSubjectType.valueOf(item.getSubjectType().name());
       RoleScopeType scopeType = RoleScopeType.valueOf(item.getScopeType().name());
+      roleAssignmentPolicy.requireAssignable(item.getRoleName(), scopeType, item.getScopeId());
       // Callers name a user by the identity provider's ID, and a service account by that ID or its
       // client ID. Bindings are stored against the idp_users row, which is what the
       // user_role_bindings view joins on.

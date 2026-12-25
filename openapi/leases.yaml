@@ -1,0 +1,162 @@
+openapi: 3.0.3
+info:
+  title: Leases API
+  version: 2026-12-25
+
+components:
+  schemas:
+    LeaseInfo:
+      type: object
+      required: [expiresAt, expired, source, renewals]
+      properties:
+        expiresAt:
+          type: string
+          format: date-time
+        expired:
+          type: boolean
+          description: Whether the date has passed. An expired VM is stopped and cannot be started.
+        source:
+          type: string
+          enum: [VM, STACK]
+          description: Whether the date is the VM's own or that of its stack.
+        renewals:
+          type: integer
+          description: How often the date was moved later.
+        deletesAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it is deleted. Null when it is kept, which is always so in Core.
+
+    LeaseRequest:
+      type: object
+      required: [expiresAt]
+      properties:
+        expiresAt:
+          type: string
+          format: date-time
+
+paths:
+  /tenants/{tenantId}/vms/{vmId}/lease:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - name: vmId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Leases]
+      summary: Set or renew the expiry date of a VM
+      operationId: setVmLease
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeaseRequest'
+      responses:
+        '200':
+          description: The new expiry date
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaseInfo'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+        '422':
+          description: The date is in the past, or the tenant's lease rules do not allow it.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+    delete:
+      tags: [Leases]
+      summary: Remove the expiry date of a VM
+      operationId: removeVmLease
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: The VM no longer expires
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+        '422':
+          description: The tenant's lease rules require an expiry date.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/lease:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+      - $ref: './stacks.yaml#/components/parameters/stackId'
+    put:
+      tags: [Leases]
+      summary: Set or renew the expiry date of a stack
+      operationId: setStackLease
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LeaseRequest'
+      responses:
+        '200':
+          description: The new expiry date
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaseInfo'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+        '422':
+          description: The date is in the past, or the tenant's lease rules do not allow it.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+    delete:
+      tags: [Leases]
+      summary: Remove the expiry date of a stack
+      operationId: removeStackLease
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: The stack no longer expires
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+        '422':
+          description: The tenant's lease rules require an expiry date.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'

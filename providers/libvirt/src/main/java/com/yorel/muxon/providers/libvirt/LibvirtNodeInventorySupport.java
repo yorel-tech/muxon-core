@@ -28,7 +28,7 @@ import org.libvirt.NodeInfo;
  */
 public final class LibvirtNodeInventorySupport {
 
-  public record Hardware(int cpuTotal, int memMb) {}
+  public record Hardware(int cpuTotal, int cpuSockets, int memMb) {}
 
   private LibvirtNodeInventorySupport() {}
 
@@ -50,6 +50,11 @@ public final class LibvirtNodeInventorySupport {
     return String.format(Locale.ROOT, "qemu+ssh://%s@%s/system", user, host);
   }
 
+  /** Physical sockets of the host. Libvirt reports the sockets of one NUMA node. */
+  static int sockets(NodeInfo info) {
+    return Math.max(0, info.sockets) * Math.max(1, info.nodes);
+  }
+
   /**
    * @return empty if libvirt is unreachable or node info cannot be read
    */
@@ -62,7 +67,7 @@ public final class LibvirtNodeInventorySupport {
       int cpus = ni.maxCpus() > 0 ? ni.maxCpus() : ni.cpus;
       long memMbLong = ni.memory > 0 ? ni.memory / 1024L : 0L;
       int memMb = memMbLong > 0 ? (int) Math.min(Integer.MAX_VALUE, memMbLong) : 0;
-      return Optional.of(new Hardware(Math.max(0, cpus), memMb));
+      return Optional.of(new Hardware(Math.max(0, cpus), sockets(ni), memMb));
     } catch (Exception e) {
       return Optional.empty();
     } finally {

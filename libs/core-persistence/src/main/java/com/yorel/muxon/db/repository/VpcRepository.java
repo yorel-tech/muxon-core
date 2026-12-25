@@ -31,5 +31,7 @@ public interface VpcRepository extends JpaRepository<VpcEntity, UUID> {
 
   boolean existsByTenantIdAndName(UUID tenantId, String name);
 
+  boolean existsByIdAndTenantId(UUID id, UUID tenantId);
+
   long countByTenantId(UUID tenantId);
 }

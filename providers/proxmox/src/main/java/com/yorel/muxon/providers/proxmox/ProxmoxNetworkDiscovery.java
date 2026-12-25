@@ -99,6 +99,37 @@ public final class ProxmoxNetworkDiscovery {
     return List.copyOf(vnets);
   }
 
+  /** One VNet of a zone as a node reports it; {@code status} is {@code available} when it works. */
+  public record NodeVnet(String vnet, String status, String message) {
+
+    public boolean available() {
+      return "available".equals(status);
+    }
+  }
+
+  /** Returns the applied VNets of a zone on one node ({@code .../sdn/zones/{zone}/content}). */
+  public List<NodeVnet> listNodeVnets(String node, String zone) {
+    requireNode(node);
+    JsonNode data =
+        client.get(
+            "/nodes/"
+                + ProxmoxApiClient.encodeSegment(node)
+                + "/sdn/zones/"
+                + ProxmoxApiClient.encodeSegment(zone)
+                + "/content");
+    List<NodeVnet> vnets = new ArrayList<>();
+    if (data.isArray()) {
+      data.forEach(
+          row ->
+              vnets.add(
+                  new NodeVnet(
+                      row.path("vnet").asText(null),
+                      row.path("status").asText(null),
+                      row.path("statusmsg").asText(null))));
+    }
+    return List.copyOf(vnets);
+  }
+
   /**
    * Returns configured SDN zones mapped to their normalized lowercase type ({@code evpn}, {@code
    * vxlan}, {@code vlan}, ...). Rows without a zone name are skipped.
@@ -122,12 +153,12 @@ public final class ProxmoxNetworkDiscovery {
   /**
    * Reads the datacenter firewall flag ({@code GET /cluster/firewall/options}).
    *
-   * @return true/false from the {@code enable} field, or null when the field is absent
+   * <p>Proxmox leaves {@code enable} out until the firewall has been switched on once.
    */
   public Boolean clusterFirewallEnabled() {
     JsonNode data = client.get("/cluster/firewall/options");
     if (!data.hasNonNull("enable")) {
-      return null;
+      return false;
     }
     JsonNode enable = data.path("enable");
     if (enable.isBoolean()) {

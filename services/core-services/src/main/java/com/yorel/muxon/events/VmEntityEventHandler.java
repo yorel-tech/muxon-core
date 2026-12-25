@@ -17,25 +17,36 @@ package com.yorel.muxon.events;
 
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.model.VmSnapshotEntity;
+import com.yorel.muxon.db.model.VmSnapshotStatus;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
+import com.yorel.muxon.services.VmDevices;
+import com.yorel.muxon.services.VmSpecs;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Handles entity events for VM entities. Updates the {@code vm} table based on events published by
@@ -53,7 +64,11 @@ public class VmEntityEventHandler {
 
   @Autowired private ContentItemRepository contentItemRepository;
 
+  @Autowired private VmSnapshotRepository snapshotRepository;
+
   @Autowired private ObjectMapper objectMapper;
+
+  @Autowired private ApplicationEventPublisher eventPublisher;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -76,7 +91,6 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
-            reconcileKnownAddress(vm);
           }
           log.info("VM {} created: external_id={}", event.entityId(), extId);
         });
@@ -134,6 +148,9 @@ public class VmEntityEventHandler {
         vm -> {
           vm.setStatus(VmStatus.DELETED);
           vm.setPowerState(VmPowerState.UNKNOWN);
+          vm.setReservedSpec(null);
+          // The hypervisor deletes a VM's snapshots with it.
+          snapshotRepository.deleteAllByVmId(vm.getId());
           log.info("VM {} deleted", event.entityId());
         });
   }
@@ -177,7 +194,6 @@ public class VmEntityEventHandler {
           Object ips = event.payload().get("ip_addresses");
           if (ips instanceof List<?> list) {
             vm.setIpAddresses(list.stream().map(Object::toString).toList());
-            reconcileKnownAddress(vm);
           }
           log.info("VM {} migrated to node {}", event.entityId(), nodeId);
         });
@@ -221,6 +237,153 @@ public class VmEntityEventHandler {
         });
   }
 
+  /** Records what a resize applied, which after a failure can be only part of it. */
+  @Transactional
+  public void onResized(EntityEventMessage event) {
+    Map<String, Object> payload = event.payload();
+    Map<Integer, Long> disks = new LinkedHashMap<>();
+    if (payload.get("disk_sizes_mb") instanceof Map<?, ?> sizes) {
+      sizes.forEach(
+          (slot, size) ->
+              disks.put(Integer.parseInt(slot.toString()), Long.parseLong(size.toString())));
+    }
+    updateVm(
+        event.entityId(),
+        vm -> {
+          ObjectNode spec = (ObjectNode) objectMapper.readTree(vm.getSpec());
+          VmSpecs.applyResize(
+              spec, intValue(payload.get("cpus")), intValue(payload.get("memory_mb")), disks);
+          vm.setSpec(objectMapper.writeValueAsString(spec));
+          vm.setReservedSpec(null);
+          log.info("VM {} resized", event.entityId());
+        });
+  }
+
+  @Transactional
+  public void onSnapshotCreated(EntityEventMessage event) {
+    snapshotRepository
+        .findById(snapshotId(event))
+        .ifPresent(
+            snapshot -> {
+              snapshot.setComplete(true);
+              snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
+              snapshotRepository.save(snapshot);
+            });
+  }
+
+  @Transactional
+  public void onSnapshotCreateFailed(EntityEventMessage event) {
+    setSnapshotStatus(event, VmSnapshotStatus.ERROR);
+  }
+
+  @Transactional
+  public void onSnapshotDeleted(EntityEventMessage event) {
+    snapshotRepository.findById(snapshotId(event)).ifPresent(snapshotRepository::delete);
+  }
+
+  @Transactional
+  public void onSnapshotDeleteFailed(EntityEventMessage event) {
+    snapshotRepository
+        .findById(snapshotId(event))
+        .ifPresent(
+            snapshot -> {
+              snapshot.setStatus(
+                  snapshot.isComplete() ? VmSnapshotStatus.AVAILABLE : VmSnapshotStatus.ERROR);
+              snapshotRepository.save(snapshot);
+            });
+  }
+
+  /** The VM is again what it was when the snapshot was taken. */
+  @Transactional
+  public void onSnapshotReverted(EntityEventMessage event) {
+    VmSnapshotEntity snapshot = snapshotRepository.findById(snapshotId(event)).orElse(null);
+    if (snapshot == null) {
+      log.warn("Snapshot of VM {} not found after a revert", event.entityId());
+      return;
+    }
+    boolean running = VmPowerState.ON.name().equals(event.payload().get("power_state"));
+    updateVm(
+        event.entityId(),
+        vm -> {
+          vm.setSpec(snapshot.getVmSpec());
+          vm.setReservedSpec(null);
+          vm.setAttachedIsoItemIds(
+              snapshot.getAttachedIsoItemIds() == null
+                  ? null
+                  : new ArrayList<>(snapshot.getAttachedIsoItemIds()));
+          vm.setInstall(snapshot.getInstall());
+          vm.setStatus(running ? VmStatus.ACTIVE : VmStatus.STOPPED);
+          vm.setPowerState(running ? VmPowerState.ON : VmPowerState.OFF);
+          if (running) {
+            vm.setStartedAt(Instant.now());
+          } else {
+            vm.setStoppedAt(Instant.now());
+          }
+          log.info("VM {} reverted to snapshot {}", event.entityId(), snapshot.getId());
+        });
+    snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
+    snapshotRepository.save(snapshot);
+  }
+
+  @Transactional
+  public void onSnapshotRevertFailed(EntityEventMessage event) {
+    updateVm(event.entityId(), vm -> vm.setReservedSpec(null));
+    setSnapshotStatus(event, VmSnapshotStatus.AVAILABLE);
+  }
+
+  private void setSnapshotStatus(EntityEventMessage event, VmSnapshotStatus status) {
+    snapshotRepository
+        .findById(snapshotId(event))
+        .ifPresent(
+            snapshot -> {
+              snapshot.setStatus(status);
+              snapshotRepository.save(snapshot);
+            });
+  }
+
+  private static UUID snapshotId(EntityEventMessage event) {
+    return UUID.fromString(event.payload().get("snapshot_id").toString());
+  }
+
+  private static Integer intValue(Object value) {
+    return value == null ? null : Integer.valueOf(value.toString());
+  }
+
+  @Transactional
+  public void onDeviceChanged(EntityEventMessage event) {
+    finishDeviceChange(event, true);
+  }
+
+  @Transactional
+  public void onDeviceChangeFailed(EntityEventMessage event) {
+    finishDeviceChange(event, false);
+  }
+
+  /** The VM's status is left alone: a failed hardware change leaves the VM as it was. */
+  private void finishDeviceChange(EntityEventMessage event, boolean succeeded) {
+    String kind = event.payload().get("device_kind").toString();
+    boolean adding = "add".equals(event.payload().get("action").toString());
+    int slot = Integer.parseInt(event.payload().get("slot").toString());
+    updateVm(
+        event.entityId(),
+        vm -> {
+          VmSpec spec = objectMapper.readValue(vm.getSpec(), VmSpec.class);
+          // The device stays when it was added, or could not be removed.
+          VmDevices.finish(spec, kind, slot, adding == succeeded);
+          vm.setSpec(objectMapper.writeValueAsString(spec));
+          if (VmDevices.NIC.equals(kind)) {
+            vm.setSubnetId(VmDevices.firstSubnet(spec));
+          }
+          log.info(
+              "VM {} {} {} in slot {}: {}",
+              event.entityId(),
+              adding ? "add" : "remove",
+              kind,
+              slot,
+              succeeded ? "done" : "failed");
+        });
+  }
+
   @Transactional
   public void onCustomizationUpdate(EntityEventMessage event) {
     updateVm(
@@ -243,7 +406,6 @@ public class VmEntityEventHandler {
             Object ips = event.payload().get("ip_addresses");
             if (ips instanceof List<?> list && !list.isEmpty()) {
               vm.setIpAddresses(list.stream().map(Object::toString).toList());
-              reconcileKnownAddress(vm);
             }
             Object hostname = event.payload().get("hostname");
             if (hostname != null) vm.setHostname(hostname.toString());
@@ -264,12 +426,20 @@ public class VmEntityEventHandler {
       log.warn("VM {} not found for entity event — skipping update", vmId);
       return;
     }
+    VmStatus status = vm.getStatus();
+    List<String> addresses = vm.getIpAddresses();
     updater.update(vm);
-    vm.setUpdatedAt(Instant.now());
+    Instant now = Instant.now();
+    vm.setUpdatedAt(now);
     vmRepository.save(vm);
+    // Floating IPs follow the VM address, and load balancers skip VMs that are not running.
+    if (vm.getStatus() != status || !Objects.equals(vm.getIpAddresses(), addresses)) {
+      reconcileEdge(vm);
+    }
+    eventPublisher.publishEvent(VmChangedEvent.of(vm, now));
   }
 
-  private void reconcileKnownAddress(VmEntity vm) {
+  private void reconcileEdge(VmEntity vm) {
     if (edgeReconcileTriggers == null || subnetRepository == null || vm.getSubnetId() == null) {
       return;
     }

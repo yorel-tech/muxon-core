@@ -66,11 +66,24 @@ public class SubnetRbacService {
   }
 
   @Transactional
-  public void delete(UUID rbacId) {
-    if (!rbacRepository.existsById(rbacId)) {
-      throw new EntityNotFoundException("RBAC binding not found: " + rbacId);
-    }
-    rbacRepository.deleteById(rbacId);
+  public void delete(UUID subnetId, UUID rbacId) {
+    SubnetRbacEntity binding =
+        rbacRepository
+            .findById(rbacId)
+            .filter(found -> found.getSubnet().getId().equals(subnetId))
+            .orElseThrow(() -> new EntityNotFoundException("RBAC binding not found: " + rbacId));
+    rbacRepository.delete(binding);
+  }
+
+  /**
+   * True if the stack may attach VMs to the subnet. A binding of the tenant covers all its stacks
+   * and VMs without a stack.
+   *
+   * @param stackId stack of the VM, or null
+   */
+  public boolean canAttach(UUID subnetId, UUID tenantId, UUID stackId) {
+    return hasPermission(subnetId, tenantId, "ATTACH")
+        || (stackId != null && hasPermission(subnetId, stackId, "ATTACH"));
   }
 
   public boolean hasPermission(UUID subnetId, UUID principalId, String permission) {
@@ -78,7 +91,8 @@ public class SubnetRbacService {
   }
 
   public List<SubnetEntity> getAuthorizedSubnets(UUID tenantId, UUID vpcId, UUID stackId) {
-    List<UUID> authorizedIds = rbacRepository.findAuthorizedSubnetIds(stackId, vpcId);
+    List<UUID> authorizedIds =
+        rbacRepository.findAuthorizedSubnetIds(List.of(stackId, tenantId), vpcId);
     return subnetRepository.findByVpcId(vpcId).stream()
         .filter(s -> authorizedIds.contains(s.getId()))
         .toList();

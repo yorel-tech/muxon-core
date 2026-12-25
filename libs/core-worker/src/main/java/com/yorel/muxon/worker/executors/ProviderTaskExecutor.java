@@ -32,6 +32,7 @@ import com.yorel.muxon.providers.ProviderSdkConnectionTestResult;
 import com.yorel.muxon.providers.libvirt.LibvirtNodeInventorySupport;
 import com.yorel.muxon.providers.libvirt.LibvirtProviderSdk;
 import com.yorel.muxon.providers.proxmox.ProxmoxNodeInventoryProvider;
+import com.yorel.muxon.providers.proxmox.ProxmoxNodeSockets;
 import com.yorel.muxon.providers.proxmox.ProxmoxProviderSdk;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProvider;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProviderRegistry;
@@ -502,6 +503,8 @@ public class ProviderTaskExecutor {
         inventory.discoverInventory(connectionInfo);
     List<ProxmoxNodeInventoryProvider.DiscoveredNode> discovered = snapshot.nodes();
     NodeClusterEntity cluster = resolveProxmoxInventoryCluster(entity, snapshot.clusterName());
+    ProxmoxNodeSockets sockets =
+        ProxmoxNodeSockets.connect(entity.getEndpoint(), entity.getCredentials());
     Set<String> seen = new HashSet<>();
     Instant now = Instant.now();
 
@@ -529,6 +532,10 @@ public class ProviderTaskExecutor {
         }
       }
       node.setStatus(mapProxmoxNodeStatus(dn.rawStatus()));
+      if (node.getStatus() == Node.StatusEnum.READY) {
+        // Keeps the last known count when the node does not answer.
+        sockets.read(dn.name()).ifPresent(node::setCpuSockets);
+      }
       node.setLastSeenAt(now);
       if (node.getMetadata() == null) {
         node.setMetadata(new HashMap<>());
@@ -650,6 +657,9 @@ public class ProviderTaskExecutor {
         if (hw.isPresent()) {
           if (hw.get().cpuTotal() > 0) {
             node.setCpuTotal(hw.get().cpuTotal());
+          }
+          if (hw.get().cpuSockets() > 0) {
+            node.setCpuSockets(hw.get().cpuSockets());
           }
           if (hw.get().memMb() > 0) {
             node.setMemMb(hw.get().memMb());

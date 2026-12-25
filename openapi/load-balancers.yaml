@@ -142,6 +142,7 @@ components:
         weight:
           type: integer
           minimum: 1
+          maximum: 1000
           default: 1
 
 paths:
@@ -334,3 +335,63 @@ paths:
           $ref: './commons.yaml#/components/responses/BadRequest'
         '403':
           $ref: './commons.yaml#/components/responses/Unauthorized'
+
+  /tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/listeners/{listenerId}:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - $ref: './vpcs.yaml#/components/parameters/vpcId'
+      - name: loadBalancerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: listenerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [LoadBalancers]
+      summary: Remove a listener
+      operationId: deleteLoadBalancerListener
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+
+  /tenants/{tenantId}/vpcs/{vpcId}/load-balancers/{loadBalancerId}/targets/{targetId}:
+    parameters:
+      - $ref: './commons.yaml#/components/parameters/tenantId'
+      - $ref: './vpcs.yaml#/components/parameters/vpcId'
+      - name: loadBalancerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: targetId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [LoadBalancers]
+      summary: Remove a target
+      operationId: deleteLoadBalancerTarget
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'

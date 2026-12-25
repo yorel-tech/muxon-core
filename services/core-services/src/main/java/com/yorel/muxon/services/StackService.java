@@ -17,10 +17,16 @@ package com.yorel.muxon.services;
 
 import com.yorel.muxon.db.model.StackEntity;
 import com.yorel.muxon.db.model.StackEntity.StackStatus;
+import com.yorel.muxon.db.model.SubnetRbacEntity.SubnetPrincipalType;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.repository.IpamPrefixDelegationRepository;
 import com.yorel.muxon.db.repository.StackRepository;
+import com.yorel.muxon.db.repository.SubnetRbacRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.leases.LeaseTarget;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,18 +41,28 @@ public class StackService {
 
   @Autowired private TenantDatacenterGrantRepository grantRepository;
 
+  @Autowired private LeaseService leaseService;
+
+  @Autowired private IpamPrefixDelegationRepository delegationRepository;
+
+  @Autowired private SubnetRbacRepository subnetRbacRepository;
+
   public List<StackEntity> listByGrant(UUID tenantId, UUID datacenterId) {
     TenantDatacenterGrantEntity grant = findGrant(tenantId, datacenterId);
     return stackRepository.findByTenantDatacenterGrantId(grant.getId());
   }
 
+  /**
+   * @param expiresAt the expiry date asked for, or null
+   */
   @Transactional
   public StackEntity create(
       UUID tenantId,
       UUID datacenterId,
       String name,
       String description,
-      Map<String, String> metadata) {
+      Map<String, String> metadata,
+      Instant expiresAt) {
     TenantDatacenterGrantEntity grant = findGrant(tenantId, datacenterId);
 
     if (stackRepository.existsByTenantDatacenterGrantIdAndName(grant.getId(), name)) {
@@ -54,13 +70,16 @@ public class StackService {
           "CONFLICT: Stack with name '" + name + "' already exists in this grant");
     }
 
+    Instant leaseEnd = leaseService.expiryOfNewStack(tenantId, expiresAt);
     StackEntity entity = new StackEntity();
     entity.setTenantDatacenterGrant(grant);
     entity.setName(name);
     entity.setDescription(description);
     entity.setMetadata(metadata);
     entity.setStatus(StackStatus.ACTIVE);
-    return stackRepository.save(entity);
+    StackEntity created = stackRepository.save(entity);
+    leaseService.created(LeaseTarget.stack(created.getId(), tenantId), leaseEnd);
+    return created;
   }
 
   public StackEntity getById(UUID stackId) {
@@ -69,6 +88,7 @@ public class StackService {
         .orElseThrow(() -> new EntityNotFoundException("Stack not found: " + stackId));
   }
 
+  @Transactional(readOnly = true)
   public StackEntity getByIdAndTenant(UUID stackId, UUID tenantId) {
     StackEntity stack = getById(stackId);
     if (!stack.getTenantDatacenterGrant().getTenant().getId().equals(tenantId)) {
@@ -87,6 +107,11 @@ public class StackService {
     return stackRepository.save(entity);
   }
 
+  public boolean hasActiveVms(UUID stackId) {
+    return stackRepository.hasActiveVms(stackId);
+  }
+
+  /** Removes a stack without VMs, so that its name can be used again. */
   @Transactional
   public void delete(UUID stackId) {
     StackEntity entity = getById(stackId);
@@ -94,8 +119,10 @@ public class StackService {
       throw new IllegalStateException(
           "CONFLICT: Stack has active VMs; delete or terminate them first");
     }
-    entity.setStatus(StackStatus.DELETING);
-    stackRepository.save(entity);
+    // Only deleted VMs are left. They keep their row and lose the reference to the stack.
+    delegationRepository.deleteAllByStackId(stackId);
+    subnetRbacRepository.deleteAllByPrincipal(SubnetPrincipalType.STACK, stackId);
+    stackRepository.delete(entity);
   }
 
   private TenantDatacenterGrantEntity findGrant(UUID tenantId, UUID datacenterId) {

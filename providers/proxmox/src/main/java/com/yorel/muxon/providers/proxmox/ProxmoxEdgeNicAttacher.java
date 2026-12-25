@@ -50,6 +50,34 @@ public final class ProxmoxEdgeNicAttacher {
     return plan;
   }
 
+  /** Attaches the NIC if needed and returns its MAC address, which the edge agent looks for. */
+  public String attachAndReadMac(
+      ProxmoxApiClient client, String node, String vmId, Request request) {
+    Plan plan = attach(client, node, vmId, request);
+    String mac = EdgeAttachmentPlanner.macOf(plan.device());
+    if (mac == null) {
+      JsonNode config = client.get("/nodes/" + node + "/qemu/" + vmId + "/config");
+      mac = EdgeAttachmentPlanner.macOf(config.path("net" + plan.netIndex()).asString(""));
+    }
+    if (mac == null) {
+      throw new IllegalStateException(
+          "edge VM " + vmId + " net" + plan.netIndex() + " has no MAC address");
+    }
+    return mac;
+  }
+
+  /** Removes what {@link #attach} added. A NIC that is already gone is not an error. */
+  public void detach(
+      ProxmoxApiClient client, String node, String vmId, String bridge, Integer vlan) {
+    String path = "/nodes/" + node + "/qemu/" + vmId + "/config";
+    Plan plan = EdgeAttachmentPlanner.planDetach(bridge, vlan, slots(client.get(path)));
+    if ("REMOVE".equals(plan.action())) {
+      client.putForm(path, Map.of("delete", "net" + plan.netIndex()));
+    } else if ("UPDATE".equals(plan.action())) {
+      client.putForm(path, Map.of("net" + plan.netIndex(), plan.device()));
+    }
+  }
+
   private static List<NicSlot> slots(JsonNode config) {
     List<NicSlot> slots = new ArrayList<>();
     if (config == null || !config.isObject()) {

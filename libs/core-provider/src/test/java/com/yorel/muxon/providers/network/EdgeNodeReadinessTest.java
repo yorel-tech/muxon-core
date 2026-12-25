@@ -52,6 +52,24 @@ class EdgeNodeReadinessTest {
   }
 
   @Test
+  void theNetworkOfTheUplinkMustBeANetworkWithTheRouter() {
+    assertTrue(withUplink("192.168.0.1", "192.168.0.0/24").ready());
+    assertTrue(withUplink("192.168.0.1", "192.168.0.7/24").ready());
+    for (String wrong : List.of("192.168.0.0", "0.0.0.0/0", "192.168.0.0/33", "lan")) {
+      assertTrue(
+          withUplink("192.168.0.1", wrong).errors().get(0).contains("must be an IPv4 network"));
+    }
+    assertTrue(withUplink("10.0.0.1", "192.168.0.0/24").errors().get(0).contains("must contain"));
+  }
+
+  private static EdgeNodeReadiness.Assessment withUplink(String router, String network) {
+    String uplink =
+        ",\"upstreamNextHop\":\"" + router + "\",\"upstreamOnLinkCidr\":\"" + network + "\"}";
+    return EdgeNodeReadiness.evaluate(
+        VALID.strip().replaceFirst("}$", uplink), (endpoint, identity) -> true);
+  }
+
+  @Test
   void reachableApplianceWithCompleteCapabilitiesIsReady() {
     EdgeNodeReadiness.Assessment assessment =
         EdgeNodeReadiness.evaluate(VALID, (endpoint, identity) -> "edge-trusted".equals(identity));

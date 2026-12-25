@@ -110,6 +110,9 @@ public enum Permission {
   STACK_EDIT(Actions.STACK_EDIT, "Edit stacks", Scope.TENANT),
   STACK_MANAGE(Actions.STACK_MANAGE, "Manage stacks (create/delete)", Scope.TENANT),
 
+  BLUEPRINT_READ(Actions.BLUEPRINT_READ, "Read blueprints", Scope.TENANT),
+  BLUEPRINT_MANAGE(Actions.BLUEPRINT_MANAGE, "Create, edit and delete blueprints", Scope.TENANT),
+
   VPC_READ(Actions.VPC_READ, "Read VPCs and subnets", Scope.TENANT),
   VPC_EDIT(Actions.VPC_EDIT, "Edit VPCs and subnets", Scope.TENANT),
   VPC_MANAGE(Actions.VPC_MANAGE, "Manage VPCs (create/delete)", Scope.TENANT),
@@ -132,7 +135,7 @@ public enum Permission {
   NETWORK_EDIT(
       Actions.NETWORK_EDIT,
       "Create, update and delete resources inside a VPC (subnets, routes, security groups,"
-          + " gateways, floating IPs, load balancers)",
+          + " gateways, floating IPs, load balancers, VPN tunnels)",
       Scope.TENANT),
   IPAM_MANAGE(Actions.IPAM_MANAGE, "Manage IPAM prefix delegations", Scope.TENANT),
   NETWORK_OPERATION_READ(
@@ -267,6 +270,8 @@ public enum Permission {
     public static final String STACK_READ = "stack:read";
     public static final String STACK_EDIT = "stack:edit";
     public static final String STACK_MANAGE = "stack:manage";
+    public static final String BLUEPRINT_READ = "blueprint:read";
+    public static final String BLUEPRINT_MANAGE = "blueprint:manage";
     public static final String VPC_READ = "vpc:read";
     public static final String VPC_EDIT = "vpc:edit";
     public static final String VPC_MANAGE = "vpc:manage";

@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.AuthenticationManagerResolver;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -46,16 +47,19 @@ public class SecurityConfig {
   private final JwtDecoderFactory jwtDecoderFactory;
   private final JwtUserPrincipalConverter jwtUserPrincipalConverter;
   private final ApplicationContext applicationContext;
+  private final ApiTokenAuthenticationProvider apiTokenAuthenticationProvider;
 
   public SecurityConfig(
       IdentityProviderService idpService,
       JwtDecoderFactory jwtDecoderFactory,
       JwtUserPrincipalConverter jwtUserPrincipalConverter,
-      ApplicationContext applicationContext) {
+      ApplicationContext applicationContext,
+      ApiTokenAuthenticationProvider apiTokenAuthenticationProvider) {
     this.idpService = idpService;
     this.jwtDecoderFactory = jwtDecoderFactory;
     this.jwtUserPrincipalConverter = jwtUserPrincipalConverter;
     this.applicationContext = applicationContext;
+    this.apiTokenAuthenticationProvider = apiTokenAuthenticationProvider;
   }
 
   @Bean
@@ -90,6 +94,9 @@ public class SecurityConfig {
   @Bean
   public AuthenticationManagerResolver<HttpServletRequest> authenticationManagerResolver() {
     return request -> {
+      if (isApiToken(request)) {
+        return apiTokenAuthenticationProvider::authenticate;
+      }
       // Use default provider from database
       Optional<IdentityProviderEntity> maybeProvider = idpService.getDefaultProvider();
 
@@ -117,5 +124,14 @@ public class SecurityConfig {
 
       return jwtAuthProvider::authenticate;
     };
+  }
+
+  /** API tokens are told from identity provider tokens by their prefix. */
+  static boolean isApiToken(HttpServletRequest request) {
+    String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+    String scheme = "Bearer ";
+    return header != null
+        && header.regionMatches(true, 0, scheme, 0, scheme.length())
+        && header.startsWith(ApiTokenSecrets.PREFIX, scheme.length());
   }
 }

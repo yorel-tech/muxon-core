@@ -20,16 +20,23 @@ import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmConsoleResponse;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
+import com.yorel.muxon.api.model.VmDiskAddRequest;
 import com.yorel.muxon.api.model.VmIsoAttachRequest;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
 import com.yorel.muxon.api.model.VmListResponse;
+import com.yorel.muxon.api.model.VmNicAddRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
 import com.yorel.muxon.api.model.VmPublishTemplateRequest;
 import com.yorel.muxon.api.model.VmPublishTemplateResponse;
+import com.yorel.muxon.api.model.VmResizeRequest;
+import com.yorel.muxon.api.model.VmSnapshotCreateRequest;
+import com.yorel.muxon.api.model.VmSnapshotListResponse;
 import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.api.model.VmUpdateRequest;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
+import com.yorel.muxon.services.VmDayTwoService;
+import com.yorel.muxon.services.VmHardwareService;
 import com.yorel.muxon.services.VmsService;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +47,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class VmsController implements VmManagementApi {
 
   @Autowired private VmsService vmsService;
+
+  @Autowired private VmHardwareService vmHardwareService;
+  @Autowired private VmDayTwoService dayTwo;
 
   @Override
   @RequiresPermission(Permission.Actions.VM_MANAGE)
@@ -177,5 +187,68 @@ public class VmsController implements VmManagementApi {
       UUID tenantId, UUID vmId, VmPublishTemplateRequest vmPublishTemplateRequest) {
     return ResponseEntity.accepted()
         .body(vmsService.publishVmAsTemplate(tenantId, vmId, vmPublishTemplateRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> addVmDisk(
+      UUID tenantId, UUID vmId, VmDiskAddRequest vmDiskAddRequest) {
+    return ResponseEntity.accepted()
+        .body(vmHardwareService.addDisk(tenantId, vmId, vmDiskAddRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> removeVmDisk(UUID tenantId, UUID vmId, Integer slot) {
+    return ResponseEntity.accepted().body(vmHardwareService.removeDisk(tenantId, vmId, slot));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> addVmNic(
+      UUID tenantId, UUID vmId, VmNicAddRequest vmNicAddRequest) {
+    return ResponseEntity.accepted()
+        .body(vmHardwareService.addNic(tenantId, vmId, vmNicAddRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> removeVmNic(UUID tenantId, UUID vmId, Integer slot) {
+    return ResponseEntity.accepted().body(vmHardwareService.removeNic(tenantId, vmId, slot));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> resizeVm(
+      UUID tenantId, UUID vmId, VmResizeRequest vmResizeRequest) {
+    return ResponseEntity.accepted().body(dayTwo.resize(tenantId, vmId, vmResizeRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_READ)
+  public ResponseEntity<VmSnapshotListResponse> listVmSnapshots(UUID tenantId, UUID vmId) {
+    return ResponseEntity.ok(dayTwo.listSnapshots(tenantId, vmId));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> createVmSnapshot(
+      UUID tenantId, UUID vmId, VmSnapshotCreateRequest vmSnapshotCreateRequest) {
+    return ResponseEntity.accepted()
+        .body(dayTwo.createSnapshot(tenantId, vmId, vmSnapshotCreateRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> deleteVmSnapshot(
+      UUID tenantId, UUID vmId, UUID snapshotId) {
+    return ResponseEntity.accepted().body(dayTwo.deleteSnapshot(tenantId, vmId, snapshotId));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> revertVmSnapshot(
+      UUID tenantId, UUID vmId, UUID snapshotId) {
+    return ResponseEntity.accepted().body(dayTwo.revertSnapshot(tenantId, vmId, snapshotId));
   }
 }

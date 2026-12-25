@@ -71,6 +71,22 @@ public final class EdgeNodeReadiness {
     if (endpoint != null && !validEndpoint(endpoint)) {
       errors.add("managementEndpoint must be host:port");
     }
+    EdgeNodeCapabilities uplink = EdgeNodeCapabilities.parse(capabilitiesJson);
+    if (!"ON_LINK".equals(uplink.advertisementMode())
+        && !"STATIC_ROUTE".equals(uplink.advertisementMode())) {
+      errors.add("advertisementMode must be ON_LINK or STATIC_ROUTE");
+    } else if ("STATIC_ROUTE".equals(uplink.advertisementMode())
+        && uplink.upstreamNextHop() == null) {
+      errors.add("STATIC_ROUTE requires upstreamNextHop");
+    }
+    String onLink = uplink.upstreamOnLinkCidr();
+    if (onLink != null && (!Ipv4.isCidr(onLink) || onLink.endsWith("/0"))) {
+      errors.add("upstreamOnLinkCidr must be an IPv4 network, for example 203.0.113.0/24");
+    } else if (onLink != null
+        && uplink.upstreamNextHop() != null
+        && !Ipv4.contains(onLink, uplink.upstreamNextHop())) {
+      errors.add("upstreamOnLinkCidr must contain upstreamNextHop");
+    }
     if (!errors.isEmpty()) {
       return new Assessment(false, errors);
     }

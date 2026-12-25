@@ -21,11 +21,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.providers.network.EdgeDesiredState;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** Generation gating: untrusted callers and stale generations do not touch nft or routes. */
 class EdgeAgentServiceTest {
@@ -37,7 +42,8 @@ class EdgeAgentServiceTest {
           new GenerationStore(),
           new NftablesApplicator(runner),
           new DataplaneApplicator(runner),
-          new IpvsApplicator(runner));
+          new EdgeLinks(runner),
+          new VpnApplicator(runner, null));
 
   @Test
   void untrustedIdentityIsRejectedBeforeAnyCommand() {
@@ -88,6 +94,55 @@ class EdgeAgentServiceTest {
     assertTrue(runner.scripts.stream().allMatch(script -> script.contains("inet muxon")));
   }
 
+  @Test
+  void restartReinstallsSavedStateAndKeepsTheGeneration(@TempDir Path directory)
+      throws IOException {
+    Path file = directory.resolve("generations.json");
+    agent(file, runner).apply("edge-trusted", state(4));
+    // The file can hold pre-shared keys.
+    assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)));
+    RecordingRunner afterRestart = new RecordingRunner();
+    EdgeAgentService restarted = agent(file, afterRestart);
+    restarted.restore();
+    assertEquals(4L, restarted.observe("edge-trusted", vpc()));
+    assertTrue(afterRestart.calls.stream().anyMatch(argv -> argv.contains("vrf")));
+    assertTrue(afterRestart.scripts.stream().anyMatch(script -> script.contains("10.20.0.0/24")));
+  }
+
+  @Test
+  void anEmptyStateRemovesWhatTheVpcHad() {
+    service.apply("edge-trusted", state(1));
+    runner.calls.clear();
+    service.apply(
+        "edge-trusted",
+        new EdgeDesiredState(
+                vpc(),
+                state(1).edgeNodeId(),
+                2,
+                null,
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of())
+            .withDigest());
+    assertTrue(
+        runner.calls.contains(List.of("ip", "link", "del", EdgeNames.vrf(vpc()))),
+        runner.calls.toString());
+    assertFalse(runner.scripts.getLast().contains("10.20.0.0/24"));
+  }
+
+  private static EdgeAgentService agent(Path file, RecordingRunner runner) {
+    return new EdgeAgentService(
+        new EdgeIdentityGate(Set.of("edge-trusted")),
+        new GenerationStore(file),
+        new NftablesApplicator(runner),
+        new DataplaneApplicator(runner),
+        new EdgeLinks(runner),
+        new VpnApplicator(runner, null));
+  }
+
   private static EdgeDesiredState state(long generation) {
     UUID subnet = UUID.fromString("33333333-3333-3333-3333-333333333333");
     return new EdgeDesiredState(
@@ -127,5 +182,28 @@ class EdgeAgentServiceTest {
       }
       return new Result(0, "", "");
     }
+  }
+
+  @Test
+  void anAddressThatIsNotIpv4NeverReachesTheFirewall() {
+    EdgeDesiredState base = state(1);
+    EdgeDesiredState forged =
+        new EdgeDesiredState(
+            base.vpcId(),
+            base.edgeNodeId(),
+            1,
+            null,
+            base.subnets(),
+            base.routes(),
+            List.of(
+                new EdgeDesiredState.EdgeFloatingIp(
+                    UUID.randomUUID(), "203.0.113.5", "10.20.0.5; flush ruleset", null)),
+            List.of(),
+            List.of(),
+            List.of());
+    EdgeAgentException error =
+        assertThrows(EdgeAgentException.class, () -> service.apply("edge-trusted", forged));
+    assertEquals(EdgeAgentException.Reason.INVALID, error.reason());
+    assertTrue(runner.calls.isEmpty());
   }
 }
