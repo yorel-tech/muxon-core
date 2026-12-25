@@ -46,6 +46,7 @@ final class StackResourceModels {
     model.setMetadata(entity.getMetadata());
     model.setTenantDatacenterGrantId(entity.getTenantDatacenterGrant().getId());
     model.setStatus(StackStatus.fromValue(entity.getStatus().name()));
+    model.setBlueprintId(entity.getBlueprintId());
     model.setCreatedAt(time(entity.getCreatedAt()));
     model.setUpdatedAt(time(entity.getUpdatedAt()));
     return model;
