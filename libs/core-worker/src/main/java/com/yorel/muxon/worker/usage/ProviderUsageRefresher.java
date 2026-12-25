@@ -23,6 +23,7 @@ import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.providers.libvirt.LibvirtUsageReader;
+import com.yorel.muxon.providers.proxmox.ProxmoxNodeSockets;
 import com.yorel.muxon.providers.proxmox.ProxmoxUsageReader;
 import com.yorel.muxon.providers.usage.NodeUsage;
 import jakarta.annotation.PreDestroy;
@@ -132,11 +133,20 @@ public class ProviderUsageRefresher {
     Map<String, NodeUsage> byName =
         ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getCredentials()).read();
     Map<UUID, NodeUsage> usage = new HashMap<>();
+    ProxmoxNodeSockets sockets = null;
     for (NodeEntity node : nodes) {
       NodeUsage reading = byName.get(node.getExternalId());
-      if (reading != null) {
-        usage.put(node.getId(), reading);
+      if (reading == null) {
+        continue;
       }
+      // One more request per node, so only until the count is known. Inventory sync renews it.
+      if (reading.online() && node.getCpuSockets() == null) {
+        if (sockets == null) {
+          sockets = ProxmoxNodeSockets.connect(provider.getEndpoint(), provider.getCredentials());
+        }
+        reading = reading.withCpuSockets(sockets.read(node.getExternalId()).orElse(0));
+      }
+      usage.put(node.getId(), reading);
     }
     return usage;
   }
@@ -190,6 +200,9 @@ public class ProviderUsageRefresher {
       }
       if (reading.online()) {
         node.setLastSeenAt(measuredAt);
+        if (reading.cpuSockets() > 0) {
+          node.setCpuSockets(reading.cpuSockets());
+        }
       }
       if (node.getStatus() != Node.StatusEnum.MAINTENANCE) {
         node.setStatus(reading.online() ? Node.StatusEnum.READY : Node.StatusEnum.DOWN);

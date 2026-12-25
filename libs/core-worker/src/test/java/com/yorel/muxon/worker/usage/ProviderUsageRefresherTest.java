@@ -64,6 +64,7 @@ class ProviderUsageRefresherTest {
   private HttpServer pve;
   private int responseStatus = 200;
   private String responseBody;
+  private volatile int socketRequests;
 
   @BeforeEach
   void setUp() throws Exception {
@@ -73,6 +74,15 @@ class ProviderUsageRefresherTest {
         exchange -> {
           byte[] body = responseBody.getBytes(StandardCharsets.UTF_8);
           exchange.sendResponseHeaders(responseStatus, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    pve.createContext(
+        "/api2/json/nodes/pve1/status",
+        exchange -> {
+          socketRequests++;
+          byte[] body = "{\"data\":{\"cpuinfo\":{\"sockets\":2}}}".getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, body.length);
           exchange.getResponseBody().write(body);
           exchange.close();
         });
@@ -140,6 +150,27 @@ class ProviderUsageRefresherTest {
     assertEquals(48, total.getStorage().getTotalGb());
     assertEquals(36, total.getStorage().getAvailableGb());
     assertNotNull(total.getMeasuredAt());
+  }
+
+  @Test
+  void asksForTheSocketsOfANodeUntilTheyAreKnown() {
+    NodeEntity known = node("pve1", Node.StatusEnum.READY);
+    NodeEntity silent = node("pve2", Node.StatusEnum.READY);
+    when(nodes.findByProviderId(provider.getId())).thenReturn(List.of(known, silent));
+    responseBody =
+        """
+        {"data":[{"type":"node","node":"pve1","status":"online","maxcpu":8},
+                 {"type":"node","node":"pve2","status":"online","maxcpu":8}]}
+        """;
+
+    refresher.refresh(provider);
+    refresher.refresh(provider);
+
+    assertEquals(2, known.getCpuSockets());
+    assertEquals(1, socketRequests);
+    // Its status cannot be read, which must not fail the refresh.
+    assertNull(silent.getCpuSockets());
+    assertEquals(Node.StatusEnum.READY, silent.getStatus());
   }
 
   @Test
