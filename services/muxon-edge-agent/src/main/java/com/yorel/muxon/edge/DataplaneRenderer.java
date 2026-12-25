@@ -103,6 +103,11 @@ public final class DataplaneRenderer {
       commands.add(cmd(OnFailure.REQUIRE, "ip", "link", "set", pub, "up"));
       commands.add(sysctl(pub, "forwarding"));
       commands.add(sysctl(pub, "src_valid_mark"));
+      // By default Linux answers ARP for an address on any card. With the management card on the
+      // same network, traffic for a public address could arrive there and miss the uplink rules.
+      // The kernel uses the higher of the "all" and the card's value, so this covers every card.
+      commands.add(sysctl("all", "arp_ignore", 1));
+      commands.add(sysctl("all", "arp_announce", 2));
       commands.add(
           cmd(
               OnFailure.IGNORE_EXISTS,
@@ -222,7 +227,11 @@ public final class DataplaneRenderer {
   }
 
   private static DataplaneCommand sysctl(String dev, String key) {
-    return cmd(OnFailure.REQUIRE, "sysctl", "-w", "net.ipv4.conf." + dev + "." + key + "=1");
+    return sysctl(dev, key, 1);
+  }
+
+  private static DataplaneCommand sysctl(String dev, String key, int value) {
+    return cmd(OnFailure.REQUIRE, "sysctl", "-w", "net.ipv4.conf." + dev + "." + key + "=" + value);
   }
 
   private static int prefix(String cidr) {

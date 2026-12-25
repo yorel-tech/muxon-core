@@ -187,6 +187,75 @@ class EdgeNorthSouthTest {
     return bash.toString();
   }
 
+  /** The management card is on the same network as the uplink, as on a small site. */
+  @Test
+  void onlyTheUplinkAnswersForPublicAddresses() throws Exception {
+    assumeTrue(
+        commandExists("ip")
+            && commandExists("nsenter")
+            && commandExists("python3")
+            && userNamespacesAllowed());
+    Path ask = temp.resolve("arp.py");
+    Files.writeString(
+        ask,
+        """
+        import socket, sys, time
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0806))
+        s.bind(("br0", 0))
+        s.settimeout(0.2)
+        mac = s.getsockname()[4]
+        s.send(b"\\xff" * 6 + mac + bytes.fromhex("08060001080006040001") + mac
+               + socket.inet_aton("203.0.113.2") + bytes(6) + socket.inet_aton(sys.argv[1]))
+        answers = set()
+        end = time.time() + 1
+        while time.time() < end:
+            try:
+                frame = s.recv(100)
+            except OSError:
+                continue
+            if frame[20:22] == b"\\x00\\x02":
+                answers.add(frame[22:28].hex(":"))
+        print(" ".join(sorted(answers)))
+        """);
+    // The commands for the uplink only, because not every kernel has VRF devices.
+    List<DataplaneCommand> uplink =
+        DataplaneRenderer.render(vpcA(true)).stream()
+            .filter(
+                c ->
+                    c.argv().contains("muxonpub") && !c.argv().contains("route")
+                        || c.argv().getLast().startsWith("net.ipv4.conf.all."))
+            .toList();
+    StringBuilder bash = new StringBuilder();
+    bash.append("set -eu\ntrap 'kill $(jobs -p) 2>/dev/null || true' EXIT\nASK=").append(ask);
+    bash.append(
+        """
+
+        unshare --net sleep 60 & LAN=$!; sleep 0.3
+        lan() { nsenter -t $LAN -n "$@"; }
+        lan ip link add br0 type bridge
+        lan ip addr add 203.0.113.2/24 dev br0
+        lan ip link set br0 up
+        for card in eth0 muxonpub; do
+          ip link add $card type veth peer name to-$card
+          ip link set to-$card netns $LAN
+          lan ip link set to-$card master br0
+          lan ip link set to-$card up
+          ip link set $card up
+        done
+        ip addr add 203.0.113.1/24 dev eth0
+        mac() { ip -o link show $1 | sed 's/.*ether \\([0-9a-f:]*\\).*/\\1/'; }
+        """);
+    append(bash, uplink);
+    bash.append(
+        """
+        sleep 1
+        [ "$(lan python3 $ASK 203.0.113.10)" = "$(mac muxonpub)" ]
+        [ "$(lan python3 $ASK 203.0.113.20)" = "$(mac muxonpub)" ]
+        [ "$(lan python3 $ASK 203.0.113.1)" = "$(mac eth0)" ]
+        """);
+    assertEquals(0, unshare(bash.toString()));
+  }
+
   @Test
   void staticRouteUsesUpstreamNextHop() throws Exception {
     assumeTrue(vrfAllowed());

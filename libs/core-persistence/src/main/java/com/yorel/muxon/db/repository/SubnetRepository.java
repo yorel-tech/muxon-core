@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.SubnetEntity;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -29,6 +30,13 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
   List<SubnetEntity> findByVpcId(UUID vpcId);
 
   List<SubnetEntity> findByVpcIdAndDatacenterId(UUID vpcId, UUID datacenterId);
+
+  /** The subnet with its fabric network, cluster, nodes and provider, usable after the query. */
+  @Query(
+      "SELECT s FROM SubnetEntity s LEFT JOIN FETCH s.fabricNetwork f "
+          + "LEFT JOIN FETCH f.nodeCluster c LEFT JOIN FETCH c.nodes LEFT JOIN FETCH c.provider "
+          + "WHERE s.id = :subnetId")
+  Optional<SubnetEntity> findWithFabricById(@Param("subnetId") UUID subnetId);
 
   long countByVpcId(UUID vpcId);
 

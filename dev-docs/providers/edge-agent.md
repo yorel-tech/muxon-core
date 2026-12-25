@@ -126,6 +126,7 @@ Start:
 - Install the packages listed under [Install](#install). The systemd unit loads the kernel modules `vrf` and `8021q`; for the container, load them on the host.
 - Rename the public uplink NIC to `muxonpub`, for example with a systemd `.link` file that matches its MAC address. All VPCs share this NIC.
 - Give the uplink an address only if the machine itself needs one. Muxon adds the public addresses.
+- The management card may be on the same network as the uplink. The agent sets `net.ipv4.conf.all.arp_ignore=1` and `net.ipv4.conf.all.arp_announce=2` as soon as a VPC uses the uplink, so each card answers only for its own addresses. These settings apply to the whole machine and stay when the last VPC is removed, so use a machine that does nothing else.
 - Do not name or configure the tenant NICs. The agent finds them by MAC address and names them.
 
 ## Connect the control plane
