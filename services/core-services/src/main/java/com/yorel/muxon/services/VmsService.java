@@ -87,6 +87,8 @@ import com.yorel.muxon.providers.VmConsoleType;
 import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
+import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.leases.LeaseTarget;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -186,6 +188,8 @@ public class VmsService {
 
   @Autowired private TransactionalGrantProviderResolver grantProviderResolver;
 
+  @Autowired private LeaseService leaseService;
+
   @PersistenceContext private EntityManager entityManager;
 
   /**
@@ -267,6 +271,11 @@ public class VmsService {
             : null;
     validatePlacement(tenantId, grant.getId(), request.getStackId(), nics);
     UUID subnetId = nics == null || nics.isEmpty() ? null : nics.get(0).getSubnetId();
+    Instant expiresAt =
+        leaseService.expiryOfNewVm(
+            tenantId,
+            request.getStackId(),
+            request.getExpiresAt() == null ? null : request.getExpiresAt().toInstant());
 
     // Create VM entity
     VmEntity vm = new VmEntity();
@@ -353,7 +362,9 @@ public class VmsService {
         createTx.execute(
             status -> {
               tenantQuotaService.checkVmFits(grant.getId(), requestedSpec);
-              return vmRepository.save(vm);
+              VmEntity created = vmRepository.save(vm);
+              leaseService.created(LeaseTarget.vm(created.getId(), tenantId), expiresAt);
+              return created;
             });
 
     // Dispatch VM creation workflow to orchestrator via gRPC
@@ -578,6 +589,7 @@ public class VmsService {
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.STOPPED) {
       throw new IllegalStateException("VM must be stopped to start");
     }
+    leaseService.requireNotExpired(vm);
     PowerOnVMRequest grpc =
         PowerOnVMRequest.newBuilder()
             .setVmId(vm.getId().toString())
@@ -615,6 +627,7 @@ public class VmsService {
 
   public VmOperationResponse restartVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    leaseService.requireNotExpired(vm);
     JobResponse job =
         vmWorkflowStub.restartVM(
             RestartVMRequest.newBuilder()
@@ -645,6 +658,7 @@ public class VmsService {
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.SUSPENDED) {
       throw new IllegalStateException("VM must be suspended to resume");
     }
+    leaseService.requireNotExpired(vm);
     JobResponse job =
         vmWorkflowStub.resumeVM(
             ResumeVMRequest.newBuilder()
@@ -1114,6 +1128,7 @@ public class VmsService {
     vm.setStatus(VmStatus.valueOf(entity.getStatus().name()));
     vm.setPowerState(VmPowerState.valueOf(entity.getPowerState().name()));
     vm.setTenantDatacenterGrantId(entity.getTenantDatacenterGrantId());
+    vm.setStackId(entity.getStackId());
     vm.setSpec(readSpec(entity));
     if (showsInfrastructure) {
       vm.setProviderId(entity.getProviderId());

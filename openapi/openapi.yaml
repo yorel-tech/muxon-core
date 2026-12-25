@@ -45,6 +45,8 @@ tags:
   description: Tenant settings management
 - name: VM Management
   description: VM lifecycle management operations under a tenant (`/tenants/{tenantId}/vms`)
+- name: Leases
+  description: Expiry dates of VMs and stacks
 - name: Users
   description: User management operations
 - name: StorageClasses
@@ -302,6 +304,12 @@ paths:
     $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings~1test'
   /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
     $ref: './monitoring.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1metrics'
+
+  # Leases
+  /api/v1/tenants/{tenantId}/vms/{vmId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1vms~1{vmId}~1lease'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1lease'
 
   # Providers
   /api/v1/providers:

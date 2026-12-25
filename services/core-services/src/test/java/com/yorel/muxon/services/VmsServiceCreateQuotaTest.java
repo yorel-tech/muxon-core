@@ -52,6 +52,7 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -124,6 +125,7 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "subnetRepository", subnets);
     ReflectionTestUtils.setField(service, "securityGroupRepository", securityGroups);
     ReflectionTestUtils.setField(service, "subnetRbacService", subnetRbac);
+    ReflectionTestUtils.setField(service, "leaseService", mock(LeaseService.class));
 
     grant.setId(grantId);
     DatacenterEntity datacenter = new DatacenterEntity();

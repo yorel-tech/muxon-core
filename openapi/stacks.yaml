@@ -29,6 +29,10 @@ components:
               format: uuid
             status:
               $ref: '#/components/schemas/StackStatus'
+            lease:
+              $ref: './leases.yaml#/components/schemas/LeaseInfo'
+              nullable: true
+              description: When the stack and its VMs expire. Null when they do not.
             createdAt:
               type: string
               format: date-time
@@ -51,6 +55,11 @@ components:
           type: object
           additionalProperties:
             type: string
+        expiresAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the stack expires and its VMs are stopped.
 
     StackUpdate:
       type: object
