@@ -279,6 +279,15 @@ public class RoleRegistry {
             "delete", false,
             "manageMembers", false));
 
+    // Actions of the enterprise edition; OSS returns false for these.
+    out.put(
+        "showback",
+        Map.of(
+            "view", actions.contains("showback:read"),
+            "viewAll", actions.contains("showback:read_all"),
+            "viewPrices", actions.contains("price_list:read"),
+            "managePrices", actions.contains("price_list:manage")));
+
     out.put(
         "orchestration",
         Map.of(
