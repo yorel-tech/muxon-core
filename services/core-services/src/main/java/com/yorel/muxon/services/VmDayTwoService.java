@@ -158,6 +158,9 @@ public class VmDayTwoService {
         throw new IllegalArgumentException("Disks cannot be made smaller");
       }
       if (change.getSizeMb() > size) {
+        if (disk.path("fixed").asBoolean(false)) {
+          throw new IllegalStateException(VmDevices.FIXED_DISK);
+        }
         grown.put(change.getSlot(), change.getSizeMb().longValue());
       }
     }

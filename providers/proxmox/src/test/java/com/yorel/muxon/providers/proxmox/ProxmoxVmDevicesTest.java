@@ -52,6 +52,18 @@ class ProxmoxVmDevicesTest {
   }
 
   @Test
+  void addsADiskNextToABootDiskOnAnotherBus() {
+    pve.enqueueGet(VM + "/config", "{\"virtio0\":\"fast:d0,size=1G\",\"boot\":\"order=virtio0\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+
+    devices.addDisk("pve", 101, 1, 2048, null);
+
+    String body = pve.lastRequest("PUT", VM + "/config").body();
+    assertTrue(body.contains("scsi1=fast%3A2"), body);
+  }
+
+  @Test
   void doesNotOverwriteADiskInTheSlot() {
     pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
 

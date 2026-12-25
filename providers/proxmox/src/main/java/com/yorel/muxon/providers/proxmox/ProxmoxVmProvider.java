@@ -813,13 +813,18 @@ public class ProxmoxVmProvider implements VmProvider {
    * id when nothing usable is left.
    */
   static String proxmoxName(VmCreationRequest request) {
-    String requested = request.metadata() == null ? null : request.metadata().get("name");
+    return proxmoxName(
+        request.metadata() == null ? null : request.metadata().get("name"), request.vmId());
+  }
+
+  /** The name Proxmox shows for a VM that Muxon creates with this name and ID. */
+  public static String proxmoxName(String requested, UUID vmId) {
     String name =
         requested == null
             ? ""
             : requested.trim().replaceAll("[^A-Za-z0-9-]+", "-").replaceAll("-{2,}", "-");
     name = name.substring(0, Math.min(name.length(), 63)).replaceAll("^-+|-+$", "");
-    return name.isEmpty() ? "vm-" + request.vmId().toString().substring(0, 8) : name;
+    return name.isEmpty() ? "vm-" + vmId.toString().substring(0, 8) : name;
   }
 
   /** Size of a new empty disk when the VM's spec does not give one. */
