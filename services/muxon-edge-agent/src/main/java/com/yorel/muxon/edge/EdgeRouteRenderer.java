@@ -97,6 +97,10 @@ public final class EdgeRouteRenderer {
                   route.destinationCidr(),
                   List.of("dev", deviceForSubnet(state, route.targetRef())),
                   tableId));
+      case "ON_LINK" ->
+          List.of(
+              replace(
+                  route.destinationCidr(), List.of("dev", PUBLIC_IFACE, "scope", "link"), tableId));
       case "INTERNET_GATEWAY", "NAT_GATEWAY" -> List.of(uplink(state, route, tableId));
       case "INSTANCE" ->
           List.of(

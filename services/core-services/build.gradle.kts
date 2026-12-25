@@ -23,6 +23,7 @@ dependencies {
     annotationProcessor(libs.lombok)
     implementation(libs.jackson.annotations)
     implementation(libs.jackson.dataformat.toml)
+    implementation(libs.jackson.dataformat.yaml)
     implementation(libs.aws.s3)
     implementation(project(":libs:core-api"))
     implementation(project(":libs:core-auth"))

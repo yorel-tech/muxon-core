@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.db.model.SubnetEntity;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -30,6 +31,13 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
 
   List<SubnetEntity> findByVpcIdAndDatacenterId(UUID vpcId, UUID datacenterId);
 
+  /** The subnet with its fabric network, cluster, nodes and provider, usable after the query. */
+  @Query(
+      "SELECT s FROM SubnetEntity s LEFT JOIN FETCH s.fabricNetwork f "
+          + "LEFT JOIN FETCH f.nodeCluster c LEFT JOIN FETCH c.nodes LEFT JOIN FETCH c.provider "
+          + "WHERE s.id = :subnetId")
+  Optional<SubnetEntity> findWithFabricById(@Param("subnetId") UUID subnetId);
+
   long countByVpcId(UUID vpcId);
 
   boolean existsByDatacenterId(UUID datacenterId);
@@ -40,6 +48,14 @@ public interface SubnetRepository extends JpaRepository<SubnetEntity, UUID> {
           + "WHERE s.id = :subnetId AND g.id = :grantId "
           + "AND s.vpc.tenant.id = g.tenant.id AND s.datacenter.id = g.datacenter.id")
   boolean belongsToGrant(@Param("subnetId") UUID subnetId, @Param("grantId") UUID grantId);
+
+  /** Subnets in the VPCs of the grant's tenant and in the grant's datacenter, with their VPC. */
+  @Query(
+      "SELECT s FROM SubnetEntity s JOIN FETCH s.vpc v, TenantDatacenterGrantEntity g "
+          + "WHERE g.id = :grantId AND v.tenant.id = g.tenant.id "
+          + "AND s.datacenter.id = g.datacenter.id AND s.status <> :excluded")
+  List<SubnetEntity> findInGrantByStatusNot(
+      @Param("grantId") UUID grantId, @Param("excluded") SubnetEntity.SubnetStatus excluded);
 
   /**
    * Check for CIDR overlap within the same VPC (excluding a specific subnet by ID if updating).

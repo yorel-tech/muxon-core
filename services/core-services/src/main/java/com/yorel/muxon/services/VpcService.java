@@ -155,6 +155,11 @@ public class VpcService {
     return vpcRepository.save(entity);
   }
 
+  /**
+   * Removes a VPC without subnets, so that its name can be used again and it no longer counts
+   * against the tenant's limit. The database removes its route tables, security groups and gateway
+   * with it.
+   */
   @Transactional
   public void delete(UUID vpcId) {
     VpcEntity entity = getById(vpcId);
@@ -166,8 +171,7 @@ public class VpcService {
     if (vpnTunnelRepository.existsByVpcId(vpcId)) {
       throw new IllegalStateException("CONFLICT: VPC has a VPN tunnel; delete it first");
     }
-    entity.setStatus(VpcStatus.DELETING);
-    vpcRepository.save(entity);
+    vpcRepository.delete(entity);
   }
 
   private boolean isPrivateCidr(String cidr) {

@@ -8,7 +8,10 @@ repositories {
 
 dependencies {
     testImplementation(project(":libs:core-api"))
+    testImplementation(project(":libs:core-commons"))
     testImplementation(project(":libs:core-persistence"))
+    testImplementation(project(":libs:core-proto"))
+    testImplementation(project(":libs:core-worker"))
     testImplementation(project(":services:core-services"))
     testImplementation(project(":services:auth-api"))
     testImplementation(project(":providers:proxmox"))
@@ -29,8 +32,9 @@ dependencies {
 }
 
 tasks.test {
-    // Needs a Proxmox server; see proxmoxTest.
-    useJUnitPlatform { excludeTags("proxmox") }
+    // proxmox needs a Proxmox server, compose needs Docker with Compose, and scale takes long; each
+    // has its own task.
+    useJUnitPlatform { excludeTags("proxmox", "compose", "scale") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
 }
@@ -47,5 +51,34 @@ tasks.register<Test>("proxmoxTest") {
         excludeEngines("junit-platform-suite")
     }
     // The server is not an input Gradle knows about.
+    outputs.upToDateWhen { false }
+}
+
+// Creates many tenants and VMs on a simulated three-node Proxmox cluster; MUXON_SCALE_* set the size.
+tasks.register<Test>("scaleTest") {
+    description = "Runs the scale test."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("scale")
+        excludeEngines("junit-platform-suite")
+    }
+    environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+    testLogging.showStandardStreams = true
+    outputs.upToDateWhen { false }
+}
+
+// Backs up and restores a Compose install on the local Docker.
+tasks.register<Test>("composeTest") {
+    description = "Runs the backup and restore tests against Docker Compose."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("compose")
+        excludeEngines("junit-platform-suite")
+    }
+    // Docker and the scripts are not inputs Gradle knows about.
     outputs.upToDateWhen { false }
 }

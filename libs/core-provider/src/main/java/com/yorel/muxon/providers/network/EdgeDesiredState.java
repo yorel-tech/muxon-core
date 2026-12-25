@@ -121,7 +121,7 @@ public record EdgeDesiredState(
 
   /**
    * VPC route-table entry translation. Target types: LOCAL, INTERNET_GATEWAY, NAT_GATEWAY,
-   * INSTANCE.
+   * INSTANCE, and ON_LINK for the network of the uplink itself.
    */
   public record EdgeRoute(String destinationCidr, String targetType, String targetRef) {}
 

@@ -24,6 +24,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -52,6 +53,7 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -124,6 +126,7 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "subnetRepository", subnets);
     ReflectionTestUtils.setField(service, "securityGroupRepository", securityGroups);
     ReflectionTestUtils.setField(service, "subnetRbacService", subnetRbac);
+    ReflectionTestUtils.setField(service, "leaseService", mock(LeaseService.class));
 
     grant.setId(grantId);
     DatacenterEntity datacenter = new DatacenterEntity();
@@ -214,7 +217,7 @@ class VmsServiceCreateQuotaTest {
     UUID groupId = UUID.randomUUID();
     when(stacks.existsByIdAndTenantDatacenterGrantId(stackId, grantId)).thenReturn(true);
     when(subnets.belongsToGrant(subnetId, grantId)).thenReturn(true);
-    when(subnetRbac.hasPermission(subnetId, stackId, "ATTACH")).thenReturn(true);
+    when(subnetRbac.canAttach(subnetId, tenantId, stackId)).thenReturn(true);
     when(securityGroups.countInVpcOfSubnet(Set.of(groupId), subnetId)).thenReturn(1L);
     when(workflow.createVM(any())).thenReturn(job);
     request.setStackId(stackId);
@@ -307,7 +310,7 @@ class VmsServiceCreateQuotaTest {
   private UUID usableSubnet() {
     UUID id = UUID.randomUUID();
     when(subnets.belongsToGrant(id, grantId)).thenReturn(true);
-    when(subnetRbac.hasPermission(id, tenantId, "ATTACH")).thenReturn(true);
+    when(subnetRbac.canAttach(id, tenantId, null)).thenReturn(true);
     return id;
   }
 
@@ -333,6 +336,54 @@ class VmsServiceCreateQuotaTest {
 
     verify(vms, never()).save(any());
     verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void rejectsANameAlreadyInUse() {
+    when(vms.findNamesInUse(grantId, List.of("web-1"))).thenReturn(List.of("web-1"));
+
+    IllegalStateException error =
+        assertThrows(IllegalStateException.class, () -> service.createVm(tenantId, request));
+
+    assertEquals("The datacenter already has a VM named web-1", error.getMessage());
+    verify(vms, never()).save(any());
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void severalVmsAreCheckedTogetherAndNotDispatchedYet() {
+    VmCreateRequest second = new VmCreateRequest();
+    second.setName("web-2");
+    second.setTenantDatacenterGrantId(grantId);
+    second.setSpec(new VmSpec().compute(new ComputeSpec().cpus(1).memorySizeMb(512)));
+
+    assertEquals(2, service.saveVms(tenantId, grantId, List.of(request, second)).size());
+
+    verify(quota)
+        .checkVmsFit(
+            eq(grantId),
+            argThat(
+                specs ->
+                    specs.stream()
+                        .map(s -> s.getCompute().getCpus())
+                        .toList()
+                        .equals(List.of(2, 1))));
+    verify(vms, times(2)).save(any());
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void savesNoneOfSeveralVmsWhenOneIsRejected() {
+    VmCreateRequest second = new VmCreateRequest();
+    second.setName("web-2");
+    second.setTenantDatacenterGrantId(grantId);
+    second.setSpec(new VmSpec());
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.saveVms(tenantId, grantId, List.of(request, second)));
+
+    verify(vms, never()).save(any());
   }
 
   @Test
@@ -427,6 +478,19 @@ class VmsServiceCreateQuotaTest {
 
     assertThrows(IllegalArgumentException.class, () -> service.createVm(tenantId, request));
 
+    verifyNoInteractions(quota, workflow);
+  }
+
+  @Test
+  void previewsTheSizeAProfileGivesWithoutSaving() {
+    UUID profileId = UUID.randomUUID();
+    ComputeSpec small = new ComputeSpec().cpus(1).memorySizeMb(2048);
+    when(profiles.applyProfile(eq(profileId), eq(grantId), any())).thenReturn(small);
+    request.setComputeProfileId(profileId);
+
+    assertEquals(small, service.previewSpecs(tenantId, List.of(request)).get(0).getCompute());
+
+    verify(vms, never()).save(any());
     verifyNoInteractions(quota, workflow);
   }
 }

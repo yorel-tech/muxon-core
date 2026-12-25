@@ -127,6 +127,7 @@ Start:
 - Install the packages listed under [Install](#install). The systemd unit loads the kernel modules `vrf` and `8021q`; for the container, load them on the host.
 - Rename the public uplink NIC to `muxonpub`, for example with a systemd `.link` file that matches its MAC address. All VPCs share this NIC.
 - Give the uplink an address only if the machine itself needs one. Muxon adds the public addresses.
+- The management card may be on the same network as the uplink. The agent sets `net.ipv4.conf.all.arp_ignore=1` and `net.ipv4.conf.all.arp_announce=2` as soon as a VPC uses the uplink, so each card answers only for its own addresses. These settings apply to the whole machine and stay when the last VPC is removed, so use a machine that does nothing else.
 - Do not name or configure the tenant NICs. The agent finds them by MAC address and names them.
 
 ## Connect the control plane
@@ -243,7 +244,7 @@ To see the connections on the edge node, run `swanctl --list-sas` and `journalct
 
 `network_edge_node.capabilities` must be JSON with `providerVmId`, `providerNode`, `agentIdentity`, `publicBridge`, `attachmentMode` (`SDN_VNET`, `VLAN_TRUNK`, or `TAGGED_NIC`), `maxNics`, `maxSubnets`, and `managementEndpoint` (`host:port`). The node stays `INACTIVE` until that document is valid and a health probe reaches the agent. NIC capacity is checked again before a subnet is marked active; a retry that finds the same VNet or VLAN does not add another NIC.
 
-Two optional fields describe the public uplink: `advertisementMode` (`ON_LINK`, the default, or `STATIC_ROUTE`) and `upstreamNextHop`, the address of the upstream router. See [public pools](edge-public-pools.md). The router address is never given out as a floating IP.
+Three optional fields describe the public uplink: `advertisementMode` (`ON_LINK`, the default, or `STATIC_ROUTE`), `upstreamNextHop`, the address of the upstream router, and `upstreamOnLinkCidr`, the network that the uplink is connected to. Set `upstreamOnLinkCidr` if machines on that network connect to floating IPs or load balancers. See [public pools](edge-public-pools.md). The router address is never given out as a floating IP.
 
 Example:
 
@@ -257,7 +258,8 @@ Example:
   "attachmentMode": "SDN_VNET",
   "maxNics": 16,
   "maxSubnets": 14,
-  "upstreamNextHop": "203.0.113.1"
+  "upstreamNextHop": "203.0.113.1",
+  "upstreamOnLinkCidr": "203.0.113.0/24"
 }
 ```
 
@@ -268,6 +270,8 @@ The control plane attaches one NIC per SDN network. For bridge/VLAN subnets it u
 - **SDN simple zones are rejected.** There the Proxmox hosts own the subnet gateway address, so traffic never reaches the edge node. Use a vxlan zone, or `BRIDGE_VLAN`.
 - **One routing table per VPC.** Subnets may differ only in internet gateway versus NAT gateway for the same destination. Any other difference fails with a message that names the destination.
 - **A route is needed.** As in the route table API, traffic leaves the VPC only with a route to the internet or NAT gateway, also for floating IPs and load balancers.
+- **No health checks.** A load balancer target counts as healthy while its VM runs. Connections to a target whose service has stopped fail.
+- **Public addresses are for clients outside the VPCs.** A VM cannot connect to a floating IP or load balancer address on its own edge node.
 - **`INTERNAL` load balancers stay `PENDING`**, because Muxon does not assign private frontend addresses yet.
 - **One VPN tunnel per VPC**, on one edge node, with static networks and IPv4 only.
 - **A tunnel cannot connect two VPCs on the same edge node**, because both ends would be on one machine.

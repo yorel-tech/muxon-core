@@ -60,7 +60,7 @@ public class SubnetsController {
     vpcService.getByIdAndTenant(vpcId, tenantId);
     List<SubnetEntity> subnets =
         stack != null
-            ? subnetService.listByVpcForStack(vpcId, stack)
+            ? subnetService.listByVpcForStack(tenantId, vpcId, stack)
             : subnetService.listByVpc(vpcId);
     SubnetList list = new SubnetList();
     list.setTotal(subnets.size());

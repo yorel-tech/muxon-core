@@ -65,6 +65,10 @@ public final class EdgeDesiredStateBuilder {
     for (RouteEntry route : snapshot.routes()) {
       routes.add(translate(route, mode, snapshot.upstreamNextHop()));
     }
+    EdgeRoute onLink = onLinkRoute(snapshot, mode, routes);
+    if (onLink != null) {
+      routes.add(onLink);
+    }
     routes.sort(
         Comparator.comparing(
             route -> route.destinationCidr() + route.targetType() + route.targetRef()));
@@ -168,6 +172,30 @@ public final class EdgeDesiredStateBuilder {
       return "STATIC_ROUTE:" + upstream;
     }
     throw new IllegalArgumentException("advertisement mode must be ON_LINK or STATIC_ROUTE");
+  }
+
+  /**
+   * The network of the uplink itself. Without this route, answers to machines on that network go to
+   * the upstream router, which drops them because it did not see the request. Routes and subnets of
+   * the VPC win over it.
+   */
+  private static EdgeRoute onLinkRoute(
+      EdgeVpcSnapshot snapshot, String mode, List<EdgeRoute> routes) {
+    String cidr = blankToNull(snapshot.upstreamOnLinkCidr());
+    if (cidr == null || !"ON_LINK".equals(mode)) {
+      return null;
+    }
+    String network =
+        Ipv4.toText(Ipv4.network(cidr)) + cidr.substring(cidr.indexOf('/')); // without host bits
+    boolean usesUplink =
+        routes.stream()
+            .map(EdgeRoute::targetType)
+            .anyMatch(type -> "INTERNET_GATEWAY".equals(type) || "NAT_GATEWAY".equals(type));
+    boolean taken =
+        routes.stream().anyMatch(route -> network.equals(route.destinationCidr()))
+            || snapshot.subnets().stream()
+                .anyMatch(subnet -> Ipv4.overlaps(network, subnet.cidr()));
+    return usesUplink && !taken ? new EdgeRoute(network, "ON_LINK", "") : null;
   }
 
   private static String requireAdvertisement(EdgeVpcSnapshot snapshot) {

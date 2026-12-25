@@ -35,14 +35,19 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
 import com.yorel.muxon.providers.VmListRequest;
+import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.NetworkProvider;
@@ -204,7 +209,9 @@ public class LibvirtVmProvider implements VmProvider {
 
             // Resolve NIC attachment from subnet context (task 10.2)
             ResolvedNicAttachment resolvedNic = null;
-            if (networkProvider != null && request.subnetId() != null) {
+            if (request.nicAttachments().isEmpty()
+                && networkProvider != null
+                && request.subnetId() != null) {
               try {
                 NicAttachmentRef nicRef =
                     new NicAttachmentRef(
@@ -224,14 +231,16 @@ public class LibvirtVmProvider implements VmProvider {
             }
 
             String domainXml =
-                LibvirtXmlBuilder.buildDomainXml(
+                LibvirtXmlBuilder.buildDomainXmlWithNics(
                     request.vmId(),
                     request.spec(),
                     diskPaths,
                     resolvedIsos,
                     request.customizationSeed(),
                     request.enableGuestAgent(),
-                    resolvedNic);
+                    !request.nicAttachments().isEmpty()
+                        ? request.nicAttachments()
+                        : resolvedNic == null ? List.of() : List.of(resolvedNic));
 
             logger.debug("Libvirt domain XML for VM {}: {}", request.vmId(), domainXml);
 
@@ -593,6 +602,11 @@ public class LibvirtVmProvider implements VmProvider {
             if (domain.isActive() == 1) {
               logger.debug("Stopping VM {} before deletion", domainName);
               domain.destroy();
+            }
+
+            // Libvirt refuses to undefine a domain that still has snapshots.
+            for (String snapshot : domain.snapshotListNames()) {
+              domain.snapshotLookupByName(snapshot).delete(0);
             }
 
             domain.undefine();
@@ -1016,6 +1030,127 @@ public class LibvirtVmProvider implements VmProvider {
         });
   }
 
+  /** VIR_DOMAIN_XML_INACTIVE */
+  private static final int XML_INACTIVE = 2;
+
+  @Override
+  public CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          Integer cpus = null;
+          Integer memoryMb = null;
+          Map<Integer, Long> disks = new java.util.TreeMap<>();
+          try {
+            Connect connection = connectionFor(request.vmId());
+            Domain domain = connection.domainLookupByUUIDString(request.vmId().toString());
+            boolean running = domain.isActive() == 1;
+            if (request.cpus() != null || request.memoryMb() != null) {
+              if (running) {
+                return VmResizeResult.failure("Stop the VM before you change its CPUs or memory");
+              }
+              connection.domainDefineXML(
+                  LibvirtDomainEdits.withSize(
+                      domain.getXMLDesc(XML_INACTIVE), request.cpus(), request.memoryMb()));
+              cpus = request.cpus();
+              memoryMb = request.memoryMb();
+            }
+            String xml = domain.getXMLDesc(0);
+            for (Map.Entry<Integer, Long> disk : request.diskSizesMb().entrySet()) {
+              String device = LibvirtXmlBuilder.diskDevice(disk.getKey());
+              String file = LibvirtDomainEdits.diskFile(xml, device);
+              long bytes = disk.getValue() * 1024L * 1024L;
+              if (running) {
+                domain.blockResize(device, bytes / 1024L, 0);
+              } else {
+                connection.storageVolLookupByPath(file).resize(bytes, 0);
+              }
+              disks.put(disk.getKey(), disk.getValue());
+            }
+            return new VmResizeResult(cpus, memoryMb, disks, null);
+          } catch (LibvirtException | RuntimeException e) {
+            logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
+            return new VmResizeResult(
+                cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "snapshot",
+        request,
+        domain -> {
+          if (hasSnapshot(domain, request.snapshotName())) {
+            return null;
+          }
+          // An internal snapshot of a running domain always holds its memory.
+          if (domain.isActive() == 1 && !request.includeMemory()) {
+            throw new IllegalStateException(
+                "On this hypervisor, a snapshot of a running VM must include its memory");
+          }
+          domain.snapshotCreateXML(
+              LibvirtDomainEdits.snapshotXml(request.snapshotName(), request.description()));
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "delete the snapshot of",
+        request,
+        domain -> {
+          if (hasSnapshot(domain, request.snapshotName())) {
+            domain.snapshotLookupByName(request.snapshotName()).delete(0);
+          }
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "revert",
+        request,
+        domain -> {
+          domain.revertToSnapshot(domain.snapshotLookupByName(request.snapshotName()));
+          return getVmInfoFromDomain(domain);
+        });
+  }
+
+  @FunctionalInterface
+  private interface DomainAction {
+    VmInfo apply(Domain domain) throws LibvirtException;
+  }
+
+  private CompletableFuture<VmOperationResult> snapshotOperation(
+      String operation, VmSnapshotRequest request, DomainAction action) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            Domain domain =
+                connectionFor(request.vmId()).domainLookupByUUIDString(request.vmId().toString());
+            return VmOperationResult.success(action.apply(domain));
+          } catch (LibvirtException | RuntimeException e) {
+            logger.error("Failed to {} VM {}: {}", operation, request.vmId(), e.getMessage(), e);
+            return VmOperationResult.failure("Failed to " + operation + " VM: " + e.getMessage());
+          }
+        });
+  }
+
+  private static boolean hasSnapshot(Domain domain, String name) throws LibvirtException {
+    return List.of(domain.snapshotListNames()).contains(name);
+  }
+
+  private Connect connectionFor(UUID vmId) throws LibvirtException {
+    UUID nodeId = findNodeForVm(vmId);
+    if (nodeId == null) {
+      throw new IllegalStateException("VM not found on any node");
+    }
+    return multiNodeManager.getConnection(nodeId);
+  }
+
   @Override
   public CompletableFuture<VmOperationResult> attachIso(VmIsoAttachProviderRequest request) {
     return CompletableFuture.supplyAsync(
@@ -1085,6 +1220,111 @@ public class LibvirtVmProvider implements VmProvider {
                     .providerErrorCode("LIBVIRT_DETACH_ISO")
                     .retryable(LibvirtErrorHandler.isRetryable(e))
                     .build());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> addDisk(VmDiskChangeRequest request) {
+    return deviceOperation(
+        "Disk add",
+        request.vmId(),
+        (connection, domain) -> {
+          String poolName = request.storageName() == null ? "default" : request.storageName();
+          String volName = diskVolumeName(request.vmId(), request.slot());
+          String path =
+              createDiskVolume(connection, request.vmId(), poolName, volName, request.sizeMb());
+          if (path == null) {
+            throw new IllegalStateException("Failed to create the disk in pool " + poolName);
+          }
+          try {
+            domain.attachDeviceFlags(
+                LibvirtDeviceXml.disk(path, LibvirtXmlBuilder.diskDevice(request.slot())),
+                deviceFlags(domain));
+          } catch (LibvirtException e) {
+            deleteDiskVolume(connection, poolName, volName);
+            throw e;
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeDisk(VmDiskChangeRequest request) {
+    return deviceOperation(
+        "Disk removal",
+        request.vmId(),
+        (connection, domain) -> {
+          if (request.slot() == 0) {
+            throw new IllegalArgumentException("The boot disk cannot be removed");
+          }
+          Optional<String> disk =
+              LibvirtDeviceXml.findDisk(
+                  domain.getXMLDesc(0), LibvirtXmlBuilder.diskDevice(request.slot()));
+          if (disk.isEmpty()) {
+            return;
+          }
+          domain.detachDeviceFlags(disk.get(), deviceFlags(domain));
+          Optional<String> path = LibvirtDeviceXml.sourceFile(disk.get());
+          if (path.isPresent()) {
+            connection.storageVolLookupByPath(path.get()).delete(0);
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> addNic(VmNicChangeRequest request) {
+    return deviceOperation(
+        "Network card add",
+        request.vmId(),
+        (connection, domain) ->
+            domain.attachDeviceFlags(
+                LibvirtDeviceXml.nic(request.attachment()), deviceFlags(domain)));
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeNic(VmNicChangeRequest request) {
+    return deviceOperation(
+        "Network card removal",
+        request.vmId(),
+        (connection, domain) -> {
+          Optional<String> nic =
+              LibvirtDeviceXml.findNic(
+                  domain.getXMLDesc(0),
+                  request.macAddress(),
+                  request.position(),
+                  request.nicCount());
+          if (nic.isPresent()) {
+            domain.detachDeviceFlags(nic.get(), deviceFlags(domain));
+          }
+        });
+  }
+
+  private interface DeviceChange {
+    void apply(Connect connection, Domain domain) throws LibvirtException;
+  }
+
+  /** A stopped domain has no live devices to change. */
+  private static int deviceFlags(Domain domain) throws LibvirtException {
+    return domain.isActive() == 1
+        ? VIR_DOMAIN_AFFECT_LIVE | VIR_DOMAIN_AFFECT_CONFIG
+        : VIR_DOMAIN_AFFECT_CONFIG;
+  }
+
+  private CompletableFuture<VmOperationResult> deviceOperation(
+      String what, UUID vmId, DeviceChange change) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            UUID nodeId = findNodeForVm(vmId);
+            if (nodeId == null) {
+              return VmOperationResult.failure("VM not found on any node");
+            }
+            Connect connection = multiNodeManager.getConnection(nodeId);
+            change.apply(connection, connection.domainLookupByUUIDString(vmId.toString()));
+            return VmOperationResult.success(null);
+          } catch (Exception e) {
+            logger.warn("{} failed on VM {}: {}", what, vmId, e.getMessage());
+            return VmOperationResult.failure(what + " failed: " + e.getMessage());
           }
         });
   }

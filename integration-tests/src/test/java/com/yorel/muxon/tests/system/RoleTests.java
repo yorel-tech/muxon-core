@@ -78,6 +78,7 @@ public class RoleTests extends BaseIntegrationTest {
         .body("vm", notNullValue())
         .body("vm.view", equalTo(true))
         .body("orchestration", notNullValue())
-        .body("orchestration.viewTasks", equalTo(true));
+        .body("orchestration.viewTasks", equalTo(true))
+        .body("showback.viewAll", equalTo(false));
   }
 }

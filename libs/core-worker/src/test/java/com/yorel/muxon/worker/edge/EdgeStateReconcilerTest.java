@@ -44,6 +44,7 @@ import com.yorel.muxon.providers.network.EdgeApplyResult;
 import com.yorel.muxon.providers.network.EdgeDesiredState;
 import com.yorel.muxon.providers.network.EdgeDesiredState.EdgeVpnTunnel;
 import com.yorel.muxon.providers.network.EdgeNetworkProvider;
+import com.yorel.muxon.providers.network.EdgeVpcSnapshot.RouteEntry;
 import com.yorel.muxon.providers.network.NetworkProviderException;
 import com.yorel.muxon.providers.network.ProviderErrorCategory;
 import com.yorel.muxon.worker.edge.EdgeTenantNics.Nic;
@@ -120,6 +121,23 @@ class EdgeStateReconcilerTest {
     assertEquals("203.0.113.1", sent.uplink().nextHop());
     verify(gateways).markApplied(gatewayId, "ACTIVE", node);
     assertEquals(1, row.getGeneration());
+  }
+
+  @Test
+  void theNetworkOfTheUplinkIsSentWhenTheNodeNamesIt() {
+    node.setCapabilities(
+        "{\"upstreamNextHop\":\"203.0.113.1\",\"upstreamOnLinkCidr\":\"203.0.113.0/24\"}");
+    demand(
+        List.of(subnet),
+        List.of(new RouteEntry("0.0.0.0/0", "NAT_GATEWAY", gatewayId.toString())),
+        Optional.of(gatewayId));
+    reconciler.reconcile(vpcId);
+    assertTrue(
+        agent.sent.get(0).routes().stream()
+            .anyMatch(
+                route ->
+                    "ON_LINK".equals(route.targetType())
+                        && "203.0.113.0/24".equals(route.destinationCidr())));
   }
 
   @Test
@@ -223,11 +241,19 @@ class EdgeStateReconcilerTest {
 
   private void demand(
       List<SubnetEntity> active, Optional<UUID> gateway, EdgeVpnTunnel... vpnTunnels) {
+    demand(active, List.of(), gateway, vpnTunnels);
+  }
+
+  private void demand(
+      List<SubnetEntity> active,
+      List<RouteEntry> routes,
+      Optional<UUID> gateway,
+      EdgeVpnTunnel... vpnTunnels) {
     when(loader.load(vpcId, datacenterId))
         .thenReturn(
             new Demand(
                 active,
-                List.of(),
+                routes,
                 gateway,
                 List.of(),
                 List.of(),

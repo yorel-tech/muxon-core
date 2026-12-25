@@ -7,7 +7,7 @@ through the `/api/v1/info` endpoint.
 
 - **Core** (muxon-core): `CoreCapabilityProvider` supplies core capabilities and modules.
 - **Enterprise** (muxon-nexus): `EnterpriseCapabilityProvider` supplies enterprise capabilities and modules (separate methods).
-- **License**: `LicensedCapabilityProvider` supplies capabilities from the configured license.
+- **License**: does not add capabilities. `LicenseViewProvider` says under which license the product runs. Enterprise replaces it.
 - **Plugins**: Provision for plugins to expose their own capabilities can be added later.
 
 ## Core principles

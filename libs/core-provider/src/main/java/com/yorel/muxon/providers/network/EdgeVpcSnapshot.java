@@ -28,6 +28,7 @@ public record EdgeVpcSnapshot(
     long generation,
     String advertisementMode,
     String upstreamNextHop,
+    String upstreamOnLinkCidr,
     List<SubnetNic> subnets,
     List<RouteEntry> routes,
     List<NatGateway> natGateways,
@@ -72,6 +73,34 @@ public record EdgeVpcSnapshot(
         addressServices,
         loadBalancers,
         null);
+  }
+
+  /** A snapshot for an uplink whose own network is not known. */
+  public EdgeVpcSnapshot(
+      UUID vpcId,
+      UUID edgeNodeId,
+      long generation,
+      String advertisementMode,
+      String upstreamNextHop,
+      List<SubnetNic> subnets,
+      List<RouteEntry> routes,
+      List<NatGateway> natGateways,
+      List<FloatingAssociation> floatingIps,
+      List<AddressService> addressServices,
+      List<EdgeDesiredState.EdgeLoadBalancer> loadBalancers) {
+    this(
+        vpcId,
+        edgeNodeId,
+        generation,
+        advertisementMode,
+        upstreamNextHop,
+        null,
+        subnets,
+        routes,
+        natGateways,
+        floatingIps,
+        addressServices,
+        loadBalancers);
   }
 
   public record SubnetNic(

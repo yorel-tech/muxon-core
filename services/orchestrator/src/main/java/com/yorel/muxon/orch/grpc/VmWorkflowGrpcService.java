@@ -18,6 +18,7 @@ package com.yorel.muxon.orch.grpc;
 import com.yorel.muxon.api.enums.EntityType;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.grpc.workflow.v1.AttachIsoVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.CreateVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DeleteVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DetachIsoVMRequest;
@@ -26,10 +27,12 @@ import com.yorel.muxon.grpc.workflow.v1.MigrateVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PowerOffVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PowerOnVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PublishVMTemplateRequest;
+import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.ResolveConsoleRequest;
 import com.yorel.muxon.grpc.workflow.v1.RestartVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.ResumeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.orch.orch.JobService;
 import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
@@ -279,6 +282,36 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
   }
 
   @Override
+  public void changeDevice(
+      ChangeVMDeviceRequest request, StreamObserver<JobResponse> responseObserver) {
+    handleRequest(
+        responseObserver,
+        () -> {
+          log.debug(
+              "VM workflow gRPC changeDevice: vmId={}, kind={}, action={}, slot={}",
+              request.getVmId(),
+              request.getDeviceKind(),
+              request.getAction(),
+              request.getSlot());
+          Map<String, Object> payload = simpleVmPayload("", request.getGrantId());
+          payload.put("deviceKind", request.getDeviceKind());
+          payload.put("action", request.getAction());
+          payload.put("slot", request.getSlot());
+          return jobService.createJob(
+              JobType.valueOf(
+                  "VM_"
+                      + request.getAction().toUpperCase(java.util.Locale.ROOT)
+                      + "_"
+                      + request.getDeviceKind().toUpperCase(java.util.Locale.ROOT)),
+              EntityType.VM,
+              UUID.fromString(request.getVmId()),
+              request.getCorrelationId(),
+              "VM_DEVICE_CHANGE_COMMAND",
+              payload);
+        });
+  }
+
+  @Override
   public void detachIso(DetachIsoVMRequest request, StreamObserver<JobResponse> responseObserver) {
     handleRequest(
         responseObserver,
@@ -359,7 +392,74 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
         });
   }
 
+  @Override
+  public void resizeVM(ResizeVMRequest request, StreamObserver<JobResponse> responseObserver) {
+    handleRequest(
+        responseObserver,
+        () -> {
+          Map<String, Object> payload =
+              simpleVmPayload(request.getExternalId(), request.getGrantId());
+          if (request.getCpus() > 0) {
+            payload.put("cpus", request.getCpus());
+          }
+          if (request.getMemoryMb() > 0) {
+            payload.put("memoryMb", request.getMemoryMb());
+          }
+          Map<String, Long> disks = new HashMap<>();
+          request.getDiskSizesMbMap().forEach((slot, size) -> disks.put(slot.toString(), size));
+          payload.put("diskSizesMb", disks);
+          return jobService.createJob(
+              JobType.VM_RESIZE,
+              EntityType.VM,
+              UUID.fromString(request.getVmId()),
+              request.getCorrelationId(),
+              VmQueueCommands.RESIZE,
+              payload);
+        });
+  }
+
+  @Override
+  public void createVMSnapshot(
+      VMSnapshotRequest request, StreamObserver<JobResponse> responseObserver) {
+    snapshotJob(JobType.VM_SNAPSHOT, VmQueueCommands.SNAPSHOT_CREATE, request, responseObserver);
+  }
+
+  @Override
+  public void deleteVMSnapshot(
+      VMSnapshotRequest request, StreamObserver<JobResponse> responseObserver) {
+    snapshotJob(
+        JobType.VM_SNAPSHOT_DELETE, VmQueueCommands.SNAPSHOT_DELETE, request, responseObserver);
+  }
+
+  @Override
+  public void revertVMSnapshot(
+      VMSnapshotRequest request, StreamObserver<JobResponse> responseObserver) {
+    snapshotJob(
+        JobType.VM_SNAPSHOT_REVERT, VmQueueCommands.SNAPSHOT_REVERT, request, responseObserver);
+  }
+
   // ── helpers ────────────────────────────────────────────────────────────────
+
+  private void snapshotJob(
+      JobType jobType,
+      String queueType,
+      VMSnapshotRequest request,
+      StreamObserver<JobResponse> responseObserver) {
+    handleRequest(
+        responseObserver,
+        () -> {
+          Map<String, Object> payload =
+              simpleVmPayload(request.getExternalId(), request.getGrantId());
+          payload.put("snapshotId", request.getSnapshotId());
+          return jobService.createJob(
+              jobType,
+              EntityType.VM,
+              UUID.fromString(request.getVmId()),
+              request.getCorrelationId(),
+              queueType,
+              payload);
+        });
+  }
 
   private Map<String, Object> simpleVmPayload(String externalId, String grantId) {
     Map<String, Object> p = new HashMap<>();

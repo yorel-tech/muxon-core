@@ -162,6 +162,19 @@ class AuthorizationMatrixTest {
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks", NOT_USER},
     {"DELETE", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}", NOT_USER},
+    {
+      "PUT",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/lease",
+      NOT_USER
+    },
+    {"PUT", "/api/v1/tenants/{tenantId}/vms/{vmId}/lease", NOT_USER},
+    {"DELETE", "/api/v1/tenants/{tenantId}/vms/{vmId}/lease", NOT_USER},
+    {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms", EVERYONE},
+    {"GET", "/api/v1/tenants/{tenantId}/blueprints", EVERYONE},
+    {"POST", "/api/v1/tenants/{tenantId}/blueprints", ADMINS},
+    {"PUT", "/api/v1/tenants/{tenantId}/blueprints/{blueprintId}", ADMINS},
+    {"DELETE", "/api/v1/tenants/{tenantId}/blueprints/{blueprintId}", ADMINS},
+    {"POST", "/api/v1/tenants/{tenantId}/blueprints/{blueprintId}/deploy", NOT_USER},
     // tenant roles and content
     {"GET", "/api/v1/tenants/{tenantId}/roles", ADMINS},
     {"POST", "/api/v1/tenants/{tenantId}/content-libraries", ADMINS},

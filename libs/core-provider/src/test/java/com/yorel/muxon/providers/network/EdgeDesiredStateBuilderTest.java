@@ -65,6 +65,47 @@ class EdgeDesiredStateBuilderTest {
   }
 
   @Test
+  void theNetworkOfTheUplinkIsReachedDirectly() {
+    RouteEntry internet = new RouteEntry("0.0.0.0/0", "INTERNET_GATEWAY", "igw");
+    assertEquals(List.of("192.168.0.0/24"), onLink("ON_LINK", "192.168.0.7/24", internet));
+    assertEquals(List.of(), onLink("ON_LINK", null, internet));
+    assertEquals(List.of(), onLink("STATIC_ROUTE", "192.168.0.0/24", internet));
+    // A VPC that does not use the uplink has no way to that network.
+    assertEquals(List.of(), onLink("ON_LINK", "192.168.0.0/24"));
+    // The subnets and routes of the VPC win.
+    assertEquals(List.of(), onLink("ON_LINK", "10.0.0.0/16", internet));
+    assertEquals(
+        List.of(),
+        onLink(
+            "ON_LINK",
+            "192.168.0.0/24",
+            internet,
+            new RouteEntry("192.168.0.0/24", "INSTANCE", "10.0.1.8")));
+  }
+
+  private static List<String> onLink(String mode, String network, RouteEntry... routes) {
+    return EdgeDesiredStateBuilder.build(
+            new EdgeVpcSnapshot(
+                VPC,
+                EDGE,
+                1,
+                mode,
+                "192.168.0.1",
+                network,
+                List.of(new SubnetNic(SUBNET, "10.0.1.0/24", "10.0.1.1", null)),
+                List.of(routes),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of()))
+        .routes()
+        .stream()
+        .filter(route -> "ON_LINK".equals(route.targetType()))
+        .map(EdgeDesiredState.EdgeRoute::destinationCidr)
+        .toList();
+  }
+
+  @Test
   void rejectsPeeringAndUnknownAdvertisement() {
     EdgeVpcSnapshot peering =
         new EdgeVpcSnapshot(

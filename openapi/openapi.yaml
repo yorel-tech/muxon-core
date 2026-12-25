@@ -37,6 +37,8 @@ tags:
   description: Infrastructure provider management
 - name: VMs
   description: Virtual machine management operations
+- name: Blueprints
+  description: Blueprints, and deploying them as stacks
 - name: ComputeProfiles
   description: Compute profile (VM spec template) management
 - name: System Settings
@@ -45,6 +47,8 @@ tags:
   description: Tenant settings management
 - name: VM Management
   description: VM lifecycle management operations under a tenant (`/tenants/{tenantId}/vms`)
+- name: Leases
+  description: Expiry dates of VMs and stacks
 - name: Users
   description: User management operations
 - name: StorageClasses
@@ -222,8 +226,24 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1attach-iso'
   /api/v1/tenants/{tenantId}/vms/{vmId}/detach-iso:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1detach-iso'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1disks~1{slot}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics~1{slot}'
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/resize:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1resize'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}/revert:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}~1revert'
 
   # Compute Profiles
   /api/v1/tenants/{tenantId}/compute-profiles:
@@ -302,6 +322,12 @@ paths:
     $ref: './monitoring.yaml#/paths/~1api~1v1~1alert-notification-settings~1test'
   /api/v1/tenants/{tenantId}/vms/{vmId}/metrics:
     $ref: './monitoring.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1metrics'
+
+  # Leases
+  /api/v1/tenants/{tenantId}/vms/{vmId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1vms~1{vmId}~1lease'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/lease:
+    $ref: './leases.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1lease'
 
   # Providers
   /api/v1/providers:
@@ -441,6 +467,14 @@ paths:
     $ref: './stacks.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}'
   /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms:
     $ref: './stacks.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1stacks~1{stackId}~1vms'
+
+  # Blueprints
+  /api/v1/tenants/{tenantId}/blueprints:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}'
+  /api/v1/tenants/{tenantId}/blueprints/{blueprintId}/deploy:
+    $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}~1deploy'
 
   # VPCs and Subnets
   /api/v1/tenants/{tenantId}/vpcs:

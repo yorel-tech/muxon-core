@@ -40,6 +40,7 @@ tables:
       description: { type: varchar(1000), nullable: true }
       role: { type: text, nullable: true }
       cpu_total: { type: int, nullable: true }
+      cpu_sockets: { type: int, nullable: true }
       mem_mb: { type: int, nullable: true }
       capabilities: { type: text[], nullable: true }
       resources: { type: jsonb, nullable: true }
@@ -400,6 +401,20 @@ tables:
       detached_at: { type: timestamptz, nullable: true }
       version: { type: bigint, nullable: true }
 
+  vm_snapshots:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      vm_id: { type: uuid, nullable: false, references: vms.id }
+      name: { type: varchar(64), nullable: false }
+      description: { type: varchar(255), nullable: true }
+      include_memory: { type: boolean, nullable: false }
+      status: { type: varchar(16), nullable: false }
+      complete: { type: boolean, nullable: false }
+      vm_spec: { type: jsonb, nullable: false }
+      attached_iso_item_ids: { type: 'uuid[]', nullable: true }
+      install: { type: jsonb, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+
   snapshots:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }
@@ -518,6 +533,7 @@ tables:
       name: { type: text, nullable: false }
       description: { type: text, nullable: true }
       spec: { type: jsonb, nullable: false }
+      reserved_spec: { type: jsonb, nullable: true }
       status: { type: vm_status, nullable: false }
       power_state: { type: vm_power_state, nullable: false }
       provider_id: { type: uuid, nullable: true, references: providers.id }
