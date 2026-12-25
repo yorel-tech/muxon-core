@@ -47,6 +47,8 @@ tags:
   description: Tenant settings management
 - name: VM Management
   description: VM lifecycle management operations under a tenant (`/tenants/{tenantId}/vms`)
+- name: VM Adoption
+  description: Put VMs that already exist on a hypervisor under Muxon, and release them again
 - name: Leases
   description: Expiry dates of VMs and stacks
 - name: Users
@@ -208,6 +210,14 @@ paths:
     $ref: './node_clusters.yaml#/paths/~1api~1node-clusters~1{clusterId}~1metadata'
   /api/v1/datacenters/{datacenterId}/metadata:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1metadata'
+
+  # VM adoption (system-scoped)
+  /api/v1/datacenters/{datacenterId}/unmanaged-vms:
+    $ref: './vm_adoption.yaml#/paths/~1datacenters~1{datacenterId}~1unmanaged-vms'
+  /api/v1/datacenters/{datacenterId}/adopted-vms:
+    $ref: './vm_adoption.yaml#/paths/~1datacenters~1{datacenterId}~1adopted-vms'
+  /api/v1/datacenters/{datacenterId}/adopted-vms/{vmId}:
+    $ref: './vm_adoption.yaml#/paths/~1datacenters~1{datacenterId}~1adopted-vms~1{vmId}'
 
   # VMs (tenant-scoped)
   /api/v1/tenants/{tenantId}/vms:

@@ -46,7 +46,9 @@ final class ProxmoxVmDevices {
     requireFree(config, key);
     String pool = storage;
     if (pool == null || pool.isBlank()) {
-      String boot = config.path("scsi0").asString("");
+      // An adopted VM can boot from another device than scsi0.
+      List<String> disks = ProxmoxVmInventory.diskDevices(config);
+      String boot = disks.isEmpty() ? "" : config.path(disks.getFirst()).asString("");
       int colon = boot.indexOf(':');
       pool = colon > 0 ? boot.substring(0, colon) : "local-lvm";
     }

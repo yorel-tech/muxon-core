@@ -124,6 +124,9 @@ public class VmHardwareService {
                   .filter(d -> d.getSlot() == slot)
                   .findFirst()
                   .orElseThrow(() -> new EntityNotFoundException("The VM has no disk " + slot));
+          if (Boolean.TRUE.equals(disk.getFixed())) {
+            throw new IllegalStateException(VmDevices.FIXED_DISK);
+          }
           disk.setState(DeviceState.REMOVING);
           return slot;
         });

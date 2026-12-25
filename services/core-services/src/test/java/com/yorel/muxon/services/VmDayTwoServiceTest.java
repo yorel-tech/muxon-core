@@ -147,6 +147,21 @@ class VmDayTwoServiceTest {
   }
 
   @Test
+  void fixedDiskOfAnAdoptedVmCannotGrow() {
+    vm.setSpec(
+        "{\"compute\":{\"cpus\":2,\"memorySizeMb\":2048},"
+            + "\"storage\":{\"disks\":[{\"sizeMb\":1024,\"slot\":0,\"fixed\":true}]}}");
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            service.resize(
+                tenantId, vm.getId(), new VmResizeRequest().disks(List.of(disk(0, 2048)))));
+
+    verify(workflow, never()).resizeVM(any());
+  }
+
+  @Test
   void resizeRefusesWhatCannotBeDone() {
     for (VmResizeRequest request :
         List.of(

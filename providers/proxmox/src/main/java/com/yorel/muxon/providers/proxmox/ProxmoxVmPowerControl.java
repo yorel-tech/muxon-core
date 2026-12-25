@@ -101,6 +101,12 @@ final class ProxmoxVmPowerControl {
     return new ProxmoxVmPowerControl(new ProxmoxApiClient(endpoint, withRealm(credentials)));
   }
 
+  /** The VM's node and state, without changing it. */
+  VmInfo info(int vmid) {
+    VmLocation vm = locate(vmid);
+    return info(vm, currentState(vm));
+  }
+
   /** Starts the VM. A suspended VM continues from its saved state. */
   VmInfo start(int vmid) {
     VmLocation vm = locate(vmid);

@@ -1,0 +1,235 @@
+openapi: 3.0.3
+info:
+  title: Muxon VM Adoption API
+  version: 2026-12-24
+  description: Put VMs that already exist on a hypervisor under Muxon, and release them again.
+
+components:
+  schemas:
+    UnmanagedVm:
+      type: object
+      description: A VM on the datacenter's hypervisors that Muxon does not manage.
+      required: [externalId, name, powerState, cpus, memoryMb]
+      properties:
+        externalId:
+          type: string
+          description: The hypervisor's ID of the VM, such as the Proxmox VMID
+        name:
+          type: string
+        nodeName:
+          type: string
+          description: Hypervisor node the VM is on
+        powerState:
+          $ref: './vms.yaml#/components/schemas/VmPowerState'
+        cpus:
+          type: integer
+        memoryMb:
+          type: integer
+          format: int64
+        blockedReason:
+          type: string
+          nullable: true
+          description: Why the VM cannot be adopted now. Null when it can.
+
+    UnmanagedVmList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/UnmanagedVm'
+
+    AdoptedVm:
+      type: object
+      required: [id, name, tenantId, tenantDatacenterGrantId, status, powerState, adoptedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Muxon's ID of the VM
+        externalId:
+          type: string
+        name:
+          type: string
+        tenantId:
+          type: string
+          format: uuid
+        tenantName:
+          type: string
+        tenantDatacenterGrantId:
+          type: string
+          format: uuid
+        status:
+          $ref: './vms.yaml#/components/schemas/VmStatus'
+        powerState:
+          $ref: './vms.yaml#/components/schemas/VmPowerState'
+        adoptedAt:
+          type: string
+          format: date-time
+
+    AdoptedVmList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdoptedVm'
+
+    VmAdoptRequest:
+      type: object
+      required: [externalId, tenantDatacenterGrantId]
+      properties:
+        externalId:
+          type: string
+          pattern: '^[1-9][0-9]{0,8}$'
+          description: The hypervisor's ID of the VM, from the list of unmanaged VMs
+        tenantDatacenterGrantId:
+          type: string
+          format: uuid
+          description: The tenant's access to this datacenter. The VM counts against its limits.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 63
+          description: Name in Muxon. The name on the hypervisor when left out. The hypervisor's name does not change.
+        storageClass:
+          type: string
+          description: Storage class the VM's disks count toward. Required when the tenant has storage limits by class.
+
+paths:
+  /datacenters/{datacenterId}/unmanaged-vms:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+    get:
+      tags: [VM Adoption]
+      summary: List VMs that Muxon does not manage
+      description: >
+        Reads the VMs from the hypervisor when called. Templates and containers are left out.
+        Proxmox datacenters only.
+      operationId: listUnmanagedVms
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: VMs on the hypervisor that Muxon does not manage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnmanagedVmList'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '502':
+          description: The hypervisor could not be read
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /datacenters/{datacenterId}/adopted-vms:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+    get:
+      tags: [VM Adoption]
+      summary: List adopted VMs
+      operationId: listAdoptedVms
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Adopted VMs of every tenant in the datacenter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdoptedVmList'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    post:
+      tags: [VM Adoption]
+      summary: Adopt a VM
+      description: >
+        Gives a tenant a VM that already exists. Nothing changes on the hypervisor and the VM keeps
+        running. From then on the tenant can control the VM, and deleting it in Muxon also deletes
+        it on the hypervisor.
+      operationId: adoptVm
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VmAdoptRequest'
+      responses:
+        '201':
+          description: The VM is under Muxon
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdoptedVm'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: Muxon already manages the VM, the VM is busy, or its name is in use
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+        '422':
+          description: >
+            The VM would exceed a limit on the tenant's datacenter grant (code QUOTA_EXCEEDED), the
+            grant is for another datacenter or turned off, or the tenant cannot use the storage
+            class.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+        '502':
+          description: The hypervisor could not be read
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /datacenters/{datacenterId}/adopted-vms/{vmId}:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+      - name: vmId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    delete:
+      tags: [VM Adoption]
+      summary: Release an adopted VM
+      description: >
+        Removes the VM from Muxon and leaves it as it is on the hypervisor. VMs that Muxon created
+        cannot be released.
+      operationId: releaseAdoptedVm
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Released
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: A job on the VM is waiting or running
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'

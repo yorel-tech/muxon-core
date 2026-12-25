@@ -76,6 +76,10 @@ public final class VmDevices {
     }
   }
 
+  static final String FIXED_DISK =
+      "Muxon cannot change this disk, because of how it was attached before the VM was adopted."
+          + " Ask a system administrator to change it on the hypervisor.";
+
   /** Drops the values that only the server sets from a create request. */
   static void clearServerFields(VmSpec spec) {
     if (spec == null) {
@@ -87,6 +91,7 @@ public final class VmDevices {
           .forEach(
               disk -> {
                 disk.setSlot(null);
+                disk.setFixed(null);
                 disk.setState(null);
               });
     }

@@ -252,6 +252,49 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
   }
 
   @Test
+  public void adoptReleaseAndDeleteAVmThatMuxonDidNotCreate() {
+    String name = VmTestUtil.generateUniqueVmName();
+    String vmid = proxmox.createVm(name);
+    String node = proxmox.nodeOf(vmid);
+    JsonNode before = proxmox.config(node, vmid);
+    String unmanaged = "items.findAll { it.externalId == '" + vmid + "' }.name";
+    assertEquals(List.of(name), adoption("unmanaged-vms").getList(unmanaged));
+
+    String released = adopt(vmid);
+    assertEquals(List.of(), adoption("unmanaged-vms").getList(unmanaged));
+    assertStatusCode(
+        as(accessToken).delete("/datacenters/{id}/adopted-vms/{vm}", datacenterId, released), 204);
+    createdVms.remove(released);
+    assertEquals(before, proxmox.config(node, vmid), "Proxmox still has the VM, unchanged");
+
+    CreatedVm vm = new CreatedVm(adopt(vmid), vmid, node);
+    waitForStatus(vm.id(), "STOPPED");
+    assertAccepted(VmTestUtil.startVm(vm.id()));
+    waitFor("VM running", () -> "running".equals(proxmox.power(node, vmid)));
+    waitForStatus(vm.id(), "ACTIVE");
+    deleteVm(vm.id());
+    assertNull(proxmox.nodeOf(vmid), "Deleting an adopted VM deletes it from Proxmox");
+    assertEquals(Map.of(), proxmox.volumes(node, vmid));
+  }
+
+  private static JsonPath adoption(String list) {
+    Response response = as(accessToken).get("/datacenters/{id}/" + list, datacenterId);
+    assertStatusCode(response, 200);
+    return response.jsonPath();
+  }
+
+  private String adopt(String vmid) {
+    Response adopted =
+        as(accessToken)
+            .body(Map.of("externalId", vmid, "tenantDatacenterGrantId", grantId))
+            .post("/datacenters/{id}/adopted-vms", datacenterId);
+    assertStatusCode(adopted, 201);
+    String id = adopted.jsonPath().getString("id");
+    createdVms.add(id);
+    return id;
+  }
+
+  @Test
   public void resizeSnapshotAndRevert() {
     CreatedVm vm = createVm(null, 1);
     assertAccepted(VmTestUtil.stopVm(vm.id()));

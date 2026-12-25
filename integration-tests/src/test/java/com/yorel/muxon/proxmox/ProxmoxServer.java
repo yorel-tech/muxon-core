@@ -16,6 +16,8 @@
 package com.yorel.muxon.proxmox;
 
 import com.yorel.muxon.providers.proxmox.ProxmoxApiClient;
+import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
@@ -103,6 +105,28 @@ final class ProxmoxServer {
       sizes.put(volume.path("volid").asString(""), volume.path("size").asLong(0));
     }
     return sizes;
+  }
+
+  /** Creates a stopped VM with one 1 GiB disk, without Muxon, and returns its VMID. */
+  String createVm(String name) {
+    String vmid = client.get("/cluster/nextid").asString("");
+    String node = client.get("/nodes").path(0).path("node").asString("");
+    String task =
+        client
+            .postForm(
+                "/nodes/" + node + "/qemu",
+                Map.of(
+                    "vmid", vmid,
+                    "name", name,
+                    "cores", "1",
+                    "memory", "512",
+                    "ostype", "l26",
+                    "scsihw", "virtio-scsi-pci",
+                    "scsi0", DISK_POOL + ":1",
+                    "net0", "virtio,bridge=vmbr0"))
+            .asString("");
+    new ProxmoxTaskPoller(client).awaitOrThrow(node, task, Duration.ofMinutes(2));
+    return vmid;
   }
 
   /** Adds a directory storage for VM disks, so that there is a second place to put them. */

@@ -161,6 +161,19 @@ class VmHardwareServiceTest {
   }
 
   @Test
+  void fixedDiskOfAnAdoptedVmCannotBeRemovedAndItsSlotIsNotReused() {
+    vm.setSpec(
+        "{\"storage\":{\"disks\":[{\"sizeMb\":1,\"slot\":0,\"fixed\":true},"
+            + "{\"sizeMb\":1,\"slot\":1,\"fixed\":true}]}}");
+
+    assertThrows(IllegalStateException.class, () -> service.removeDisk(tenantId, vm.getId(), 1));
+    verifyNoInteractions(workflow);
+
+    service.addDisk(tenantId, vm.getId(), disk(4096));
+    assertEquals(2, disks().get(2).getSlot());
+  }
+
+  @Test
   void removingAMissingDiskIsNotFound() {
     assertThrows(EntityNotFoundException.class, () -> service.removeDisk(tenantId, vm.getId(), 7));
   }

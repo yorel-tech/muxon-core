@@ -20,6 +20,7 @@ import com.yorel.muxon.db.model.VmEntity;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -122,6 +123,39 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   List<String> findNamesWithIsoAttached(
       @Param("itemIds") Collection<String> itemIds,
       @Param("providerIds") Collection<UUID> providerIds);
+
+  /** IDs on the hypervisor of the VMs that Muxon manages on this provider. */
+  @Query(
+      value =
+          "SELECT v.external_id FROM vms v "
+              + "JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id "
+              + "JOIN datacenters d ON d.id = g.datacenter_id "
+              + "JOIN node_clusters c ON c.id = d.node_cluster_id "
+              + "WHERE c.provider_id = :providerId "
+              + "AND v.status <> 'DELETED' AND v.external_id IS NOT NULL",
+      nativeQuery = true)
+  Set<String> findManagedExternalIds(@Param("providerId") UUID providerId);
+
+  /** VMs that Muxon is creating on this provider and whose hypervisor ID it does not know yet. */
+  @Query(
+      value =
+          "SELECT v.* FROM vms v "
+              + "JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id "
+              + "JOIN datacenters d ON d.id = g.datacenter_id "
+              + "JOIN node_clusters c ON c.id = d.node_cluster_id "
+              + "WHERE c.provider_id = :providerId AND v.external_id IS NULL "
+              + "AND v.status IN ('PENDING', 'PLANNED', 'PROVISIONING')",
+      nativeQuery = true)
+  List<VmEntity> findBeingCreated(@Param("providerId") UUID providerId);
+
+  /** Adopted VMs of a datacenter in any status but this one. */
+  @Query(
+      "SELECT v FROM VmEntity v WHERE v.adoptedAt IS NOT NULL AND v.status <> :status "
+          + "AND v.tenantDatacenterGrantId IN "
+          + "(SELECT g.id FROM TenantDatacenterGrantEntity g WHERE g.datacenter.id = :datacenterId) "
+          + "ORDER BY v.name")
+  List<VmEntity> findAdoptedByDatacenterIdAndStatusNot(
+      @Param("datacenterId") UUID datacenterId, @Param("status") VmStatus status);
 
   /** Count VMs by tenant datacenter grant */
   long countByTenantDatacenterGrantId(UUID tenantDatacenterGrantId);

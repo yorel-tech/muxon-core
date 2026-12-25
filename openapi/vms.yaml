@@ -88,6 +88,13 @@ components:
           description: >
             The disk's device number on the VM (scsiN on Proxmox, vda onwards on Libvirt). Slot 0 is
             the boot disk. When absent, it is the disk's position in the list.
+        fixed:
+          type: boolean
+          readOnly: true
+          nullable: true
+          description: >
+            True for a disk of an adopted VM that Muxon cannot resize or remove, because it is not
+            attached in the way Muxon attaches disks. Its slot is then only a number in this list.
         state:
           $ref: '#/components/schemas/DeviceState'
 

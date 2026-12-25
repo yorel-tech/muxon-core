@@ -147,6 +147,10 @@ public class VmEntity {
   @Column(name = "stopped_at", nullable = true)
   private Instant stoppedAt;
 
+  /** When an administrator put an existing hypervisor VM under Muxon; null if Muxon created it. */
+  @Column(name = "adopted_at", nullable = true)
+  private Instant adoptedAt;
+
   // Audit fields
   @Column(name = "created_by", nullable = true)
   private UUID createdBy;
@@ -419,6 +423,14 @@ public class VmEntity {
 
   public void setStoppedAt(Instant stoppedAt) {
     this.stoppedAt = stoppedAt;
+  }
+
+  public Instant getAdoptedAt() {
+    return adoptedAt;
+  }
+
+  public void setAdoptedAt(Instant adoptedAt) {
+    this.adoptedAt = adoptedAt;
   }
 
   public UUID getCreatedBy() {
