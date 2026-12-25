@@ -236,4 +236,18 @@ class RoleRegistryTest {
     org.junit.jupiter.api.Assertions.assertFalse(
         registry.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("provider:manage"));
   }
+
+  @Test
+  void showbackBucketFollowsTheEnterpriseActions() {
+    assertEquals(
+        Map.of("view", false, "viewAll", true, "viewPrices", true, "managePrices", false),
+        RoleRegistry.capabilitiesFromActions(Set.of("showback:read_all", "price_list:read"))
+            .get("showback"));
+    // Core has none of these actions, not even for its administrator.
+    assertEquals(
+        Map.of("view", false, "viewAll", false, "viewPrices", false, "managePrices", false),
+        new RoleRegistry()
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("showback"));
+  }
 }
