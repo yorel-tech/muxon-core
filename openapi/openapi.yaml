@@ -234,6 +234,14 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics~1{slot}'
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/resize:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1resize'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}/revert:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1snapshots~1{snapshotId}~1revert'
 
   # Compute Profiles
   /api/v1/tenants/{tenantId}/compute-profiles:

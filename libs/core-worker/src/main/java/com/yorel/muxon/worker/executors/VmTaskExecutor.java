@@ -33,6 +33,7 @@ import com.yorel.muxon.db.model.SecurityGroupRuleEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
@@ -40,6 +41,7 @@ import com.yorel.muxon.db.repository.SecurityGroupRuleRepository;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderContext;
@@ -56,6 +58,9 @@ import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.NetworkProvider;
@@ -140,6 +145,8 @@ public class VmTaskExecutor {
 
   @Autowired private StorageOverrideRepository storageOverrideRepository;
 
+  @Autowired private VmSnapshotRepository vmSnapshotRepository;
+
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
   @Autowired(required = false)
@@ -202,6 +209,13 @@ public class VmTaskExecutor {
         case "VM_PUBLISH_TEMPLATE_COMMAND" -> processVmPublishTemplateCommand(entry);
         case "VM_MIGRATE_COMMAND" -> processVmMigrateCommand(entry);
         case "VM_DEVICE_CHANGE_COMMAND" -> processVmDeviceChangeCommand(entry);
+        case VmQueueCommands.RESIZE -> processVmResizeCommand(entry);
+        case VmQueueCommands.SNAPSHOT_CREATE ->
+            processSnapshotCommand(entry, SnapshotAction.CREATE);
+        case VmQueueCommands.SNAPSHOT_DELETE ->
+            processSnapshotCommand(entry, SnapshotAction.DELETE);
+        case VmQueueCommands.SNAPSHOT_REVERT ->
+            processSnapshotCommand(entry, SnapshotAction.REVERT);
         case VmQueueCommands.CONSOLE_RESOLVE -> processVmConsoleResolveCommand(entry);
         default -> {
           log.warn("Unknown VM queue type: {}", queueType);
@@ -1205,6 +1219,144 @@ public class VmTaskExecutor {
               : "Template export failed";
       failTask(entry, msg);
     }
+  }
+
+  // ── Resize ────────────────────────────────────────────────────────────────
+
+  /**
+   * Always publishes {@code vm.resized}, with whatever was applied, so that core-services records
+   * it and releases the reservation.
+   */
+  @Transactional
+  protected void processVmResizeCommand(CommandMessage entry) {
+    UUID vmId = entry.entityId();
+    VmResizeResult result;
+    try {
+      VmEntity vm = vmRepository.findById(vmId).orElse(null);
+      VmProvider provider =
+          vm == null
+              ? null
+              : providerRegistry
+                  .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+                  .orElse(null);
+      if (provider == null) {
+        result = VmResizeResult.failure(vm == null ? "VM not found" : "No provider available");
+      } else {
+        result = provider.resizeVm(resizeRequest(entry, vm)).join();
+      }
+    } catch (Exception e) {
+      log.error("Resize of VM {} failed: {}", vmId, e.getMessage(), e);
+      result = VmResizeResult.failure(String.valueOf(e.getMessage()));
+    }
+
+    Map<String, Object> applied = new HashMap<>();
+    if (result.cpus() != null) applied.put("cpus", result.cpus());
+    if (result.memoryMb() != null) applied.put("memory_mb", result.memoryMb());
+    Map<String, Long> disks = new HashMap<>();
+    result.diskSizesMb().forEach((slot, size) -> disks.put(slot.toString(), size));
+    applied.put("disk_sizes_mb", disks);
+    publishEntityEvent(EntityEventTypes.VM_RESIZED, vmId, entry.id(), applied);
+
+    if (result.succeeded()) {
+      completeTask(entry);
+    } else {
+      failTask(entry, result.errorMessage());
+    }
+  }
+
+  private VmResizeRequest resizeRequest(CommandMessage entry, VmEntity vm) {
+    Map<String, Object> payload = entry.payload();
+    Map<Integer, Long> disks = new java.util.TreeMap<>();
+    if (payload.get("diskSizesMb") instanceof Map<?, ?> sizes) {
+      sizes.forEach(
+          (slot, size) ->
+              disks.put(Integer.parseInt(slot.toString()), Long.parseLong(size.toString())));
+    }
+    return new VmResizeRequest(
+        vm.getId(),
+        vm.getExternalId(),
+        intValue(payload.get("cpus")),
+        intValue(payload.get("memoryMb")),
+        disks,
+        correlationId(entry));
+  }
+
+  private static Integer intValue(Object value) {
+    return value == null ? null : Integer.valueOf(value.toString());
+  }
+
+  // ── Snapshots ─────────────────────────────────────────────────────────────
+
+  private enum SnapshotAction {
+    CREATE(EntityEventTypes.VM_SNAPSHOT_CREATED, EntityEventTypes.VM_SNAPSHOT_CREATE_FAILED),
+    DELETE(EntityEventTypes.VM_SNAPSHOT_DELETED, EntityEventTypes.VM_SNAPSHOT_DELETE_FAILED),
+    REVERT(EntityEventTypes.VM_SNAPSHOT_REVERTED, EntityEventTypes.VM_SNAPSHOT_REVERT_FAILED);
+
+    private final String done;
+    private final String failed;
+
+    SnapshotAction(String done, String failed) {
+      this.done = done;
+      this.failed = failed;
+    }
+  }
+
+  @Transactional
+  protected void processSnapshotCommand(CommandMessage entry, SnapshotAction action) {
+    UUID vmId = entry.entityId();
+    UUID snapshotId = UUID.fromString(entry.payload().get("snapshotId").toString());
+    VmOperationResult result;
+    try {
+      result = runSnapshotAction(entry, action, snapshotId);
+    } catch (Exception e) {
+      log.error("Snapshot {} of VM {} failed: {}", action, vmId, e.getMessage(), e);
+      result = VmOperationResult.failure(String.valueOf(e.getMessage()));
+    }
+
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("snapshot_id", snapshotId.toString());
+    if (result.resultType() == VmOperationResult.ResultType.SUCCESS) {
+      if (result.vmInfo() != null && result.vmInfo().powerState() != null) {
+        payload.put("power_state", result.vmInfo().powerState().name());
+      }
+      publishEntityEvent(action.done, vmId, entry.id(), payload);
+      completeTask(entry);
+    } else {
+      publishEntityEvent(action.failed, vmId, entry.id(), payload);
+      failTask(entry, safeMessage(result));
+    }
+  }
+
+  private VmOperationResult runSnapshotAction(
+      CommandMessage entry, SnapshotAction action, UUID snapshotId) {
+    VmEntity vm = vmRepository.findById(entry.entityId()).orElse(null);
+    if (vm == null) {
+      return VmOperationResult.failure("VM not found");
+    }
+    VmSnapshotEntity snapshot = vmSnapshotRepository.findById(snapshotId).orElse(null);
+    if (snapshot == null) {
+      return VmOperationResult.failure("Snapshot not found");
+    }
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElse(null);
+    if (provider == null) {
+      return VmOperationResult.failure("No provider available");
+    }
+    VmSnapshotRequest request =
+        new VmSnapshotRequest(
+            vm.getId(),
+            vm.getExternalId(),
+            VmSnapshotRequest.hypervisorName(snapshot.getId()),
+            snapshot.getName(),
+            snapshot.isIncludeMemory(),
+            correlationId(entry));
+    return switch (action) {
+      case CREATE -> provider.createSnapshot(request).join();
+      case DELETE -> provider.deleteSnapshot(request).join();
+      case REVERT -> provider.revertSnapshot(request).join();
+    };
   }
 
   // ── Console Resolve (special: writes result back into command payload) ────

@@ -965,6 +965,92 @@ components:
         message:
           type: string
 
+    VmResizeRequest:
+      type: object
+      description: >
+        The new size of a VM. Anything left out stays as it is. CPUs and memory can only be changed
+        while the VM is stopped. Disks can also grow while it runs, and cannot shrink.
+      properties:
+        cpus:
+          type: integer
+          minimum: 1
+          maximum: 128
+        memorySizeMb:
+          type: integer
+          minimum: 512
+          maximum: 1048576
+        disks:
+          type: array
+          maxItems: 31
+          items:
+            $ref: '#/components/schemas/VmDiskResize'
+
+    VmDiskResize:
+      type: object
+      required:
+        - slot
+        - sizeMb
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: The disk's slot, which is its position in spec.storage.disks unless it has a slot
+        sizeMb:
+          type: integer
+          minimum: 1
+
+    VmSnapshotCreateRequest:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        description:
+          type: string
+          maxLength: 255
+        include_memory:
+          type: boolean
+          default: false
+          description: Also save the memory of a running VM, so that a revert resumes it
+
+    VmSnapshot:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        include_memory:
+          type: boolean
+        status:
+          type: string
+          enum: [CREATING, AVAILABLE, DELETING, REVERTING, ERROR]
+        cpus:
+          type: integer
+          description: CPUs the VM had when the snapshot was taken
+        memorySizeMb:
+          type: integer
+          description: Memory the VM had when the snapshot was taken
+        created_at:
+          type: string
+          format: date-time
+
+    VmSnapshotListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VmSnapshot'
+
     Error:
       type: object
       required:

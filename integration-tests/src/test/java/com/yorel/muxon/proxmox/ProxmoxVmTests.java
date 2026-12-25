@@ -251,6 +251,50 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     assertDisks(vm, 3, 2, 1);
   }
 
+  @Test
+  public void resizeSnapshotAndRevert() {
+    CreatedVm vm = createVm(null, 1);
+    assertAccepted(VmTestUtil.stopVm(vm.id()));
+    waitForStatus(vm.id(), "STOPPED");
+
+    String path = "/tenants/" + tenantId + "/vms/" + vm.id();
+    assertAccepted(as(accessToken).body(Map.of("name", "before-resize")).post(path + "/snapshots"));
+    waitFor("Snapshot available", () -> "AVAILABLE".equals(snapshotStatus(path)));
+
+    assertAccepted(
+        as(accessToken)
+            .body(
+                Map.of(
+                    "cpus",
+                    2,
+                    "memorySizeMb",
+                    768,
+                    "disks",
+                    List.of(Map.of("slot", 0, "sizeMb", 2048))))
+            .post(path + "/resize"));
+    waitFor(
+        "VM resized", () -> VmTestUtil.getVm(vm.id()).jsonPath().getInt("spec.compute.cpus") == 2);
+    JsonNode config = proxmox.config(vm.node(), vm.vmid());
+    assertEquals(2, config.path("cores").asInt());
+    assertEquals(768, config.path("memory").asInt());
+    assertDisks(vm, 2);
+
+    String snapshotId =
+        as(accessToken).get(path + "/snapshots").jsonPath().getString("items[0].id");
+    assertAccepted(as(accessToken).post(path + "/snapshots/" + snapshotId + "/revert"));
+    waitFor(
+        "VM reverted", () -> VmTestUtil.getVm(vm.id()).jsonPath().getInt("spec.compute.cpus") == 1);
+    assertEquals(512, proxmox.config(vm.node(), vm.vmid()).path("memory").asInt());
+    assertDisks(vm, 1);
+
+    assertAccepted(as(accessToken).delete(path + "/snapshots/" + snapshotId));
+    waitFor("Snapshot deleted", () -> snapshotStatus(path) == null);
+  }
+
+  private static String snapshotStatus(String vmPath) {
+    return as(accessToken).get(vmPath + "/snapshots").jsonPath().getString("items[0].status");
+  }
+
   private record CreatedVm(String id, String vmid, String node) {}
 
   /** Creates a VM with disks of these sizes and waits until it runs. */

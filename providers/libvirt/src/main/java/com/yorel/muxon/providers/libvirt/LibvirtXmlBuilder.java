@@ -164,7 +164,7 @@ public class LibvirtXmlBuilder {
 
     List<String> usedTargets = new ArrayList<>();
     for (int i = 0; i < diskPaths.size(); i++) {
-      String target = diskTarget(i);
+      String target = diskDevice(i);
       usedTargets.add(target);
       xml.append("    <disk type='file' device='disk'>\n");
       xml.append("      <driver name='qemu' type='qcow2' cache='writeback'/>\n");
@@ -232,7 +232,7 @@ public class LibvirtXmlBuilder {
   }
 
   /** Name of the n-th disk: vda to vdz, then vdaa, vdab and so on. */
-  static String diskTarget(int index) {
+  static String diskDevice(int index) {
     String last = String.valueOf((char) ('a' + index % 26));
     return "vd" + (index < 26 ? "" : (char) ('a' + index / 26 - 1)) + last;
   }

@@ -48,6 +48,9 @@ import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.VmResizeRequest;
+import com.yorel.muxon.providers.VmResizeResult;
+import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -430,6 +433,78 @@ public class ProxmoxVmProvider implements VmProvider {
             .retryable(e instanceof ProxmoxApiException api && api.retryable())
             .build();
     return new VmOperationResult(type, null, message, error);
+  }
+
+  @Override
+  public CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
+    logger.info("VM {} resize on Proxmox provider {}", request.vmId(), providerId);
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            return dayTwo().resize(vmid(request.externalVmId()), request);
+          } catch (RuntimeException e) {
+            logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
+            return VmResizeResult.failure("Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "snapshot",
+        request,
+        (vms, vmid) -> {
+          vms.createSnapshot(vmid, request);
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> deleteSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation(
+        "delete the snapshot of",
+        request,
+        (vms, vmid) -> {
+          vms.deleteSnapshot(vmid, request);
+          return null;
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> revertSnapshot(VmSnapshotRequest request) {
+    return snapshotOperation("revert", request, (vms, vmid) -> vms.revertSnapshot(vmid, request));
+  }
+
+  private CompletableFuture<VmOperationResult> snapshotOperation(
+      String operation,
+      VmSnapshotRequest request,
+      BiFunction<ProxmoxVmDayTwo, Integer, VmInfo> action) {
+    logger.info("VM {}: {} on Proxmox provider {}", request.vmId(), operation, providerId);
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            return VmOperationResult.success(action.apply(dayTwo(), vmid(request.externalVmId())));
+          } catch (RuntimeException e) {
+            logger.error("Failed to {} VM {}: {}", operation, request.vmId(), e.getMessage(), e);
+            return powerFailure(operation, e);
+          }
+        });
+  }
+
+  private ProxmoxVmDayTwo dayTwo() {
+    ProviderEntity provider =
+        providerRepository
+            .findById(providerId)
+            .orElseThrow(() -> new IllegalStateException("Provider not found"));
+    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getCredentials());
+  }
+
+  private static int vmid(String externalId) {
+    if (externalId == null || externalId.isBlank()) {
+      throw new IllegalStateException("VM has no external ID (Proxmox VMID)");
+    }
+    return Integer.parseInt(externalId.trim());
   }
 
   @Override

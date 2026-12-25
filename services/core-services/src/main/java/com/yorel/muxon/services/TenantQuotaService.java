@@ -77,21 +77,17 @@ public class TenantQuotaService {
   /** Like {@link #checkVmFits}, for several VMs that are inserted together. */
   @Transactional(propagation = Propagation.MANDATORY)
   public void checkVmsFit(UUID grantId, List<VmSpec> requestedSpecs) {
-    TenantDatacenterGrantEntity grant =
-        entityManager.find(TenantDatacenterGrantEntity.class, grantId);
-    if (grant == null) {
-      throw new EntityNotFoundException("Tenant datacenter grant not found");
-    }
-    // Refresh rather than a locking query: the grant may already be loaded in this persistence
-    // context, and a query would hand back that copy with limits read before the lock was held.
-    entityManager.refresh(grant, LockModeType.PESSIMISTIC_WRITE);
+    check(grantId, lockGrant(grantId), sum(requestedSpecs));
+  }
+
+  /** Fails if adding {@code requested} to what the grant uses would exceed one of its limits. */
+  private void check(UUID grantId, TenantDatacenterGrantEntity grant, Usage requested) {
     if (grant.getLimits() == null || grant.getLimits().isEmpty()) {
       return;
     }
 
     ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
     Usage used = getUsage(grantId);
-    Usage requested = sum(requestedSpecs);
 
     Map<String, String> violations = new LinkedHashMap<>();
     checkCount(violations, "maxVms", "VMs", limits.getMaxVms(), used.vms(), requested.vms());
@@ -137,32 +133,53 @@ public class TenantQuotaService {
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public void checkDiskFits(UUID grantId, long sizeMb, String storageClass) {
+    check(
+        grantId,
+        lockGrant(grantId),
+        new Usage(0, 0, 0, sizeMb, storageClass == null ? Map.of() : Map.of(storageClass, sizeMb)));
+  }
+
+  /** Holds the grant's limits until the caller's transaction ends, so that changes take turns. */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public TenantDatacenterGrantEntity lockGrant(UUID grantId) {
     TenantDatacenterGrantEntity grant =
         entityManager.find(TenantDatacenterGrantEntity.class, grantId);
     if (grant == null) {
       throw new EntityNotFoundException("Tenant datacenter grant not found");
     }
+    // Refresh rather than a locking query: the grant may already be loaded in this persistence
+    // context, and a query would hand back that copy with limits read before the lock was held.
     entityManager.refresh(grant, LockModeType.PESSIMISTIC_WRITE);
-    if (grant.getLimits() == null || grant.getLimits().isEmpty()) {
-      return;
-    }
-    ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
-    Usage used = getUsage(grantId);
-    Map<String, String> violations = new LinkedHashMap<>();
-    checkSize(
-        violations, "maxStorageGb", "storage", limits.getMaxStorageGb(), used.storageMb(), sizeMb);
-    if (storageClass != null && limits.getStorageClassLimitsGb() != null) {
-      checkSize(
-          violations,
-          "storageClassLimitsGb." + storageClass,
-          "storage in class " + storageClass,
-          limits.getStorageClassLimitsGb().get(storageClass),
-          used.storageMbByClass().getOrDefault(storageClass, 0L),
-          sizeMb);
-    }
-    if (!violations.isEmpty()) {
-      throw new QuotaExceededException(violations);
-    }
+    return grant;
+  }
+
+  /**
+   * Checks that changing one of the grant's VMs from {@code current} to {@code next} stays within
+   * the limits. Only what grows is checked, so a VM can always be made smaller.
+   *
+   * @throws QuotaExceededException if any limit would be exceeded
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkChangeFits(UUID grantId, VmSpec current, VmSpec next) {
+    TenantDatacenterGrantEntity grant = lockGrant(grantId);
+    Usage before = sum(List.of(current));
+    Usage after = sum(List.of(next));
+    Map<String, Long> byClass = new HashMap<>();
+    after
+        .storageMbByClass()
+        .forEach(
+            (storageClass, mb) ->
+                byClass.put(
+                    storageClass, mb - before.storageMbByClass().getOrDefault(storageClass, 0L)));
+    check(
+        grantId,
+        grant,
+        new Usage(
+            after.vms() - before.vms(),
+            after.cpus() - before.cpus(),
+            after.memoryMb() - before.memoryMb(),
+            after.storageMb() - before.storageMb(),
+            byClass));
   }
 
   /** Resources currently counted against a grant. */
@@ -215,7 +232,7 @@ public class TenantQuotaService {
       Integer limit,
       long used,
       long requested) {
-    if (limit != null && used + requested > limit) {
+    if (limit != null && requested > 0 && used + requested > limit) {
       violations.put(
           limitName,
           String.format("%s: %d requested, %d of %d in use", label, requested, used, limit));
@@ -229,7 +246,7 @@ public class TenantQuotaService {
       Integer limitGb,
       long usedMb,
       long requestedMb) {
-    if (limitGb != null && usedMb + requestedMb > limitGb * MB_PER_GB) {
+    if (limitGb != null && requestedMb > 0 && usedMb + requestedMb > limitGb * MB_PER_GB) {
       violations.put(
           limitName,
           String.format(
