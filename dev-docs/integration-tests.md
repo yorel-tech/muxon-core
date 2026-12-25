@@ -62,6 +62,34 @@ Proxmox configuration afterwards, so the user needs permission to manage storage
 The tests delete the VMs they create. The copied template images stay in `local`, because the containers
 stop before Muxon removes them. The tests fail, and are not skipped, when a setting is missing.
 
+### Scale test
+
+`MuxonScaleTest` creates the v1 target of 100 tenants and 2,000 VMs through the API, on a simulated
+three-node Proxmox cluster (`FakePveCluster`), then times the reads the console makes. No hypervisor is
+needed. The `test` task leaves it out. A full-size run takes about 20 minutes on 4 CPUs:
+
+```bash
+./gradlew :integration-tests:scaleTest
+```
+
+It builds on the same images as the other integration tests. The containers reach the simulated cluster
+on the gateway address of their Docker network, so the test machine's firewall must allow that. The
+report is written to `integration-tests/build/reports/scale/report.md`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MUXON_SCALE_TENANTS` | 100 | Tenants to create |
+| `MUXON_SCALE_VMS` | 2000 | VMs, spread evenly over the tenants |
+| `MUXON_SCALE_CLIENTS` | 8 | Requests sent at the same time |
+| `MUXON_SCALE_READ_SAMPLES` | 200 | Requests per kind of read |
+| `MUXON_SCALE_PVE_TASK_MS` | 0 | How long each simulated Proxmox task takes |
+| `MUXON_SCALE_READ_P95_MS` | 2000 | The test fails when a read is slower than this at the 95th percentile |
+| `MUXON_SCALE_PROVISION_TIMEOUT_MIN` | 90 | How long to wait for all VMs to be created |
+
+The run fails when a request fails, a VM does not reach `ACTIVE`, a tenant sees the wrong number of VMs
+or a read is over its budget. The simulated cluster answers at once unless told otherwise, so the times
+are Muxon's own. A real cluster is slower.
+
 ### Without a hypervisor
 
 No hypervisor is behind the other tests. The orchestrator accepts a Libvirt provider after checking its
