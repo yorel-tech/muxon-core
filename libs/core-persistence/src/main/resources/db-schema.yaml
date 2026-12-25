@@ -40,6 +40,7 @@ tables:
       description: { type: varchar(1000), nullable: true }
       role: { type: text, nullable: true }
       cpu_total: { type: int, nullable: true }
+      cpu_sockets: { type: int, nullable: true }
       mem_mb: { type: int, nullable: true }
       capabilities: { type: text[], nullable: true }
       resources: { type: jsonb, nullable: true }

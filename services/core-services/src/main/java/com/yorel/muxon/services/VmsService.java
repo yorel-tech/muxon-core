@@ -558,6 +558,20 @@ public class VmsService {
       // entityPage = vmRepository.findByStatus(...);
     }
 
+    return toListResponse(entityPage, page, perPage);
+  }
+
+  /** The VMs in a stack, newest first. Deleted VMs are no longer part of it. */
+  public VmListResponse listStackVms(UUID stackId, int page, int perPage) {
+    Pageable pageable = PageRequest.of(page - 1, perPage, vmListSort(null, null));
+    return toListResponse(
+        vmRepository.findByStackIdAndStatusNot(
+            stackId, com.yorel.muxon.api.enums.VmStatus.DELETED, pageable),
+        page,
+        perPage);
+  }
+
+  private VmListResponse toListResponse(Page<VmEntity> entityPage, int page, int perPage) {
     boolean showsInfrastructure = infrastructureAccess.isAllowed();
     List<Vm> vms =
         entityPage.getContent().stream()
