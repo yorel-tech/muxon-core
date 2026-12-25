@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -42,6 +43,8 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -66,6 +69,7 @@ class VmsServiceOperationTest {
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final AuthorizationService authorization = mock(AuthorizationService.class);
+  private final LeaseService leases = mock(LeaseService.class);
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final VmsService service = new VmsService();
   private final VmEntity vm = new VmEntity();
@@ -77,6 +81,7 @@ class VmsServiceOperationTest {
     ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
     ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
     ReflectionTestUtils.setField(service, "nodeRepository", nodes);
+    ReflectionTestUtils.setField(service, "leaseService", leases);
     ReflectionTestUtils.setField(
         service, "infrastructureAccess", new InfrastructureAccess(authorization));
     vm.setId(UUID.randomUUID());
@@ -113,6 +118,19 @@ class VmsServiceOperationTest {
   @Test
   void ejectingWithoutAnInstallIsoIsRefused() {
     assertThrows(IllegalArgumentException.class, this::ejectInstallIso);
+
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void anExpiredVmIsNotStartedRestartedOrResumed() {
+    doThrow(new ActionNotAllowedException("expired")).when(leases).requireNotExpired(vm);
+
+    assertThrows(ActionNotAllowedException.class, () -> service.restartVm(tenantId, vm.getId()));
+    vm.setStatus(VmStatus.STOPPED);
+    assertThrows(ActionNotAllowedException.class, () -> service.startVm(tenantId, vm.getId()));
+    vm.setStatus(VmStatus.SUSPENDED);
+    assertThrows(ActionNotAllowedException.class, () -> service.resumeVm(tenantId, vm.getId()));
 
     verifyNoInteractions(workflow);
   }

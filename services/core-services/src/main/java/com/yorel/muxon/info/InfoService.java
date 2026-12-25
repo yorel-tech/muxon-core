@@ -34,18 +34,18 @@ public class InfoService {
   private final Edition edition;
   private final String productName;
   private final String version;
-  private final LicenseCapabilityProvider licensedCapabilityProvider;
+  private final LicenseViewProvider licenseViewProvider;
 
   public InfoService(
       CapabilityRegistry capabilityRegistry,
       ModuleRegistry moduleRegistry,
-      LicenseCapabilityProvider licensedCapabilityProvider,
+      LicenseViewProvider licenseViewProvider,
       @Value("${muxon.edition:CORE}") String editionValue,
       @Value("${muxon.product:Muxon}") String productName,
       @Value("${muxon.version:unknown}") String version) {
     this.capabilityRegistry = capabilityRegistry;
     this.moduleRegistry = moduleRegistry;
-    this.licensedCapabilityProvider = licensedCapabilityProvider;
+    this.licenseViewProvider = licenseViewProvider;
     this.edition = Edition.valueOf(editionValue.toUpperCase());
     this.productName = productName;
     this.version = version;
@@ -61,7 +61,7 @@ public class InfoService {
                     new ModuleView(m.getId(), m.getDisplayName(), m.getCategory(), m.getMetadata()))
             .collect(Collectors.toList());
 
-    LicenseView license = licensedCapabilityProvider.getLicenseView();
+    LicenseView license = licenseViewProvider.getLicenseView();
 
     // Extras is kept flexible for simple boolean flags used directly by the UI.
     Map<String, Object> extras = Map.of();

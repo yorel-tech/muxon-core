@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -32,4 +34,10 @@ public interface NodeRepository extends JpaRepository<NodeEntity, java.util.UUID
   List<NodeEntity> findByCluster_IdIn(Collection<UUID> clusterIds);
 
   Optional<NodeEntity> findByProvider_IdAndExternalId(UUID providerId, String externalId);
+
+  /** The nodes of the cluster behind the datacenter of a tenant's grant. */
+  @Query(
+      "SELECT n FROM NodeEntity n, TenantDatacenterGrantEntity g "
+          + "WHERE g.id = :grantId AND n.cluster.id = g.datacenter.nodeCluster.id")
+  List<NodeEntity> findByGrantId(@Param("grantId") UUID grantId);
 }

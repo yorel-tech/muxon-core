@@ -157,7 +157,7 @@ class BlueprintDeployServiceTest {
     grant.setDatacenter(datacenter);
     when(grants.findByIdAndTenant_Id(grantId, tenantId)).thenReturn(Optional.of(grant));
     stack.setId(stackId);
-    when(stacks.create(tenantId, datacenterId, "shop", null, null)).thenReturn(stack);
+    when(stacks.create(tenantId, datacenterId, "shop", null, null, null)).thenReturn(stack);
 
     when(subnets.findInGrantByStatusNot(eq(grantId), any())).thenReturn(List.of(subnet));
     template.setId(UUID.randomUUID());
@@ -187,7 +187,7 @@ class BlueprintDeployServiceTest {
     VmEntity vm = new VmEntity();
     vm.setId(UUID.randomUUID());
     vm.setName(request.getName());
-    return new NewVm(vm, request.getSpec(), request);
+    return new NewVm(vm, request.getSpec(), request, null);
   }
 
   private static SubnetEntity subnet(String vpcName, String name) {
@@ -242,7 +242,7 @@ class BlueprintDeployServiceTest {
 
     InOrder order = inOrder(transactions, stacks, vms);
     order.verify(transactions).getTransaction(any());
-    order.verify(stacks).create(any(), any(), any(), any(), any());
+    order.verify(stacks).create(any(), any(), any(), any(), any(), any());
     order.verify(vms).saveVms(any(), any(), any());
     order.verify(transactions).commit(any());
     order.verify(vms, org.mockito.Mockito.times(3)).dispatchCreate(any(), any());

@@ -17,6 +17,7 @@ package com.yorel.muxon.worker.executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -36,6 +37,7 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.nio.file.Path;
 import java.util.Map;
@@ -71,6 +73,7 @@ class VmCreateFailureTest {
   @Mock TenantAwareVmProviderRegistry providerRegistry;
   @Mock VmProvider provider;
   @Mock ProviderContext context;
+  @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1);
   @Spy ObjectMapper objectMapper = new ObjectMapper();
   @InjectMocks VmTaskExecutor executor;
   @TempDir Path seeds;
@@ -95,7 +98,7 @@ class VmCreateFailureTest {
     when(context.getMetadata()).thenReturn(Map.of("targetNode", "pve1"));
     when(vmRepository.findById(vmId)).thenReturn(Optional.of(vm));
     when(provider.id()).thenReturn("proxmox");
-    when(providerRegistry.createContextForTenantDatacenter(grantId))
+    when(providerRegistry.createContextForNewVm(eq(grantId), eq(vmId), anyLong()))
         .thenReturn(Optional.of(context));
     when(providerRegistry.resolveProviderForTenantDatacenter(grantId))
         .thenReturn(Optional.of(provider));

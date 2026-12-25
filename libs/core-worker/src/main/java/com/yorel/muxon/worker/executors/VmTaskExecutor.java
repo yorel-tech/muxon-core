@@ -46,6 +46,7 @@ import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderContext;
+import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmCreationRequest;
@@ -86,6 +87,7 @@ import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
 import com.yorel.muxon.spi.queue.VmQueueCommands;
 import com.yorel.muxon.worker.support.ContentItemResolution;
 import com.yorel.muxon.worker.support.GuestSecrets;
+import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -150,6 +152,8 @@ public class VmTaskExecutor {
   @Autowired private VmSnapshotRepository vmSnapshotRepository;
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
+
+  @Autowired private NodeBuildSlots nodeBuildSlots;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -239,7 +243,8 @@ public class VmTaskExecutor {
     if (vm == null) return;
 
     Optional<ProviderContext> contextOpt =
-        providerRegistry.createContextForTenantDatacenter(vm.getTenantDatacenterGrantId());
+        providerRegistry.createContextForNewVm(
+            vm.getTenantDatacenterGrantId(), vmId, VmComputeSize.fromSpec(vm.getSpec()).memoryMb());
     if (contextOpt.isEmpty()) {
       log.debug(
           "VM create: no provider context for grantId={} vmId={}",
@@ -426,7 +431,10 @@ public class VmTaskExecutor {
             summarizeProviderContext(contextOpt.get()));
       }
       log.info("Creating VM {} with provider {}", vmId, provider.id());
-      result = provider.createVm(createRequest).join();
+      result =
+          nodeBuildSlots.build(
+              createContext.getMetadata().get("providerId") + "/" + selectedNode(createContext),
+              () -> provider.createVm(createRequest).join());
     } catch (RuntimeException e) {
       log.error("Creating VM {} failed: {}", vmId, e.getMessage(), e);
       if (customizationSeed != null) {
@@ -1117,8 +1125,7 @@ public class VmTaskExecutor {
       VmNicPlanner.requireCompatibleNode(node, eligibleNodes(intent.subnetId()));
     }
     ResolvedNicAttachment nic =
-        VmNicPlanner.withPolicies(
-            resolveSubnetNic(intent.subnetId()), intent.securityGroupIds());
+        VmNicPlanner.withPolicies(resolveSubnetNic(intent.subnetId()), intent.securityGroupIds());
     return new ResolvedNicAttachment(
         nic.attachmentType(),
         nic.networkName(),

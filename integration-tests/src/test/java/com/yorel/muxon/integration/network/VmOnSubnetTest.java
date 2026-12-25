@@ -17,6 +17,7 @@ package com.yorel.muxon.integration.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -41,6 +42,7 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.worker.executors.VmTaskExecutor;
+import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.nio.file.Path;
 import java.util.List;
@@ -183,12 +185,14 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
 
   private void connectWorker() {
     TenantAwareVmProviderRegistry hypervisors = mock(TenantAwareVmProviderRegistry.class);
-    when(hypervisors.createContextForTenantDatacenter(grantId)).thenReturn(Optional.of(context));
+    when(hypervisors.createContextForNewVm(eq(grantId), eq(vmId), anyLong()))
+        .thenReturn(Optional.of(context));
     when(hypervisors.resolveProviderForTenantDatacenter(grantId))
         .thenReturn(Optional.of(hypervisor));
     when(hypervisor.id()).thenReturn("proxmox");
     when(hypervisor.createVm(any()))
         .thenReturn(CompletableFuture.completedFuture(VmCreationResult.success("101", null)));
+    ReflectionTestUtils.setField(worker, "nodeBuildSlots", new NodeBuildSlots(1));
     Map.of(
             "commandQueue",
             commands,

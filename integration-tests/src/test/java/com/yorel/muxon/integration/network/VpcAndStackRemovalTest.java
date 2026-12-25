@@ -195,7 +195,7 @@ class VpcAndStackRemovalTest extends StorageIntegrationTestBase {
   }
 
   private StackEntity createStack() {
-    return stackService.create(tenantId, datacenterId, "shop", null, null);
+    return stackService.create(tenantId, datacenterId, "shop", null, null, null);
   }
 
   private VmListResponse listVms(UUID tenantId, UUID stackId, int page, int perPage) {

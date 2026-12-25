@@ -119,6 +119,10 @@ components:
         description:
           type: string
           maxLength: 1000
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the stack and its VMs expire. Leave it out for a stack that does not.
         inputs:
           type: object
           additionalProperties: true
