@@ -75,7 +75,8 @@ public class RoleRegistry {
             Permission.VPC_READ,
             Permission.STACK_READ,
             Permission.STACK_EDIT,
-            Permission.STACK_MANAGE));
+            Permission.STACK_MANAGE,
+            Permission.BLUEPRINT_READ));
     fixed.put(
         WORKLOAD_USER,
         List.of(
@@ -84,7 +85,8 @@ public class RoleRegistry {
             Permission.COMPUTE_PROFILE_READ,
             Permission.CONTENT_LIBRARY_READ,
             Permission.VPC_READ,
-            Permission.STACK_READ));
+            Permission.STACK_READ,
+            Permission.BLUEPRINT_READ));
     FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
 
@@ -199,16 +201,18 @@ public class RoleRegistry {
     // Each flag mirrors the action the matching VM endpoint requires.
     out.put(
         "vm",
-        Map.of(
-            "create", actions.contains("vm:manage"),
-            "start", actions.contains("vm:manage"),
-            "stop", actions.contains("vm:manage"),
-            "update", actions.contains("vm:edit"),
-            "delete", actions.contains("vm:manage"),
-            "view", actions.contains("vm:read"),
-            "consoleAccess", actions.contains("vm:console"),
-            "attachIso", actions.contains("vm:manage"),
-            "publishTemplate", actions.contains("content_library:publish_template")));
+        Map.ofEntries(
+            Map.entry("create", actions.contains("vm:manage")),
+            Map.entry("start", actions.contains("vm:manage")),
+            Map.entry("stop", actions.contains("vm:manage")),
+            Map.entry("update", actions.contains("vm:edit")),
+            Map.entry("delete", actions.contains("vm:manage")),
+            Map.entry("view", actions.contains("vm:read")),
+            Map.entry("consoleAccess", actions.contains("vm:console")),
+            Map.entry("attachIso", actions.contains("vm:manage")),
+            Map.entry("publishTemplate", actions.contains("content_library:publish_template")),
+            Map.entry("resize", actions.contains("vm:manage")),
+            Map.entry("snapshot", actions.contains("vm:manage"))));
 
     out.put(
         "contentLibrary",
@@ -250,6 +254,13 @@ public class RoleRegistry {
             "create", actions.contains("stack:manage"),
             "update", actions.contains("stack:edit"),
             "delete", actions.contains("stack:manage")));
+
+    out.put(
+        "blueprint",
+        Map.of(
+            "view", actions.contains("blueprint:read"),
+            "manage", actions.contains("blueprint:manage"),
+            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage"))));
 
     out.put(
         "storage",

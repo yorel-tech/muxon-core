@@ -387,6 +387,34 @@ public class MockVmProvider implements VmProvider {
   }
 
   @Override
+  public CompletableFuture<VmOperationResult> addDisk(VmDiskChangeRequest request) {
+    return deviceChange(request.vmId());
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeDisk(VmDiskChangeRequest request) {
+    return deviceChange(request.vmId());
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> addNic(VmNicChangeRequest request) {
+    return deviceChange(request.vmId());
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeNic(VmNicChangeRequest request) {
+    return deviceChange(request.vmId());
+  }
+
+  private CompletableFuture<VmOperationResult> deviceChange(java.util.UUID vmId) {
+    MockVm vm = vms.get(vmId.toString());
+    return CompletableFuture.completedFuture(
+        vm == null
+            ? VmOperationResult.failure("VM not found")
+            : VmOperationResult.success(vm.toVmInfo()));
+  }
+
+  @Override
   public CompletableFuture<VmTemplateExportResult> cloneVmAsTemplate(
       VmTemplateExportRequest request) {
     return CompletableFuture.completedFuture(

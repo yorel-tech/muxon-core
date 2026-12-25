@@ -511,6 +511,152 @@ paths:
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
 
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks:
+    post:
+      tags:
+        - VM Management
+      summary: Add an empty disk to a VM
+      operationId: addVmDisk
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmDiskAddRequest'
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/disks/{slot}:
+    delete:
+      tags:
+        - VM Management
+      summary: Remove a disk from a VM and delete its data
+      operationId: removeVmDisk
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 31
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
+    post:
+      tags:
+        - VM Management
+      summary: Add a network card to a VM
+      operationId: addVmNic
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmNicAddRequest'
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
+    delete:
+      tags:
+        - VM Management
+      summary: Remove a network card from a VM
+      operationId: removeVmNic
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 31
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The change is never allowed, such as removing the boot disk
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, or another change is in progress
+        '422':
+          description: A grant limit, storage class or subnet does not allow it
+
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     post:
       tags:
@@ -548,3 +694,221 @@ paths:
           $ref: './commons.yaml#/components/responses/Forbidden'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/resize:
+    post:
+      tags:
+        - VM Management
+      summary: Change CPUs and memory of a stopped VM, or grow its disks
+      operationId: resizeVm
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmResizeRequest'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The VM or snapshot is not in a state that allows this, or the VM is busy
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/Error'
+        '422':
+          description: The larger VM would exceed a limit of the tenant's datacenter grant (code QUOTA_EXCEEDED)
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots:
+    get:
+      tags:
+        - VM Management
+      summary: List the snapshots of a VM
+      operationId: listVmSnapshots
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmSnapshotListResponse'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    post:
+      tags:
+        - VM Management
+      summary: Take a snapshot of a VM
+      operationId: createVmSnapshot
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmSnapshotCreateRequest'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The VM or snapshot is not in a state that allows this, or the VM is busy
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/Error'
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}:
+    delete:
+      tags:
+        - VM Management
+      summary: Delete a snapshot
+      operationId: deleteVmSnapshot
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The VM or snapshot is not in a state that allows this, or the VM is busy
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/Error'
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/snapshots/{snapshotId}/revert:
+    post:
+      tags:
+        - VM Management
+      summary: Return a VM to a snapshot
+      operationId: revertVmSnapshot
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: snapshotId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '401':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The VM or snapshot is not in a state that allows this, or the VM is busy
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/Error'
+        '422':
+          description: The larger VM would exceed a limit of the tenant's datacenter grant (code QUOTA_EXCEEDED)
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'

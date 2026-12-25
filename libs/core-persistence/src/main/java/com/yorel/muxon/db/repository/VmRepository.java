@@ -49,6 +49,9 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   @Query("SELECT v FROM VmEntity v WHERE v.tenantDatacenterGrantId = :tenantDatacenterGrantId")
   Page<VmEntity> findByTenantDatacenterGrantId(UUID tenantDatacenterGrantId, Pageable pageable);
 
+  /** A stack's VMs in any status but this one. */
+  Page<VmEntity> findByStackIdAndStatusNot(UUID stackId, VmStatus status, Pageable pageable);
+
   /** Find VMs by status */
   Page<VmEntity> findByStatus(VmStatus status, Pageable pageable);
 
@@ -84,6 +87,19 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
 
   /** Whether any VM is attached to the given subnet (subnet delete guard). */
   boolean existsBySubnetId(UUID subnetId);
+
+  /** Which of the names a VM of the grant has. A deleted VM no longer holds its name. */
+  default List<String> findNamesInUse(UUID grantId, Collection<String> names) {
+    return findNamesInAndStatusNot(grantId, names, VmStatus.DELETED);
+  }
+
+  @Query(
+      "SELECT v.name FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+          + "AND v.name IN :names AND v.status <> :status ORDER BY v.name")
+  List<String> findNamesInAndStatusNot(
+      @Param("grantId") UUID grantId,
+      @Param("names") Collection<String> names,
+      @Param("status") VmStatus status);
 
   /**
    * Names of the VMs on these providers that have one of the ISOs in a drive, as an attached ISO or
@@ -132,7 +148,7 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
   // Statuses are parameters because Hibernate casts enum literals to a type named after the Java
   // class (VmStatus), which does not match the vm_status type in the schema.
   @Query(
-      "SELECT v.spec FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
+      "SELECT COALESCE(v.reservedSpec, v.spec) FROM VmEntity v WHERE v.tenantDatacenterGrantId = :grantId "
           + "AND v.status <> :deleted AND NOT (v.status = :error AND v.externalId IS NULL)")
   List<String> findSpecsCountedAgainstGrant(
       @Param("grantId") UUID grantId,
