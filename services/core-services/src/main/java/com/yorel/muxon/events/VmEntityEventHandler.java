@@ -33,6 +33,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
@@ -54,6 +55,8 @@ public class VmEntityEventHandler {
   @Autowired private ContentItemRepository contentItemRepository;
 
   @Autowired private ObjectMapper objectMapper;
+
+  @Autowired private ApplicationEventPublisher eventPublisher;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -265,8 +268,10 @@ public class VmEntityEventHandler {
       return;
     }
     updater.update(vm);
-    vm.setUpdatedAt(Instant.now());
+    Instant now = Instant.now();
+    vm.setUpdatedAt(now);
     vmRepository.save(vm);
+    eventPublisher.publishEvent(VmChangedEvent.of(vm, now));
   }
 
   private void reconcileKnownAddress(VmEntity vm) {
