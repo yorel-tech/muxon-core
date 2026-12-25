@@ -67,7 +67,8 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
 Deletion order per segment: verify VNet ownership → refuse while foreign subnets share
 the VNet → delete the SDN subnet, if any → delete the VNet → apply → verify the VNet is gone
 from every online node. Absent objects succeed silently, so failed deletes are safe to
-retry. Zones are never touched; a VNet carrying foreign subnets is left in place with a
+retry. Deleting a subnet whose creation failed removes what the attempt left behind, found by the
+VNet name and its Muxon alias. Zones are never touched; a VNet carrying foreign subnets is left in place with a
 `CONFLICT` diagnostic naming the blockers.
 
 Manual recovery mirrors the same order (see the runbook for exact commands): remove the

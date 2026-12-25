@@ -354,6 +354,39 @@ class ProxmoxSubnetProvisionerTest {
   }
 
   @Test
+  void aFailedCreateCanBeCleanedUpWithoutAHandle() {
+    for (String zoneType : List.of("simple", "vxlan")) {
+      ProxmoxSubnetProvisioner provisioner = on(zoneType);
+      cluster.stuckNodes.add("pve2");
+      assertThrows(ProxmoxApiException.class, () -> provisioner.provisionSubnet(spec(zoneType)));
+      assertTrue(cluster.vnets.containsKey(VNET));
+      cluster.stuckNodes.clear();
+
+      provisioner.deleteUnfinishedSubnet(spec(zoneType));
+
+      assertTrue(cluster.vnets.isEmpty());
+      assertTrue(cluster.subnets.isEmpty());
+      cluster.nodes.forEach(node -> assertTrue(cluster.appliedOn(node).isEmpty()));
+
+      long applies = cluster.count(APPLY);
+      provisioner.deleteUnfinishedSubnet(spec(zoneType));
+      assertEquals(applies, cluster.count(APPLY), "nothing is left to delete");
+      cluster.close();
+    }
+  }
+
+  @Test
+  void cleanupLeavesTheVnetOfSomeoneElseAlone() {
+    ProxmoxSubnetProvisioner provisioner = on("vxlan");
+    cluster.addVnet(VNET, 77, "someone else");
+
+    provisioner.deleteUnfinishedSubnet(spec("vxlan"));
+
+    assertTrue(cluster.vnets.containsKey(VNET));
+    assertEquals(0, cluster.count(APPLY));
+  }
+
+  @Test
   void deleteLeavesTheVnetOfSomeoneElseAlone() {
     ProxmoxSubnetProvisioner provisioner = on("vxlan");
     String handle = provisioner.provisionSubnet(spec("vxlan"));
