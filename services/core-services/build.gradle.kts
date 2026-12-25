@@ -17,6 +17,7 @@ dependencies {
     implementation(libs.spring.boot.starter.cache)
     implementation(libs.spring.boot.starter.mail)
     implementation(libs.caffeine)
+    implementation(libs.micrometer.prometheus)
     compileOnly(libs.swagger.annotations)
     compileOnly(libs.lombok)
     annotationProcessor(libs.lombok)

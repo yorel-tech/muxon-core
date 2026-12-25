@@ -22,6 +22,12 @@ https://{$MUXON_PUBLIC_HOST}:443 {
 		reverse_proxy keycloak:8085
 	}
 
+	# Prometheus metrics; core-services asks for the token in MUXON_METRICS_TOKEN
+	handle /metrics {
+		rewrite * /actuator/prometheus
+		reverse_proxy core-services:8080
+	}
+
 	# Web console, which also forwards /api/v1 to core-services
 	handle {
 		reverse_proxy web:4000

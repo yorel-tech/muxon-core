@@ -166,6 +166,13 @@ class AuthorizationMatrixTest {
     // tenant roles and content
     {"GET", "/api/v1/tenants/{tenantId}/roles", ADMINS},
     {"POST", "/api/v1/tenants/{tenantId}/content-libraries", ADMINS},
+    // monitoring
+    {"GET", "/api/v1/alerts", SYSTEM_ONLY},
+    {"POST", "/api/v1/alerts/{alertId}/acknowledge", SYSTEM_ONLY},
+    {"GET", "/api/v1/alert-notification-settings", SYSTEM_ONLY},
+    {"PUT", "/api/v1/alert-notification-settings", SYSTEM_ONLY},
+    {"POST", "/api/v1/alert-notification-settings/test", SYSTEM_ONLY},
+    {"GET", "/api/v1/tenants/{tenantId}/vms/{vmId}/metrics", EVERYONE},
     // caller-only and public
     {"GET", "/api/v1/me/capabilities", EVERYONE},
     {"GET", "/api/v1/me/temporary-roles", EVERYONE},
