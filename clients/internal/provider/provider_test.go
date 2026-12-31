@@ -26,13 +26,38 @@ type vmServer struct {
 	creates   []string
 	// held makes new VMs wait for approval.
 	held bool
+	// policies turns it into Enterprise, where new VMs get the first one.
+	policies []string
 }
 
 func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/tenants/t")
+	backup := func(policy any) map[string]any {
+		if policy == nil {
+			return map[string]any{"status": "NONE"}
+		}
+		return map[string]any{"status": "WAITING", "policy_id": policy}
+	}
 	switch {
+	case path == "/api/v1/info" && s.policies != nil:
+		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["data.backup"]}`)
+	case path == "/api/v1/info":
+		_, _ = io.WriteString(w, `{"edition":"core","capabilities":[]}`)
+	case path == "/backup-policies" && s.policies != nil:
+		list := []map[string]string{}
+		for _, id := range s.policies {
+			list = append(list, map[string]string{"id": id, "name": "name of " + id})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"policies": list})
+	case path == "/vms/vm1/backup-policy" && s.policies != nil:
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		s.vm["backup"] = backup(req["policyId"])
+		_, _ = io.WriteString(w, `{}`)
+	case path == "/backup-policies" || path == "/vms/vm1/backup-policy":
+		w.WriteHeader(http.StatusNotFound)
 	case r.Method == http.MethodPost && path == "/vms":
 		body, _ := io.ReadAll(r.Body)
 		s.creates = append(s.creates, string(body))
@@ -40,6 +65,13 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(body, &req)
 		req["id"], req["status"], req["ip_addresses"] = "vm1", "ACTIVE", []string{"10.0.0.9"}
 		req["spec"].(map[string]any)["compute"] = map[string]any{"cpus": 2, "memorySizeMb": 4096}
+		if s.policies != nil {
+			policy := req["backup_policy_id"]
+			if policy == nil {
+				policy = s.policies[0]
+			}
+			req["backup"] = backup(policy)
+		}
 		s.vm = req
 		if s.held {
 			// Approved while Terraform is not looking.
@@ -129,6 +161,68 @@ func TestVMLifecycle(t *testing.T) {
 	}
 }
 
+func TestBackupPolicyChangesInPlace(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED", policies: []string{"nightly", "hourly"}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	with := func(line string) string {
+		return strings.Replace(config(srv.URL, "one"), "  disk {", line+"\n  disk {", 1) + `
+data "muxon_backup_policy" "hourly" {
+  tenant_id = "t"
+  name      = "name of hourly"
+}
+`
+	}
+	is := func(policy string) resource.TestCheckFunc {
+		return resource.TestCheckResourceAttr("muxon_vm.web", "backup_policy_id", policy)
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			// The default of the tenant shows, and causes no change.
+			{Config: with(""), Check: is("nightly")},
+			{Config: with(`  backup_policy_id = data.muxon_backup_policy.hourly.id`), Check: is("hourly")},
+			{ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1", ImportStateVerify: true},
+			{Config: with(`  backup_policy_id = ""`), Check: is("")},
+			// Leaving it out again keeps what the VM has.
+			{Config: with(""), PlanOnly: true},
+		},
+	})
+	if len(s.creates) != 1 {
+		t.Errorf("the VM was replaced: %v", s.creates)
+	}
+}
+
+func TestNewVMWithoutBackups(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED", policies: []string{"nightly"}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{{
+			Config: strings.Replace(config(srv.URL, "one"), "  disk {", "  backup_policy_id = \"\"\n  disk {", 1),
+			Check:  resource.TestCheckResourceAttr("muxon_vm.web", "backup_policy_id", ""),
+		}},
+	})
+}
+
+func TestBackupPoliciesNeedEnterprise(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED"}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: config(srv.URL, "one"), Check: resource.TestCheckNoResourceAttr("muxon_vm.web", "backup_policy_id")},
+			{Config: strings.Replace(config(srv.URL, "one"), "  disk {", "  backup_policy_id = \"p\"\n  disk {", 1),
+				ExpectError: regexp.MustCompile(`need\s+Muxon\s+Enterprise`)},
+		},
+	})
+}
+
 func TestVMThatIsNotBuiltIsAnError(t *testing.T) {
 	needsTerraform(t)
 	s := &vmServer{jobStatus: "FAILED"}
@@ -182,7 +276,7 @@ func TestSchemasAreValid(t *testing.T) {
 	for _, d := range resp.Diagnostics {
 		t.Error(d.Summary, d.Detail)
 	}
-	if len(resp.ResourceSchemas) != 8 || len(resp.DataSourceSchemas) != 3 {
+	if len(resp.ResourceSchemas) != 8 || len(resp.DataSourceSchemas) != 4 {
 		t.Errorf("%d resources, %d data sources", len(resp.ResourceSchemas), len(resp.DataSourceSchemas))
 	}
 }

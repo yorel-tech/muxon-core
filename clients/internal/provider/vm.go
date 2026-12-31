@@ -34,6 +34,7 @@ type vmModel struct {
 	MemoryMb         types.Int64  `tfsdk:"memory_mb"`
 	Disks            []diskModel  `tfsdk:"disk"`
 	NICs             []nicModel   `tfsdk:"network_interface"`
+	BackupPolicyID   types.String `tfsdk:"backup_policy_id"`
 	Status           types.String `tfsdk:"status"`
 	IPAddresses      types.List   `tfsdk:"ip_addresses"`
 }
@@ -61,7 +62,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	}
 	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A virtual machine. Apart from the description, every change replaces it.",
+		Description: "A virtual machine. Apart from the description and the backup policy, every change replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id":                  idAttr(),
 			"tenant_id":           fixed("Tenant ID."),
@@ -73,6 +74,9 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"compute_profile_id":  optionalFixed("Compute profile that gives the size."),
 			"cpus":                size("Number of CPUs. Taken from the profile or template when unset."),
 			"memory_mb":           size("Memory in MB. Taken from the profile or template when unset."),
+			"backup_policy_id": schema.StringAttribute{Optional: true, Computed: true,
+				Description:   "Backup policy (Enterprise). New VMs get the default of the tenant when unset, and an empty text means no backups.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"status": schema.StringAttribute{Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"ip_addresses": schema.ListAttribute{Computed: true, ElementType: types.StringType,
@@ -103,8 +107,8 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 	req := muxon.VMCreate{
 		Name: m.Name.ValueString(), Description: m.Description.ValueString(), GrantID: m.GrantID.ValueString(),
 		StackID: m.StackID.ValueString(), ContentItemID: m.ContentItemID.ValueString(),
-		ComputeProfileID: m.ComputeProfileID.ValueString(),
-		Spec:             muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
+		ComputeProfileID: m.ComputeProfileID.ValueString(), BackupPolicyID: m.BackupPolicyID.ValueString(),
+		Spec: muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
 	}
 	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64()}); c != (muxon.Compute{}) {
 		req.Spec.Compute = &c
@@ -132,6 +136,11 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 	m.ID, m.Name, m.Status = types.StringValue(v.ID), types.StringValue(v.Name), types.StringValue(v.Status)
 	m.Description = keep(m.Description, v.Description)
+	policy := ""
+	if v.Backup != nil {
+		policy = v.Backup.PolicyID
+	}
+	m.BackupPolicyID = keep(m.BackupPolicyID, policy)
 	if v.GrantID != "" {
 		m.GrantID = types.StringValue(v.GrantID)
 	}
@@ -171,6 +180,7 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 		return
 	}
 	tenant := m.TenantID.ValueString()
+	noBackups := !m.BackupPolicyID.IsNull() && !m.BackupPolicyID.IsUnknown() && m.BackupPolicyID.ValueString() == ""
 	id, jobID, err := r.client.CreateVM(ctx, tenant, in)
 	var held *muxon.HeldError
 	if errors.As(err, &held) {
@@ -184,7 +194,8 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 		return
 	}
 	// The VM exists from here on. Record it first, so that a failure leaves it known to Terraform.
-	if err := m.set(ctx, &muxon.VM{ID: id, Name: in.Name, Description: in.Description, Status: "PENDING"}); err != nil {
+	if err := m.set(ctx, &muxon.VM{ID: id, Name: in.Name, Description: in.Description, Status: "PENDING",
+		Backup: &muxon.VMBackupSummary{PolicyID: in.BackupPolicyID}}); err != nil {
 		resp.Diagnostics.AddError("Cannot create the VM", err.Error())
 		return
 	}
@@ -194,6 +205,12 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 		return
 	}
 	v, err := r.client.GetVM(ctx, tenant, id)
+	if err == nil && noBackups && v.Backup != nil && v.Backup.PolicyID != "" {
+		// The default of the tenant applied, because a request for a new VM cannot refuse it.
+		if err = r.client.SetVMBackupPolicy(ctx, tenant, id, ""); err == nil {
+			v.Backup.PolicyID = ""
+		}
+	}
 	if err == nil {
 		err = m.set(ctx, v)
 	}
@@ -249,12 +266,19 @@ func (m *vmModel) fromSpec(ctx context.Context, spec *muxon.VMSpec) {
 }
 
 func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var m vmModel
+	var m, old vmModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &old)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	tenant, id := m.TenantID.ValueString(), m.ID.ValueString()
+	if policy := m.BackupPolicyID.ValueString(); !m.BackupPolicyID.IsUnknown() && policy != old.BackupPolicyID.ValueString() {
+		if err := r.client.SetVMBackupPolicy(ctx, tenant, id, policy); err != nil {
+			resp.Diagnostics.AddError("Cannot change the backup policy of the VM", err.Error())
+			return
+		}
+	}
 	if err := r.client.SetVMDescription(ctx, tenant, id, m.Description.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Cannot update the VM", err.Error())
 		return
