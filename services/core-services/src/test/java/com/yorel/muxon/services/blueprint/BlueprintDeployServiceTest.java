@@ -376,6 +376,22 @@ class BlueprintDeployServiceTest {
   }
 
   @Test
+  void previewNamesTheVmsAfterTheStackOnceItHasAName() {
+    Map<String, Object> inputs = Map.of("network", "app");
+    BlueprintSource source = published(Map.of(), (stack, saved) -> {});
+    service.previewChanges(tenantId, blueprint.getId(), grantId, "shop", inputs);
+    service.previewChanges(tenantId, source, grantId, "shop", inputs);
+    service.previewChanges(tenantId, source, grantId, null, inputs);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
+    verify(vms, times(3)).preview(eq(tenantId), captor.capture());
+    assertEquals(
+        List.of("shop-web-1", "shop-web-1", "preview-web-1"),
+        captor.getAllValues().stream().map(requests -> requests.get(0).getName()).toList());
+  }
+
+  @Test
   void previewIgnoresTheRulesOfPasswords() {
     String yaml =
         YAML.replace("secret: true}", "secret: true, minLength: 12, pattern: '[a-z]+-[0-9]+'}");

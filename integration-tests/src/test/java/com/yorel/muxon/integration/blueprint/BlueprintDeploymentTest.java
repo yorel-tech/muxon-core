@@ -214,6 +214,18 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
   }
 
   @Test
+  void aPreviewNamesTheVmsAsTheDeploymentWouldAndSavesNothing() {
+    assertEquals(
+        List.of("shop-web-1", "shop-web-2", "shop-db"),
+        deployments
+            .previewChanges(tenantId, blueprint("shop").getId(), grantId, "shop", Map.of())
+            .stream()
+            .map(change -> change.name())
+            .toList());
+    assertNothingSaved();
+  }
+
+  @Test
   void aStackDeployedWithAnExpiryDateHasTheOnlyLease() {
     OffsetDateTime end = OffsetDateTime.now(ZoneOffset.UTC).plusDays(5).withNano(0);
     BlueprintDeployment deployment =
