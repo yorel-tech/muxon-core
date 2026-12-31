@@ -84,6 +84,31 @@ components:
         metadata:
           $ref: './commons.yaml#/components/schemas/Metadata'
 
+    NodeAddressList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeAddress'
+
+    NodeAddress:
+      type: object
+      required: [node, endpoint, online, inUse]
+      properties:
+        node:
+          type: string
+          example: pve2
+        endpoint:
+          type: string
+          example: "https://192.168.1.12:8006"
+        online:
+          type: boolean
+        inUse:
+          type: boolean
+          description: Whether Muxon talks to this node now, or it is already an endpoint of the provider.
+
     AdditionalEndpoint:
       type: object
       required:
@@ -109,6 +134,7 @@ components:
           type: string
         additionalEndpoints:
           type: array
+          nullable: true
           maxItems: 16
           description: Replaces the whole list. Leave it out to keep the list as it is.
           items:
@@ -391,6 +417,29 @@ paths:
             application/json:
               schema:
                 $ref: './commons.yaml#/components/schemas/Error'
+
+  /providers/{providerId}/node-addresses:
+    parameters:
+      - $ref: '#/components/parameters/providerId'
+    get:
+      tags: [Providers]
+      summary: List the addresses of the cluster's nodes
+      description: >
+        PROXMOX only. Asks Proxmox for its nodes, to offer them as additional endpoints. Empty for a
+        server that is not in a cluster. Proxmox reports the address that a node uses within the
+        cluster, which Muxon may not be able to reach.
+      operationId: listProviderNodeAddresses
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Nodes of the cluster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeAddressList'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
 
   /providers/{providerId}/metadata:
     parameters:

@@ -16,6 +16,7 @@
 package com.yorel.muxon.services;
 
 import com.yorel.muxon.providers.proxmox.ProxmoxClusterMembership;
+import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -25,5 +26,9 @@ class ProxmoxClusterCheck {
 
   void verify(String endpoint, Map<String, String> credentials) {
     ProxmoxClusterMembership.verify(endpoint, credentials);
+  }
+
+  List<ProxmoxClusterMembership.Node> nodes(String endpoint, Map<String, String> credentials) {
+    return ProxmoxClusterMembership.nodes(endpoint, credentials);
   }
 }

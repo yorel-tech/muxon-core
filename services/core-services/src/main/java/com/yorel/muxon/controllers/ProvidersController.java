@@ -17,6 +17,7 @@ package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.api.ProviderStorageApi;
 import com.yorel.muxon.api.ProvidersApi;
+import com.yorel.muxon.api.model.NodeAddressList;
 import com.yorel.muxon.api.model.Provider;
 import com.yorel.muxon.api.model.ProviderCapabilities;
 import com.yorel.muxon.api.model.ProviderConnectionTestResult;
@@ -177,6 +178,13 @@ public class ProvidersController implements ProvidersApi, ProviderStorageApi {
     ProviderCapabilities capabilities =
         providersService.getProviderCapabilities(providerId, refresh);
     return ResponseEntity.ok(capabilities);
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.PROVIDER_EDIT)
+  public ResponseEntity<NodeAddressList> listProviderNodeAddresses(UUID providerId) {
+    return ResponseEntity.ok(
+        new NodeAddressList().items(providersService.listNodeAddresses(providerId)));
   }
 
   @ResourceAction(

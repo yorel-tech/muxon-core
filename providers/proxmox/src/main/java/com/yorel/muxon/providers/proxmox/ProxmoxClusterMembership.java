@@ -16,9 +16,13 @@
 package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.providers.proxmox.ProxmoxAddresses.Address;
+import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 import tools.jackson.databind.JsonNode;
 
 /** Checks that all addresses of a provider are nodes of one Proxmox cluster. */
@@ -44,6 +48,39 @@ public final class ProxmoxClusterMembership {
             address.endpoint() + " does not belong to the Proxmox cluster of " + endpoint);
       }
     }
+  }
+
+  /**
+   * @param inUse whether this node has just answered, or is one of the provider's addresses
+   */
+  public record Node(String name, String endpoint, boolean online, boolean inUse) {}
+
+  /** The nodes of the cluster, or none for a server that is not in one. */
+  public static List<Node> nodes(String endpoint, Map<String, String> credentials) {
+    Set<String> known =
+        ProxmoxAddresses.of(endpoint, credentials).inConfiguredOrder().stream()
+            .map(address -> URI.create(address.endpoint()).getHost())
+            .collect(Collectors.toSet());
+    JsonNode status =
+        new ProxmoxApiClient(endpoint, ProxmoxVmPowerControl.withRealm(credentials))
+            .get("/cluster/status");
+    List<Node> nodes = new ArrayList<>();
+    boolean clustered = false;
+    for (JsonNode row : status) {
+      clustered |= "cluster".equals(row.path("type").asString(""));
+      String ip = row.path("ip").asString("");
+      if (!"node".equals(row.path("type").asString("")) || ip.isEmpty()) {
+        continue;
+      }
+      String host = ip.contains(":") ? "[" + ip + "]" : ip;
+      nodes.add(
+          new Node(
+              row.path("name").asString(""),
+              "https://" + host + ":8006",
+              row.path("online").asInt(0) == 1,
+              row.path("local").asInt(0) == 1 || known.contains(host)));
+    }
+    return clustered ? nodes : List.of();
   }
 
   /** The cluster name with the name and address of each node. */

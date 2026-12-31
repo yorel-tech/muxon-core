@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.AdditionalEndpoint;
 import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.api.model.NodeAddress;
 import com.yorel.muxon.api.model.Provider;
 import com.yorel.muxon.api.model.ProviderCapabilities;
 import com.yorel.muxon.api.model.ProviderConnectionTestResult;
@@ -541,6 +542,20 @@ public class ProvidersService {
 
     // Return cached capabilities (live discovery is done by orchestrator)
     return mapEntityCapabilitiesToApi(entity.getCapabilities());
+  }
+
+  /** The nodes of the provider's cluster, to choose additional endpoints from. */
+  public List<NodeAddress> listNodeAddresses(UUID providerId) {
+    ProviderEntity entity =
+        providerRepository
+            .findById(providerId)
+            .orElseThrow(() -> new EntityNotFoundException("Provider not found: " + providerId));
+    if (entity.getType() != ProviderType.PROXMOX) {
+      return List.of();
+    }
+    return clusterCheck.nodes(entity.getEndpoint(), entity.getConnectionCredentials()).stream()
+        .map(n -> new NodeAddress(n.name(), n.endpoint(), n.online(), n.inUse()))
+        .toList();
   }
 
   /** Get provider metadata */

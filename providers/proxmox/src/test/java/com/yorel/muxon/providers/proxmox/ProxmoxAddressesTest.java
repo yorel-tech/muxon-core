@@ -23,6 +23,7 @@ import com.yorel.muxon.common.tls.HypervisorTls;
 import java.net.ServerSocket;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,6 +142,24 @@ class ProxmoxAddressesTest {
           second.baseUrl() + " does not belong to the Proxmox cluster of " + first.baseUrl(),
           refused.getMessage());
     }
+  }
+
+  @Test
+  void theNodesOfAClusterAreOffered() {
+    String node = "{\"type\":\"node\",\"name\":\"%s\",\"ip\":\"%s\",\"online\":%d,\"local\":%d}";
+    String nodes =
+        node.formatted("pve1", "10.0.0.1", 1, 1) + "," + node.formatted("pve2", "fd00::2", 0, 0);
+    second.enqueueGet(
+        "/api2/json/cluster/status", "[{\"type\":\"cluster\",\"name\":\"c\"}," + nodes + "]");
+    second.enqueueGet("/api2/json/cluster/status", "[" + nodes + "]");
+
+    assertEquals(
+        List.of(
+            new ProxmoxClusterMembership.Node("pve1", "https://10.0.0.1:8006", true, true),
+            new ProxmoxClusterMembership.Node("pve2", "https://[fd00::2]:8006", false, false)),
+        ProxmoxClusterMembership.nodes(second.baseUrl(), Map.of("apiToken", "t")));
+    assertEquals(
+        List.of(), ProxmoxClusterMembership.nodes(second.baseUrl(), Map.of("apiToken", "t")));
   }
 
   @Test
