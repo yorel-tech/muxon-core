@@ -85,6 +85,7 @@ class VmBackupServiceTest {
   private final TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
   private final Source source =
       new Source(
+          UUID.randomUUID(),
           providerId,
           "nas:backup/1",
           new BackupContents(

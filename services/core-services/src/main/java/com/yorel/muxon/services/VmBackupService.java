@@ -121,8 +121,13 @@ public class VmBackupService {
    */
   public record NewBackup(UUID id, String storage, boolean isProtected) {}
 
-  /** A backup to restore, and what is in it. */
-  public record Source(UUID providerId, String volume, BackupContents contents) {}
+  /**
+   * A backup to restore.
+   *
+   * @param backupId the edition's ID of it, which a request that waits for approval names
+   * @param contents what is in it
+   */
+  public record Source(UUID backupId, UUID providerId, String volume, BackupContents contents) {}
 
   /**
    * @param request what the user sent, for a rule that holds it
@@ -215,7 +220,7 @@ public class VmBackupService {
                   GovernedChange.Kind.VM_RESTORE,
                   tenantId,
                   grant.getId(),
-                  null,
+                  source.backupId(),
                   wanted.name(),
                   List.of(new GovernedChange.VmChange(wanted.name(), null, spec, null)),
                   null,

@@ -145,7 +145,8 @@ class VmBackupsTest extends StorageIntegrationTestBase {
 
     // A running VM is not replaced.
     VmBackupService.Source source =
-        new VmBackupService.Source(datacenter.providerId, backup.volume(), contents(4));
+        new VmBackupService.Source(
+            UUID.randomUUID(), datacenter.providerId, backup.volume(), contents(4));
     assertThrows(IllegalStateException.class, () -> restoreOver(source, null));
     datacenter.send("VM_STOP_COMMAND", vm);
     datacenter.awaitStatus(List.of(vm), "STOPPED", PATIENCE, worker()::log);
@@ -196,7 +197,8 @@ class VmBackupsTest extends StorageIntegrationTestBase {
 
     VmBackupService.Started copy =
         restoreAsNew(
-            new VmBackupService.Source(datacenter.providerId, backup.volume(), contents(1)),
+            new VmBackupService.Source(
+                UUID.randomUUID(), datacenter.providerId, backup.volume(), contents(1)),
             "copy",
             false);
     doomed.awaitExit();
@@ -213,7 +215,10 @@ class VmBackupsTest extends StorageIntegrationTestBase {
   void aFailedRestoreAndAFullQuotaLeaveNothing() {
     VmBackupService.Source gone =
         new VmBackupService.Source(
-            datacenter.providerId, FakePveCluster.BACKUPS + ":backup/gone", contents(1));
+            UUID.randomUUID(),
+            datacenter.providerId,
+            FakePveCluster.BACKUPS + ":backup/gone",
+            contents(1));
     VmBackupService.Started copy = restoreAsNew(gone, "copy", false);
     awaitJob(copy.jobId(), "FAILED");
     datacenter.awaitStatus(List.of(copy.vmId()), "ERROR", PATIENCE, worker()::log);
@@ -230,7 +235,7 @@ class VmBackupsTest extends StorageIntegrationTestBase {
         "UPDATE tenant_datacenter_grants SET limits = '{\"maxCpus\": 3}'::jsonb WHERE id = ?",
         datacenter.grantId);
     VmBackupService.Source large =
-        new VmBackupService.Source(datacenter.providerId, "x:y", contents(8));
+        new VmBackupService.Source(UUID.randomUUID(), datacenter.providerId, "x:y", contents(8));
     assertThrows(QuotaExceededException.class, () -> restoreAsNew(large, "large", false));
     assertThrows(QuotaExceededException.class, () -> restoreOver(large, null));
     assertEquals(0, count("SELECT count(*) FROM vms WHERE name = ?", "large"));
