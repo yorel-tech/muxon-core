@@ -41,21 +41,33 @@ import javax.net.ssl.TrustManagerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** Signs in to the web console the way a browser does, and calls the API with the token. */
-final class Browser {
+/**
+ * Signs in to the web console the way a browser does, and calls the API with the token. The test of
+ * three servers in muxon-enterprise uses it too.
+ */
+public final class Browser {
 
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Pattern FORM = Pattern.compile("action=\"([^\"]+)\"");
 
   private final String url;
   private final HttpClient client;
-  private String token;
+  private final Duration patience;
+  private volatile String token;
 
   /**
    * @param authority the only certificate authority that this browser trusts, in PEM
    */
   Browser(String url, byte[] authority) throws Exception {
+    this(url, authority, Duration.ofSeconds(30));
+  }
+
+  /**
+   * @param patience how long it waits for an answer
+   */
+  public Browser(String url, byte[] authority, Duration patience) throws Exception {
     this.url = url;
+    this.patience = patience;
     KeyStore trusted = KeyStore.getInstance(KeyStore.getDefaultType());
     trusted.load(null);
     trusted.setCertificateEntry(
@@ -78,7 +90,17 @@ final class Browser {
   }
 
   /** Signs in with a first password, sets another one, and keeps the token. */
-  void signInFirstTime(String user, String password, String newPassword) throws Exception {
+  public void signInFirstTime(String user, String password, String newPassword) throws Exception {
+    signIn(user, password, Map.of("password-new", newPassword, "password-confirm", newPassword));
+  }
+
+  /** Signs in and keeps the token. */
+  public void signIn(String user, String password) throws Exception {
+    signIn(user, password, null);
+  }
+
+  private void signIn(String user, String password, Map<String, String> newPassword)
+      throws Exception {
     JsonNode settings = JSON.readTree(get("/api/oidc-config").body());
     String verifier = "a-verifier-that-is-long-enough-for-the-proof-key-exchange";
     String challenge =
@@ -111,7 +133,9 @@ final class Browser {
                                 "code_challenge_method",
                                 "S256")))));
     page = submit(page, Map.of("username", user, "password", password));
-    page = submit(page, Map.of("password-new", newPassword, "password-confirm", newPassword));
+    if (newPassword != null) {
+      page = submit(page, newPassword);
+    }
     String location = page.headers().firstValue("location").orElseThrow();
     assertTrue(location.startsWith(callback), location);
     Matcher code = Pattern.compile("[?&]code=([^&]+)").matcher(location);
@@ -151,12 +175,13 @@ final class Browser {
     return answer;
   }
 
-  HttpResponse<String> get(String path) throws Exception {
+  public HttpResponse<String> get(String path) throws Exception {
     return send(authorized(path));
   }
 
   /** Calls the API and returns its answer. */
-  JsonNode api(String method, String path, Map<String, ?> body, int status) throws Exception {
+  public JsonNode api(String method, String path, Map<String, ?> body, int status)
+      throws Exception {
     HttpResponse<String> answer =
         send(
             authorized("/api/v1" + path)
@@ -176,8 +201,7 @@ final class Browser {
   }
 
   private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
-    return client.send(
-        request.timeout(Duration.ofSeconds(30)).build(), HttpResponse.BodyHandlers.ofString());
+    return client.send(request.timeout(patience).build(), HttpResponse.BodyHandlers.ofString());
   }
 
   private static HttpRequest.Builder post(String address, Map<String, String> fields) {
