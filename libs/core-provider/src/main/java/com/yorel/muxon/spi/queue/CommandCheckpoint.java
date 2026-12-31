@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.spi.queue;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -46,6 +47,13 @@ public interface CommandCheckpoint {
    *     step that it wanted to record.
    */
   void save(Map<String, Object> state);
+
+  /** Adds entries to the state, or replaces them, and leaves the others as they are. */
+  default void put(Map<String, Object> entries) {
+    Map<String, Object> state = new HashMap<>(state());
+    state.putAll(entries);
+    save(state);
+  }
 
   /** The checkpoint of the command that the current thread carries out, or {@link #NONE}. */
   static CommandCheckpoint current() {

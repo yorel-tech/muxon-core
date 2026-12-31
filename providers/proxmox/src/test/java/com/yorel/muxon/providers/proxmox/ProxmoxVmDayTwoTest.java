@@ -173,4 +173,44 @@ class ProxmoxVmDayTwoTest {
 
     assertTrue(thrown.getMessage().contains("not most recent snapshot"));
   }
+
+  @Test
+  void aRepeatedRevertDoesNotRollBackAgain() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    located();
+    task("POST", VM + "/snapshot/mx1/rollback", "OK");
+    saved.run(
+        () ->
+            // The worker dies before it reads the state of the VM.
+            assertThrows(
+                ProxmoxApiException.class, () -> vms.revertSnapshot(101, snapshot(false))));
+
+    for (int i = 0; i < 2; i++) {
+      pve.enqueueGet(
+          "/api2/json/nodes/pve2/tasks/" + UPID + "/status",
+          "{\"status\":\"stopped\",\"exitstatus\":\"OK\"}");
+    }
+    located();
+    status("running");
+    saved.run(
+        () -> assertEquals(VmPowerState.ON, vms.revertSnapshot(101, snapshot(false)).powerState()));
+
+    assertEquals(1, pve.countRequests("POST", VM + "/snapshot/mx1/rollback"));
+  }
+
+  @Test
+  void aRepeatedSnapshotWaitsForTheOneThatIsBeingTaken() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of("taskNode", "pve2", "task", UPID));
+    pve.enqueueGet("/api2/json/nodes/pve2/tasks/" + UPID + "/status", "{\"status\":\"running\"}");
+    pve.enqueueGet(
+        "/api2/json/nodes/pve2/tasks/" + UPID + "/status",
+        "{\"status\":\"stopped\",\"exitstatus\":\"OK\"}");
+    located();
+    pve.enqueueGet(VM + "/snapshot", "[{\"name\":\"mx1\"}]");
+
+    saved.run(() -> vms.createSnapshot(101, snapshot(false)));
+
+    assertEquals(2, pve.countRequests("GET", "/api2/json/nodes/pve2/tasks/" + UPID + "/status"));
+    assertEquals(0, pve.countRequests("POST", VM + "/snapshot"));
+  }
 }

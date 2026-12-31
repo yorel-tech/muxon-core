@@ -21,8 +21,10 @@ import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmResizeRequest;
 import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
+import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.Task;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskOutcome;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskResult;
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -95,6 +97,8 @@ final class ProxmoxVmDayTwo {
         disks.put(disk.getKey(), disk.getValue());
       }
       return new VmResizeResult(cpus, memoryMb, disks, null);
+    } catch (CommandInterruptedException e) {
+      throw e;
     } catch (RuntimeException e) {
       return new VmResizeResult(cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
     }
@@ -112,7 +116,9 @@ final class ProxmoxVmDayTwo {
       params.put("description", request.description());
     }
     params.put("vmstate", request.includeMemory() ? "1" : "0");
-    await(vm, client.postForm(vm.path() + "/snapshot", params), SNAPSHOT_TIMEOUT);
+    await(
+        new Task(vm.node(), upid(client.postForm(vm.path() + "/snapshot", params))),
+        SNAPSHOT_TIMEOUT);
   }
 
   void deleteSnapshot(int vmid, VmSnapshotRequest request) {
@@ -120,13 +126,19 @@ final class ProxmoxVmDayTwo {
     if (!hasSnapshot(vm, request.snapshotName())) {
       return;
     }
-    await(vm, client.delete(snapshotPath(vm, request)), TASK_TIMEOUT);
+    await(new Task(vm.node(), upid(client.delete(snapshotPath(vm, request)))), TASK_TIMEOUT);
   }
 
   /** Rolls the VM back. It ends up running only if the snapshot holds memory. */
   VmInfo revertSnapshot(int vmid, VmSnapshotRequest request) {
     Location vm = locate(vmid);
-    await(vm, client.postForm(snapshotPath(vm, request) + "/rollback", Map.of()), SNAPSHOT_TIMEOUT);
+    // Rolling back again would lose what the VM has written since.
+    Task rollback =
+        tasks.submitOnce(
+            "rollback",
+            vm.node(),
+            () -> upid(client.postForm(snapshotPath(vm, request) + "/rollback", Map.of())));
+    await(rollback, SNAPSHOT_TIMEOUT);
     boolean running =
         "running".equals(client.get(vm.path() + "/status/current").path("status").asString(""));
     return VmInfo.builder()
@@ -152,16 +164,18 @@ final class ProxmoxVmDayTwo {
     return false;
   }
 
-  private void await(Location vm, JsonNode task, Duration timeout) {
+  private static String upid(JsonNode task) {
     String upid = task.asString("");
     if (upid.isBlank()) {
       throw new ProxmoxApiException(
           ProxmoxApiException.Kind.SERVER_ERROR, -1, "Proxmox returned no task");
     }
-    TaskResult result = tasks.await(vm.node(), upid, timeout);
-    // Proxmox ends a task that worked but logged warnings with "WARNINGS: n" instead of "OK".
-    if (result.succeeded()
-        || (result.exitStatus() != null && result.exitStatus().startsWith("WARNINGS:"))) {
+    return upid;
+  }
+
+  private void await(Task task, Duration timeout) {
+    TaskResult result = tasks.await(task.node(), task.upid(), timeout);
+    if (result.succeededOrWarned()) {
       return;
     }
     if (result.outcome() == TaskOutcome.TIMEOUT) {
@@ -176,14 +190,9 @@ final class ProxmoxVmDayTwo {
             : ProxmoxApiClient.redact(result.exitStatus()));
   }
 
-  /** VMs move between nodes, so the node is looked up for every operation. */
+  /** Also waits for what an earlier attempt at the command has started. */
   private Location locate(int vmid) {
-    for (JsonNode row : client.get("/cluster/resources?type=vm")) {
-      if ("qemu".equals(row.path("type").asString("")) && row.path("vmid").asInt(-1) == vmid) {
-        return new Location(row.path("node").asString(""), vmid);
-      }
-    }
-    throw new ProxmoxApiException(
-        ProxmoxApiException.Kind.NOT_FOUND, -1, "VM " + vmid + " not found on the Proxmox cluster");
+    tasks.awaitEarlier(SNAPSHOT_TIMEOUT);
+    return new Location(ProxmoxVmLocator.require(client, vmid), vmid);
   }
 }

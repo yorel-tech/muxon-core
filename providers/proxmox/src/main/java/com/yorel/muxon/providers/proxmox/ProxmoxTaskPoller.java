@@ -15,8 +15,12 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import java.time.Duration;
+import java.util.Map;
+import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.MissingNode;
 
 /**
  * Waits on Proxmox task UPIDs ({@code GET /nodes/{node}/tasks/{upid}/status}) with an overall
@@ -49,9 +53,23 @@ public final class ProxmoxTaskPoller {
     public boolean succeeded() {
       return outcome == TaskOutcome.SUCCESS;
     }
+
+    /** Proxmox ends a task that worked but logged warnings with "WARNINGS: n" instead of "OK". */
+    boolean succeededOrWarned() {
+      return succeeded() || (exitStatus != null && exitStatus.startsWith("WARNINGS:"));
+    }
   }
 
   public static final Duration DEFAULT_POLL_INTERVAL = Duration.ofSeconds(2);
+
+  /** Failed status requests in a row before the wait is given up. */
+  private static final int TOLERATED_FAILURES = 5;
+
+  private static final String TASK_NODE = "taskNode";
+  private static final String TASK = "task";
+
+  /** A task and the node that runs it. */
+  record Task(String node, String upid) {}
 
   private final ProxmoxApiClient client;
   private final Duration pollInterval;
@@ -82,7 +100,8 @@ public final class ProxmoxTaskPoller {
   }
 
   /**
-   * Blocks until the task reaches a terminal state or {@code timeout} elapses.
+   * Blocks until the task reaches a terminal state or {@code timeout} elapses. The task is saved in
+   * the checkpoint of the current command first, see {@link #awaitEarlier}.
    *
    * @throws IllegalArgumentException when node or UPID is blank
    * @throws ProxmoxApiException on transport failures or task failure only when callers opt in via
@@ -100,16 +119,25 @@ public final class ProxmoxTaskPoller {
             + "/tasks/"
             + ProxmoxApiClient.encodeSegment(upid)
             + "/status";
+    CommandCheckpoint checkpoint = CommandCheckpoint.current();
+    if (!upid.equals(checkpoint.state().get(TASK))) {
+      checkpoint.put(Map.of(TASK_NODE, node, TASK, upid));
+    }
     long deadlineNanos = System.nanoTime() + timeout.toNanos();
+    int failures = 0;
     while (true) {
-      JsonNode status;
+      JsonNode status = MissingNode.getInstance();
       try {
         status = client.get(path);
+        failures = 0;
       } catch (ProxmoxApiException e) {
-        if (e.kind() == ProxmoxApiException.Kind.NOT_FOUND) {
+        if (e.kind() == ProxmoxApiException.Kind.NOT_FOUND
+            || e.getMessage().contains("no such task")) {
           return new TaskResult(TaskOutcome.TASK_LOST, null);
         }
-        throw e;
+        if (!e.retryable() || ++failures > TOLERATED_FAILURES) {
+          throw e;
+        }
       }
       if ("stopped".equalsIgnoreCase(status.path("status").asText())) {
         String exitStatus = status.path("exitstatus").asText(null);
@@ -128,6 +156,36 @@ public final class ProxmoxTaskPoller {
         return new TaskResult(TaskOutcome.TIMEOUT, null);
       }
     }
+  }
+
+  /**
+   * Waits for the task that an earlier attempt at the current command was waiting for, if any. How
+   * it ended is not told: the caller looks at the VM to see what is left to do.
+   */
+  void awaitEarlier(Duration timeout) {
+    Map<String, Object> state = CommandCheckpoint.current().state();
+    if (state.get(TASK) instanceof String upid
+        && state.get(TASK_NODE) instanceof String node
+        && await(node, upid, timeout).outcome() == TaskOutcome.TIMEOUT) {
+      throw new ProxmoxApiException(
+          ProxmoxApiException.Kind.TIMEOUT, -1, "The Proxmox task " + upid + " is still running");
+    }
+  }
+
+  /**
+   * Submits a task that must not run twice for one command. When an earlier attempt has submitted
+   * it, that task is returned instead.
+   *
+   * @param step names the task within the command
+   */
+  Task submitOnce(String step, String node, Supplier<String> submit) {
+    CommandCheckpoint checkpoint = CommandCheckpoint.current();
+    if (checkpoint.state().get(step) instanceof Map<?, ?> saved) {
+      return new Task(String.valueOf(saved.get(TASK_NODE)), String.valueOf(saved.get(TASK)));
+    }
+    Task task = new Task(node, submit.get());
+    checkpoint.put(Map.of(step, Map.of(TASK_NODE, node, TASK, task.upid())));
+    return task;
   }
 
   /**

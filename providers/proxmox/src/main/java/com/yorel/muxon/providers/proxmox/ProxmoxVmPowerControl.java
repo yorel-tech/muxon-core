@@ -18,6 +18,7 @@ package com.yorel.muxon.providers.proxmox;
 import com.yorel.muxon.api.model.VmPowerState;
 import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.providers.VmInfo;
+import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.Task;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskOutcome;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskResult;
 import java.time.Duration;
@@ -180,9 +181,13 @@ final class ProxmoxVmPowerControl {
   }
 
   private void reboot(VmLocation vm) {
-    String upid = submit(vm, "reboot", Map.of("timeout", seconds(GUEST_SHUTDOWN_TIMEOUT)));
-    TaskResult result = tasks.await(vm.node(), upid, TASK_TIMEOUT);
-    if (result.outcome() != TaskOutcome.FAILED || succeeded(result)) {
+    Task task =
+        tasks.submitOnce(
+            "reboot",
+            vm.node(),
+            () -> submit(vm, "reboot", Map.of("timeout", seconds(GUEST_SHUTDOWN_TIMEOUT))));
+    TaskResult result = tasks.await(task.node(), task.upid(), TASK_TIMEOUT);
+    if (result.outcome() != TaskOutcome.FAILED || result.succeededOrWarned()) {
       requireSuccess("reboot", result);
       return;
     }
@@ -212,7 +217,7 @@ final class ProxmoxVmPowerControl {
   }
 
   private static void requireSuccess(String action, TaskResult result) {
-    if (succeeded(result)) {
+    if (result.succeededOrWarned()) {
       return;
     }
     if (result.outcome() == TaskOutcome.TIMEOUT) {
@@ -227,21 +232,10 @@ final class ProxmoxVmPowerControl {
         ProxmoxApiException.Kind.SERVER_ERROR, -1, "Proxmox VM " + action + " failed: " + detail);
   }
 
-  /** Proxmox ends a task that worked but logged warnings with "WARNINGS: n" instead of "OK". */
-  private static boolean succeeded(TaskResult result) {
-    return result.succeeded()
-        || (result.exitStatus() != null && result.exitStatus().startsWith("WARNINGS:"));
-  }
-
-  /** VMs move between nodes, so the node is looked up for every operation. */
+  /** Also waits for what an earlier attempt at the command has started. */
   private VmLocation locate(int vmid) {
-    for (JsonNode row : client.get("/cluster/resources?type=vm")) {
-      if ("qemu".equals(row.path("type").asString("")) && row.path("vmid").asInt(-1) == vmid) {
-        return new VmLocation(row.path("node").asString(""), vmid);
-      }
-    }
-    throw new ProxmoxApiException(
-        ProxmoxApiException.Kind.NOT_FOUND, -1, "VM " + vmid + " not found on the Proxmox cluster");
+    tasks.awaitEarlier(MEMORY_TASK_TIMEOUT);
+    return new VmLocation(ProxmoxVmLocator.require(client, vmid), vmid);
   }
 
   private State currentState(VmLocation vm) {
