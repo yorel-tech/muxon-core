@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -171,6 +172,13 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 	tenant := m.TenantID.ValueString()
 	id, jobID, err := r.client.CreateVM(ctx, tenant, in)
+	var held *muxon.HeldError
+	if errors.As(err, &held) {
+		resp.Diagnostics.AddError("The VM needs approval", held.Error()+
+			".\n\nTerraform does not wait for it. Once it is approved, import the VM: "+
+			"\"muxon approval get "+held.RequestID+"\" shows its ID. Applying again before then is refused.")
+		return
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Cannot create the VM", err.Error())
 		return

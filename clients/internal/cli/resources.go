@@ -492,6 +492,7 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&image, "content-item", "", "ID of the template to start from")
 	f.StringVar(&stack, "stack", "", "stack ID")
 	f.StringVar(&req.Description, "description", "", "description")
+	f.StringVar(&req.ApprovalNote, "approval-note", "", "note for the approver, if the VM needs approval (Enterprise)")
 	_ = create.MarkFlagRequired("datacenter")
 
 	cmds := []*cobra.Command{

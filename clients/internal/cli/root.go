@@ -288,6 +288,7 @@ func New(getenv func(string) string, in io.Reader) *cobra.Command {
 	p.DurationVar(&a.timeout, "timeout", 30*time.Minute, "longest time a command may take")
 
 	root.AddCommand(a.loginCmd(), a.logoutCmd(), a.tenantCmd(), a.datacenterCmd(), a.profileCmd(),
-		a.vpcCmd(), a.subnetCmd(), a.securityGroupCmd(), a.stackCmd(), a.vmCmd(), a.jobCmd(), a.apiCmd())
+		a.vpcCmd(), a.subnetCmd(), a.securityGroupCmd(), a.stackCmd(), a.vmCmd(), a.jobCmd(),
+		a.approvalCmd(), a.apiCmd())
 	return root
 }
