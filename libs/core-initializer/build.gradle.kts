@@ -14,5 +14,11 @@ dependencies {
     implementation(project(":libs:core-persistence"))
     api(project(":libs:core-api"))
     api(project(":libs:core-commons"))
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+tasks.test {
+    useJUnitPlatform()
+}

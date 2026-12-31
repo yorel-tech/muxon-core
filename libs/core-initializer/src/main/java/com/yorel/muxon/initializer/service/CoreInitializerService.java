@@ -133,6 +133,21 @@ public class CoreInitializerService {
     insertBootstrapData(config, encryptionKey, oidcSecretPath);
   }
 
+  /** Writes the config file of each service and leaves the database alone. */
+  public void writeServiceConfigs(
+      String configPath, String outputFolder, String passphrasePath, String dbPasswordPath)
+      throws IOException {
+    BootstrapConfig config = loadConfig(configPath);
+    String encryptionKey =
+        generateEncryptionKey(
+            config.getMuxon().getInstanceName(),
+            config.getMuxon().getInstanceId(),
+            Files.readString(Paths.get(passphrasePath)).trim());
+    EncryptionUtil.setKey(encryptionKey);
+    generateAllApplicationYamls(
+        config, outputFolder, encryptionKey, Files.readString(Paths.get(dbPasswordPath)).trim());
+  }
+
   public boolean acquireLock() throws InterruptedException {
     int remainingTimeout = Constants.BOOTSTRAP_TIMEOUT_SECONDS;
     while (remainingTimeout > 0) {
@@ -177,18 +192,19 @@ public class CoreInitializerService {
     }
   }
 
-  public void runFlywayMigrations(BootstrapConfig config, String dbPassword) {
-    Flyway flyway =
-        Flyway.configure()
-            .dataSource(
-                config.getMuxon().getDatasource().getUrl(),
-                config.getMuxon().getDatasource().getUsername(),
-                dbPassword)
-            .locations("classpath:db/migration/oss")
-            .placeholders(Map.of("contentStorageDefaultPath", DEFAULT_CONTENT_STORAGE_ROOT))
-            .load();
+  static Flyway flyway(BootstrapConfig config, String dbPassword) {
+    return Flyway.configure()
+        .dataSource(
+            config.getMuxon().getDatasource().getUrl(),
+            config.getMuxon().getDatasource().getUsername(),
+            dbPassword)
+        .locations("classpath:db/migration/oss")
+        .placeholders(Map.of("contentStorageDefaultPath", DEFAULT_CONTENT_STORAGE_ROOT))
+        .load();
+  }
 
-    var result = flyway.migrate();
+  public void runFlywayMigrations(BootstrapConfig config, String dbPassword) {
+    var result = flyway(config, dbPassword).migrate();
     System.out.printf(
         "Flyway migrations completed (%d migration(s) applied, success: %b)%n",
         result.migrationsExecuted, result.success);

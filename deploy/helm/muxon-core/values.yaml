@@ -1,68 +1,141 @@
+# Name or IP address that browsers use for this install. Required.
+publicHost: ""
+httpsPort: 443
+
+# Every Muxon image is <prefix>/<name>:<tag>.
 image:
-  repository: localhost:5000/yorel/core-services
+  prefix: localhost:5000/yorel
   tag: 0.1.0
+  pullPolicy: IfNotPresent
+  # Names of existing image pull secrets.
+  pullSecrets: []
 
-nameOverride: ""
-fullnameOverride: ""
-
-service:
-  type: ClusterIP
-  port: 8080
-
-# When true, an init container runs muxon-initializer and writes config into a shared
-# emptyDir at /etc/muxon. The main container sets MUXON_SKIP_BOOTSTRAP=1.
+# Create this secret first. It holds one plain text file for each key:
+#   kubectl create secret generic muxon-secrets -n muxon \
+#     --from-file=muxon-passphrase=... --from-file=muxon-oidc-secret=... --from-file=muxon-db-password=... \
+#     --from-file=keycloak-admin-password=... --from-file=muxon-admin-password=...
+# The last two are needed only with keycloak.enabled. If tenantAdminUserName is another user than
+# systemAdminUserName, add muxon-tenant-admin-password too.
 bootstrap:
-  # If non-empty, used as the full contents of initial-config.yaml (prefer --set-file at install time).
-  initialConfigYaml: ""
-  initContainerEnabled: true
-  # Create first: kubectl create secret generic muxon-secrets -n muxon \
-  #   --from-file=muxon-passphrase=... --from-file=muxon-oidc-secret=... --from-file=muxon-db-password=...
-  # If keycloak.enabled, also add --from-file=keycloak-admin-password=...
-  #   --from-file=muxon-admin-password=...
+  image: muxon-initializer
   existingSecret: muxon-secrets
   secretKeys:
     passphrase: muxon-passphrase
     oidcSecret: muxon-oidc-secret
     dbPassword: muxon-db-password
+  # If not empty, used as the whole initial-config.yaml (prefer --set-file at install time).
+  initialConfigYaml: ""
   initialConfig:
+    # Part of the encryption key. Never change these two after the installation.
     instanceName: "k8s"
     instanceId: 1
-    systemAdminUserName: "admin@example.com"
+    systemAdminUserName: "admin@muxon.dev"
+    # Empty: the same user as systemAdminUserName.
+    tenantAdminUserName: ""
+    tenantName: "default"
     idpName: "default-idp"
     idpProtocol: "OIDC"
-    # Internal: http://keycloak:8085/realms/muxon-local (same namespace)
-    issuerUri: "http://keycloak:8085/realms/muxon-local"
+    # Empty: the bundled Keycloak at https://<publicHost>/realms/muxon-dev.
+    issuerUri: ""
+    # The same identity provider as seen from the pods, if they cannot use issuerUri.
+    backchannelIssuerUri: ""
     clientId: "muxon-api"
-    clientSecretPlaceholder: "provide-in-secrets"
-    tenantName: "default"
-    tenantAdminUserName: "admin@example.com"
-    # Internal: jdbc:postgresql://postgres:5432/muxon
-    datasourceUrl: "jdbc:postgresql://postgres:5432/muxon"
-    datasourceUsername: "muxon"
-    # Bootstrap ignores this field at runtime; password comes from secret file.
-    datasourcePasswordPlaceholder: "ignored"
 
-# Bundled PostgreSQL (set false when using an external database).
-postgres:
-  enabled: false
-  image: postgres:18
-  port: 5432
-  database: muxon
+# Seconds that the pods wait for the database to be migrated, including the time to pull images.
+bootstrapWaitSeconds: 900
+
+coreServices:
+  image: core-services
+  replicas: 1
+  args: []
+  # Extra environment variables, as in a pod: [{name: A, value: b}]
+  env: []
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 2Gi }
+
+orchestrator:
+  image: orchestrator
+  replicas: 1
+  env: []
+  resources:
+    requests: { cpu: 250m, memory: 768Mi }
+    limits: { memory: 1536Mi }
+
+consoleProxy:
+  image: console-proxy
+  replicas: 1
+  env: []
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 768Mi }
+
+web:
+  image: web
+  replicas: 1
+  # Public client of the web console in the identity provider.
+  clientId: muxon-web
+  env: []
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+# HTTPS entry point for the console, the API, sign-in and VM consoles.
+gateway:
+  image: caddy:2-alpine
+  replicas: 1
+  service:
+    type: LoadBalancer
+    annotations: {}
+  tls:
+    # Secret of the type kubernetes.io/tls with the certificate for publicHost.
+    # Empty: the chart creates an authority once, in the secret muxon-ca, and the gateways use
+    # certificates of it. Trust its tls.crt in the browser.
+    existingSecret: ""
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 512Mi }
+
+# Uploaded images and uploads in progress, used by the API and the orchestrators.
+storage:
+  size: 50Gi
+  storageClass: ""
+  # ReadWriteMany is needed when the pods run on more than one server.
+  accessMode: ReadWriteOnce
+  # Use this claim instead of creating one.
+  existingClaim: ""
+
+database:
+  # Empty: the bundled PostgreSQL.
+  url: ""
   username: muxon
+
+# Bundled PostgreSQL, one copy. Set it to false for an external database.
+postgres:
+  enabled: true
+  image: postgres:18
   persistence:
-    enabled: true
     size: 10Gi
     storageClass: ""
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 2Gi }
 
-# Bundled Keycloak dev mode + realm import (set false when using an external IdP).
+# Bundled Keycloak. Set it to false for an external identity provider.
 keycloak:
-  enabled: false
+  enabled: true
   image: quay.io/keycloak/keycloak:26.4.0
-  port: 8085
+  replicas: 1
   adminUsername: admin
-  # Secret that contains the Keycloak admin password, the first login password and the OIDC
-  # client secret (plain text in files).
-  adminExistingSecret: muxon-secrets
-  adminSecretKey: keycloak-admin-password
-  # First login password of admin@muxon.local. Keycloak asks for a new one at that login.
-  loginSecretKey: muxon-admin-password
+  secretKeys:
+    adminPassword: keycloak-admin-password
+    # First passwords of the two administrators. Keycloak asks for a new one at the first login.
+    loginPassword: muxon-admin-password
+    tenantLoginPassword: muxon-tenant-admin-password
+  database:
+    # Empty: the database "keycloak" on the bundled PostgreSQL.
+    url: ""
+    username: muxon
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 2Gi }

@@ -1,0 +1,19 @@
+{{- if not .Values.storage.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: muxon-data
+  labels:
+    {{- include "muxon-core.labels" (dict "root" . "name" "muxon-data") | nindent 4 }}
+  annotations:
+    # Uninstalling Muxon does not delete the uploaded images.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.storage.accessMode }}]
+  {{- with .Values.storage.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
+{{- end }}

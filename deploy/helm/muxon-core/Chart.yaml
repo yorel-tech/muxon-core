@@ -1,6 +1,7 @@
 apiVersion: v2
 name: muxon-core
-description: Muxon Core control plane
+description: "Muxon Core: API, job worker, console proxy, web console and HTTPS gateway"
 type: application
 version: 0.1.0
 appVersion: 0.1.0
+kubeVersion: ">=1.30.0-0"

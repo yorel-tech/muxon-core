@@ -18,9 +18,11 @@ package com.yorel.muxon.bootstrap;
 import com.yorel.muxon.db.ServiceDefaults;
 import com.yorel.muxon.initializer.config.BootstrapConfig;
 import com.yorel.muxon.initializer.service.CoreInitializerService;
+import com.yorel.muxon.initializer.service.DatabaseWait;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
@@ -35,6 +37,9 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @EnableJpaRepositories(basePackages = "com.yorel.muxon.db.repository")
 public class BootstrapApplication implements CommandLineRunner {
 
+  /** Long enough for the images, the database, Keycloak and the migrations of a first install. */
+  private static final Duration CONFIG_ONLY_WAIT = Duration.ofMinutes(15);
+
   @Autowired private CoreInitializerService coreInitializerService;
 
   public static void main(String[] args) throws IOException {
@@ -43,6 +48,8 @@ public class BootstrapApplication implements CommandLineRunner {
     String passphrasePath = null;
     String oidcSecretPath = null;
     String dbPasswordPath = null;
+    boolean configOnly = false;
+    Duration wait = null;
 
     for (int i = 0; i < args.length; i++) {
       switch (args[i]) {
@@ -86,6 +93,17 @@ public class BootstrapApplication implements CommandLineRunner {
             printUsageAndExit();
           }
           break;
+        case "--config-only":
+          configOnly = true;
+          break;
+        case "--wait-seconds":
+          if (i + 1 < args.length) {
+            wait = Duration.ofSeconds(Long.parseLong(args[++i]));
+          } else {
+            System.out.println("Missing value for --wait-seconds");
+            printUsageAndExit();
+          }
+          break;
         default:
           System.out.println("Unknown argument: " + args[i]);
           printUsageAndExit();
@@ -95,7 +113,7 @@ public class BootstrapApplication implements CommandLineRunner {
     if (configPath == null
         || outputFolder == null
         || passphrasePath == null
-        || oidcSecretPath == null
+        || (oidcSecretPath == null && !configOnly)
         || dbPasswordPath == null) {
       System.out.println("All arguments are required:");
       printUsageAndExit();
@@ -111,6 +129,26 @@ public class BootstrapApplication implements CommandLineRunner {
     }
 
     String dbPassword = Files.readString(Paths.get(dbPasswordPath)).trim();
+
+    if (configOnly) {
+      try {
+        DatabaseWait.untilMigrated(config, dbPassword, wait != null ? wait : CONFIG_ONLY_WAIT);
+        new CoreInitializerService()
+            .writeServiceConfigs(configPath, outputFolder, passphrasePath, dbPasswordPath);
+      } catch (Exception e) {
+        System.err.println("Failed to write the service configuration: " + e.getMessage());
+        System.exit(1);
+      }
+      return;
+    }
+    if (wait != null) {
+      try {
+        DatabaseWait.untilReachable(config, dbPassword, wait);
+      } catch (Exception e) {
+        System.err.println(e.getMessage());
+        System.exit(1);
+      }
+    }
 
     // Set system properties for Spring Boot DataSource configuration
     System.setProperty("spring.datasource.url", config.getMuxon().getDatasource().getUrl());
@@ -139,7 +177,9 @@ public class BootstrapApplication implements CommandLineRunner {
 
   private static void printUsageAndExit() {
     System.out.println(
-        "Usage: java -jar muxon-initializer.jar --initial-config <path> --output-folder <path> --muxon-passphrase <path> --muxon-oidc-secret <path> --muxon-db-password <path>");
+        "Usage: java -jar muxon-initializer.jar --initial-config <path> --output-folder <path> --muxon-passphrase <path> --muxon-oidc-secret <path> --muxon-db-password <path> [--wait-seconds <n>] [--config-only]");
+    System.out.println(
+        "--config-only waits until another run has migrated the database, and then only writes the configuration files. It does not need --muxon-oidc-secret.");
     System.exit(1);
   }
 

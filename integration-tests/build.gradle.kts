@@ -39,9 +39,9 @@ dependencies {
 }
 
 tasks.test {
-    // proxmox needs a Proxmox server, compose needs Docker with Compose, and scale takes long; each
-    // has its own task.
-    useJUnitPlatform { excludeTags("proxmox", "compose", "scale") }
+    // proxmox needs a Proxmox server, compose needs Docker with Compose, kubernetes needs Docker
+    // and helm, and scale takes long; each has its own task.
+    useJUnitPlatform { excludeTags("proxmox", "compose", "scale", "kubernetes") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
     // The tests with several workers start each one as a process of its own.
@@ -93,5 +93,20 @@ tasks.register<Test>("composeTest") {
         excludeEngines("junit-platform-suite")
     }
     // Docker and the scripts are not inputs Gradle knows about.
+    outputs.upToDateWhen { false }
+}
+
+// Installs the Helm chart on k3s in Docker, with the images of the local Docker.
+tasks.register<Test>("kubernetesTest") {
+    description = "Runs the tests of the Helm chart on a Kubernetes cluster."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform {
+        includeTags("kubernetes")
+        excludeEngines("junit-platform-suite")
+    }
+    testLogging.showStandardStreams = true
+    // The images are not inputs Gradle knows about.
     outputs.upToDateWhen { false }
 }

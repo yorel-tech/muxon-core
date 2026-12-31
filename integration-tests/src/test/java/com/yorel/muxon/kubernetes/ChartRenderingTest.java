@@ -1,0 +1,132 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.kubernetes;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+/** What the Helm chart makes of its settings. */
+@Tag("kubernetes")
+class ChartRenderingTest {
+
+  private static final String HOST = "--set=publicHost=muxon.example.com";
+
+  private static String render(String... settings) throws Exception {
+    List<String> command =
+        new ArrayList<>(
+            List.of(
+                System.getenv().getOrDefault("MUXON_ITS_HELM", "helm"),
+                "template",
+                "muxon",
+                "../deploy/helm/muxon-core",
+                "--kube-version=1.34.1"));
+    command.addAll(List.of(settings));
+    return K3sCluster.run(Duration.ofMinutes(1), true, command.toArray(String[]::new));
+  }
+
+  private static long count(String chart, String text) {
+    return Pattern.compile(Pattern.quote(text)).matcher(chart).results().count();
+  }
+
+  @Test
+  void oneCopyOfEverythingByDefault() throws Exception {
+    String chart = render(HOST);
+
+    assertEquals(7, count(chart, "\nkind: Deployment\n"));
+    assertEquals(7, count(chart, "\n  replicas: 1\n"));
+    assertEquals(0, count(chart, "\nkind: PodDisruptionBudget\n"));
+    assertTrue(chart.contains("https://muxon.example.com/realms/muxon-dev"));
+    assertTrue(chart.contains("wss://muxon.example.com/ws/console"));
+  }
+
+  @Test
+  void severalCopiesAreProtectedAndSpread() throws Exception {
+    String chart =
+        render(
+            HOST,
+            "--set=coreServices.replicas=3,orchestrator.replicas=3,consoleProxy.replicas=3",
+            "--set=web.replicas=3,gateway.replicas=3,keycloak.replicas=2");
+
+    assertEquals(6, count(chart, "\nkind: PodDisruptionBudget\n"));
+    assertEquals(6, count(chart, "topologyKey: kubernetes.io/hostname"));
+  }
+
+  @Test
+  void anExternalDatabaseAndIdentityProviderReplaceTheBundledOnes() throws Exception {
+    String chart =
+        render(
+            HOST,
+            "--set=postgres.enabled=false,keycloak.enabled=false",
+            "--set=database.url=jdbc:postgresql://db.example.com:5432/muxon",
+            "--set=bootstrap.initialConfig.issuerUri=https://idp.example.com/realms/it");
+
+    assertEquals(5, count(chart, "\nkind: Deployment\n"));
+    assertTrue(chart.contains("url: \"jdbc:postgresql://db.example.com:5432/muxon\""));
+    assertTrue(chart.contains("backchannelIssuerUri: \"\""));
+    assertFalse(chart.contains("wait-for-keycloak"));
+  }
+
+  @Test
+  void theCustomersCertificateReplacesTheAuthorityOfTheChart() throws Exception {
+    String chart = render(HOST, "--set=gateway.tls.existingSecret=my-certificate");
+
+    assertFalse(chart.contains("muxon-ca"));
+    assertTrue(chart.contains("secretName: my-certificate"));
+    assertTrue(chart.contains("/certs/tls.crt /certs/tls.key"));
+  }
+
+  @Test
+  void theRealmHasTheAdministratorsOfTheInstall() throws Exception {
+    String one = render(HOST, "--set=bootstrap.initialConfig.systemAdminUserName=ops@example.com");
+    String two =
+        render(
+            HOST,
+            "--set=bootstrap.initialConfig.systemAdminUserName=ops@example.com",
+            "--set=bootstrap.initialConfig.tenantAdminUserName=team@example.com");
+
+    assertTrue(one.contains("ops@example.com"));
+    assertFalse(one.contains("@muxon.dev"));
+    assertFalse(one.contains("MUXON_TENANT_ADMIN_PASSWORD"));
+    assertTrue(two.contains("\\\"username\\\":\\\"team@example.com\\\""));
+    assertTrue(two.contains("export MUXON_TENANT_ADMIN_PASSWORD"));
+  }
+
+  @Test
+  void missingSettingsAreNamed() {
+    Stream.of(
+            List.of("publicHost is required"),
+            List.of("database.url is required", HOST, "--set=postgres.enabled=false"),
+            List.of("issuerUri is required", HOST, "--set=keycloak.enabled=false"))
+        .forEach(
+            example -> {
+              var refused =
+                  assertThrows(
+                      IllegalStateException.class,
+                      () -> render(example.subList(1, example.size()).toArray(String[]::new)));
+              assertTrue(refused.getMessage().contains(example.getFirst()), refused.getMessage());
+            });
+  }
+}
