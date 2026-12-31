@@ -96,7 +96,25 @@ public final class ProxmoxBackups implements BackupProvider {
       nodes.add(new BackupNode(name, online, online ? zone(name) : null));
     }
     nodes.sort(Comparator.comparing(BackupNode::name));
-    return nodes;
+    return nodes.stream().map(node -> withNamedZone(node, nodes)).toList();
+  }
+
+  /**
+   * A node that does not name its zone has only an offset. When the clock of another node has the
+   * same offset, they are in one zone, which must not look like two.
+   */
+  private static BackupNode withNamedZone(BackupNode node, List<BackupNode> all) {
+    if (!(node.zone() instanceof ZoneOffset offset)) {
+      return node;
+    }
+    Instant now = Instant.now();
+    return all.stream()
+        .map(BackupNode::zone)
+        .filter(zone -> zone != null && !(zone instanceof ZoneOffset))
+        .filter(zone -> zone.getRules().getOffset(now).equals(offset))
+        .findFirst()
+        .map(zone -> new BackupNode(node.name(), node.online(), zone))
+        .orElse(node);
   }
 
   /** Some nodes do not name their zone. Their two clocks then tell the offset. */

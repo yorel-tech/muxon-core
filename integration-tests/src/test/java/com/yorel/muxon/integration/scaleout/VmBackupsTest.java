@@ -156,7 +156,10 @@ class VmBackupsTest extends StorageIntegrationTestBase {
         vm);
 
     UUID safety = UUID.randomUUID();
+    proxmox.addDisk(100, "ceph:vm-100-disk-1");
     awaitJob(restoreOver(source, safety), "COMPLETED");
+    // The backup is from before the disk, which must not stay behind unseen.
+    assertEquals(Map.of(), proxmox.addedDisk(100));
     datacenter.awaitStatus(List.of(vm), "STOPPED", PATIENCE, worker()::log);
 
     assertEquals(2, proxmox.backups().size());

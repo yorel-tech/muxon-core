@@ -185,12 +185,22 @@ class ProxmoxBackupsTest {
   @Test
   void aNodeWithoutTheNameOfItsZoneHasAnOffset() {
     pve.times.get("pve1").put("timezone", null);
-    pve.times.get("pve1").put("localtime", FakeBackupCluster.NOW + 19800);
+    pve.times.get("pve1").put("localtime", FakeBackupCluster.NOW + 3600 * 9);
 
     List<BackupNode> nodes = backups.nodes();
 
-    assertEquals("+05:30", nodes.getFirst().zone().getId());
+    assertEquals("+09:00", nodes.getFirst().zone().getId());
     assertEquals("Asia/Kolkata", nodes.getLast().zone().getId());
+  }
+
+  @Test
+  void aNodeWithoutTheNameOfItsZoneIsInTheZoneOfANodeWithTheSameTime() {
+    pve.times.get("pve1").put("timezone", null);
+    pve.times.get("pve1").put("localtime", FakeBackupCluster.NOW + 19800);
+
+    assertEquals(
+        List.of("Asia/Kolkata", "Asia/Kolkata"),
+        backups.nodes().stream().map(node -> node.zone().getId()).toList());
   }
 
   @Test
@@ -415,6 +425,34 @@ class ProxmoxBackupsTest {
   }
 
   @Test
+  void aDiskThatIsNewerThanTheBackupGoesWithTheRest() {
+    vmToReplace();
+    Map<String, Object> config = pve.configs.get(105);
+    config.put("scsi5", "local-lvm:vm-105-disk-5,size=1G");
+    config.put("scsi6", "local-lvm:vm-105-disk-6,backup=0,size=1G");
+    config.put("unused0", "local-lvm:vm-105-disk-9");
+
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    saved.run(() -> backups.restoreOver(105, VOLUME));
+
+    // The one that is in no backup and the one that nobody used are not Muxon's to delete.
+    assertEquals(List.of("local-lvm:vm-105-disk-6", "local-lvm:vm-105-disk-9"), unusedDisks());
+
+    // A second worker that takes over knows from the checkpoint what was replaced.
+    pve.configs.get(105).put("unused7", "local-lvm:vm-105-disk-5");
+    new SavedCheckpoint(saved.state()).run(() -> pve.connect().restoreOver(105, VOLUME));
+    assertEquals(List.of("local-lvm:vm-105-disk-6", "local-lvm:vm-105-disk-9"), unusedDisks());
+  }
+
+  private List<String> unusedDisks() {
+    return pve.configs.get(105).entrySet().stream()
+        .filter(entry -> entry.getKey().startsWith("unused"))
+        .map(entry -> entry.getValue().toString())
+        .sorted()
+        .toList();
+  }
+
+  @Test
   void aRunningVmIsNotReplaced() {
     vmToReplace();
     pve.running = "105";
@@ -436,5 +474,18 @@ class ProxmoxBackupsTest {
         () -> new SavedCheckpoint(Map.of()).run(() -> backups.restoreOver(105, VOLUME)));
 
     assertEquals("virtio=AA,bridge=vnet9", pve.configs.get(105).get("net0"));
+  }
+
+  @Test
+  void aFailedRestoreDeletesNoDisk() {
+    vmToReplace();
+    pve.configs.get(105).put("scsi5", "local-lvm:vm-105-disk-5,size=1G");
+    pve.exits.put("qmrestore", "unable to restore");
+
+    assertThrows(
+        ProxmoxApiException.class,
+        () -> new SavedCheckpoint(Map.of()).run(() -> backups.restoreOver(105, VOLUME)));
+
+    assertTrue(unusedDisks().contains("local-lvm:vm-105-disk-5"));
   }
 }

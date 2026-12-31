@@ -46,11 +46,14 @@ final class ProxmoxRestore {
 
   private static final Duration SNAPSHOT_TIMEOUT = Duration.ofMinutes(30);
   private static final Pattern NIC = Pattern.compile("net\\d+");
+  private static final Pattern DISK =
+      Pattern.compile("(scsi|virtio|sata|ide|efidisk|tpmstate)\\d+");
   private static final String TASK_TYPE = "qmrestore";
   private static final String RESTORE = "restoreTask";
   private static final String VMID = "restoreVmid";
   private static final String KEPT_CONFIG = "keptConfig";
   private static final String KEPT_RULES = "keptRules";
+  private static final String REPLACED_DISKS = "replacedDisks";
 
   private final ProxmoxApiClient client;
   private final String cluster;
@@ -61,6 +64,9 @@ final class ProxmoxRestore {
   private Map<String, String> keptConfig;
 
   private List<Map<String, String>> keptRules;
+
+  /** The volumes that the restore replaces. */
+  private List<String> replacedDisks;
 
   ProxmoxRestore(
       ProxmoxApiClient client, String cluster, ProxmoxTrackedTasks tasks, Duration timeout) {
@@ -163,6 +169,7 @@ final class ProxmoxRestore {
       throw e;
     }
     giveBack(node, vmid);
+    deleteLeftDisks(node, vmid);
     return new RestoredVm(vmid, node);
   }
 
@@ -199,9 +206,17 @@ final class ProxmoxRestore {
   private void keep(String node, int vmid) {
     JsonNode config = client.get(vmPath(node, vmid) + "/config");
     Map<String, String> kept = new LinkedHashMap<>();
+    List<String> disks = new ArrayList<>();
     for (String key : config.propertyNames()) {
+      String value = config.path(key).asString("");
+      // A disk that is left out of backups is in none, so it must survive.
+      if (DISK.matcher(key).matches()
+          && !value.contains("media=cdrom")
+          && !List.of(value.split(",")).contains("backup=0")) {
+        disks.add(value.split(",", 2)[0]);
+      }
       if (NIC.matcher(key).matches() || "name".equals(key) || "description".equals(key)) {
-        kept.put(key, config.path(key).asString(""));
+        kept.put(key, value);
       }
     }
     List<Map<String, String>> rules =
@@ -210,7 +225,9 @@ final class ProxmoxRestore {
                 .sorted(Comparator.comparing(rule -> rule.pos() == null ? 0 : rule.pos()))
                 .map(FirewallRule::toParams)
                 .toList();
-    CommandCheckpoint.current().put(Map.of(KEPT_CONFIG, kept, KEPT_RULES, rules));
+    CommandCheckpoint.current()
+        .put(Map.of(KEPT_CONFIG, kept, KEPT_RULES, rules, REPLACED_DISKS, disks));
+    replacedDisks = disks;
     keptConfig = kept;
     keptRules = rules;
   }
@@ -247,6 +264,32 @@ final class ProxmoxRestore {
       Map<String, String> rule = new LinkedHashMap<>(rules.get(i));
       rule.remove("pos");
       client.postForm(vmPath(node, vmid) + "/firewall/rules", rule);
+    }
+  }
+
+  /**
+   * Proxmox detaches a disk that the VM got after the backup, and keeps it. Nobody would see or
+   * count it there.
+   */
+  @SuppressWarnings("unchecked")
+  private void deleteLeftDisks(String node, int vmid) {
+    List<String> replaced =
+        replacedDisks != null
+            ? replacedDisks
+            : (List<String>)
+                CommandCheckpoint.current().state().getOrDefault(REPLACED_DISKS, List.of());
+    try {
+      JsonNode config = client.get(vmPath(node, vmid) + "/config");
+      List<String> left =
+          config.propertyNames().stream()
+              .filter(key -> key.startsWith("unused"))
+              .filter(key -> replaced.contains(config.path(key).asString("")))
+              .toList();
+      if (!left.isEmpty()) {
+        client.putForm(vmPath(node, vmid) + "/config", Map.of("delete", String.join(",", left)));
+      }
+    } catch (ProxmoxApiException e) {
+      logger.warn("VM {} still has a disk from before its restore: {}", vmid, e.getMessage());
     }
   }
 

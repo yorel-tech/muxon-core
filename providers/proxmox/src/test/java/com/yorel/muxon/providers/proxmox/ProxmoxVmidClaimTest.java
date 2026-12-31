@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Queue;
@@ -69,6 +70,27 @@ class ProxmoxVmidClaimTest {
                 vmid -> {
                   requests.incrementAndGet();
                   throw new IllegalStateException("no permission");
+                }));
+    assertEquals(1, requests.get());
+  }
+
+  @Test
+  void aVmWhoseTaskCouldNotBeStoredIsNotCreatedTwice() {
+    AtomicInteger requests = new AtomicInteger();
+
+    assertThrows(
+        CommandInterruptedException.class,
+        () ->
+            ProxmoxVmidClaim.claim(
+                "e",
+                Set.of(),
+                answers(100, 101, 102),
+                vmid -> {
+                  if (requests.incrementAndGet() == 1) {
+                    throw new CommandInterruptedException(
+                        "The progress could not be stored", new IllegalStateException());
+                  }
+                  return "task";
                 }));
     assertEquals(1, requests.get());
   }

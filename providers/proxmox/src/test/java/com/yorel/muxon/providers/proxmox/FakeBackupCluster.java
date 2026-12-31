@@ -296,9 +296,22 @@ final class FakeBackupCluster implements AutoCloseable {
         config.put(line.split(": ", 2)[0], line.split(": ", 2)[1]);
       }
     }
+    detachDisksThatTheBackupLacks(configs.getOrDefault(vmid, Map.of()), config);
     configs.put(vmid, config);
     rules.put(vmid, new ArrayList<>(List.of(rule("from the backup", 0))));
     return task(node, "qmrestore", params.get("vmid"));
+  }
+
+  /** As seen on Proxmox 9.2.2: such a disk is kept as {@code unusedN}. */
+  private static void detachDisksThatTheBackupLacks(
+      Map<String, Object> before, Map<String, Object> after) {
+    int unused = 0;
+    for (Map.Entry<String, Object> entry : before.entrySet()) {
+      String key = entry.getKey();
+      if (key.startsWith("unused") || key.startsWith("scsi") && !after.containsKey(key)) {
+        after.put("unused" + unused++, entry.getValue().toString().split(",")[0]);
+      }
+    }
   }
 
   static Map<String, Object> rule(String comment, int pos) {

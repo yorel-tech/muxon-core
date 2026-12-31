@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.db.queue.Interruptions;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,6 +59,9 @@ final class ProxmoxVmidClaim {
         try {
           return new Claimed<>(vmid, create.request(vmid));
         } catch (Exception e) {
+          // Progress could not be stored. Proxmox may have accepted the request already, and then
+          // the free number has changed because of this very VM.
+          Interruptions.rethrow(e);
           int nowFree = nextId.get();
           boolean taken = nowFree != free || isTaken(e);
           if (attempt == ATTEMPTS || !taken) {
