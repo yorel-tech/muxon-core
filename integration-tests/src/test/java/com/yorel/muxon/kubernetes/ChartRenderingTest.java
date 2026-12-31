@@ -75,6 +75,17 @@ class ChartRenderingTest {
     assertEquals(0, count(chart, "minDomains:"));
   }
 
+  /** Every sign-in waits for a lost copy until Keycloak gives it up. */
+  @Test
+  void keycloakGivesUpALostCopyAfterSeconds() throws Exception {
+    String chart = render(HOST, "--set=keycloak.replicas=2");
+
+    assertTrue(chart.contains("{ name: KC_CACHE_CONFIG_FILE, value: muxon-cache.xml }"));
+    assertTrue(chart.contains("mountPath: /opt/keycloak/conf/muxon-cache.xml"));
+    assertTrue(chart.contains("<FD_ALL3 interval=\"1000\" timeout=\"5000\""));
+    assertTrue(chart.contains("<transport stack=\"muxon\""));
+  }
+
   @Test
   void copiesNeverShareAServerWhenTheNumberOfServersIsKnown() throws Exception {
     String chart = render(HOST, "--set=spreadOverServers=3,web.replicas=2,gateway.replicas=3");

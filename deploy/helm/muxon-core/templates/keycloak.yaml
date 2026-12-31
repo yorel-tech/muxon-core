@@ -33,6 +33,16 @@ metadata:
 data:
   muxon-dev.json: {{ $realm | toJson | quote }}
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: muxon-keycloak-cache
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+data:
+  muxon-cache.xml: |
+    {{- .Files.Get "files/keycloak-cache.xml" | nindent 4 }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -77,11 +87,12 @@ spec:
             - { name: KC_DB_URL, value: {{ $url | quote }} }
             - { name: KC_DB_USERNAME, value: {{ .Values.keycloak.database.username | quote }} }
             - { name: KC_HEALTH_ENABLED, value: "true" }
-            # The copies find each other through the cluster's DNS. With the default, which keeps
+            # The copies find each other through the cluster's DNS, and give up a silent copy after some
+            # seconds (files/keycloak-cache.xml). With the default, which keeps
             # the list in the database, sign-in hangs for minutes when a server that holds both a
             # copy and the primary database stops: the lost copy is only removed from the list once
             # the database answers.
-            - { name: KC_CACHE_STACK, value: kubernetes }
+            - { name: KC_CACHE_CONFIG_FILE, value: muxon-cache.xml }
             - name: JAVA_OPTS_APPEND
               value: -Djgroups.dns.query=keycloak-cluster.{{ .Release.Namespace }}.svc
             # TLS ends at the gateway. Browsers use KC_HOSTNAME; Muxon's services call
@@ -115,6 +126,7 @@ spec:
           volumeMounts:
             - { name: secrets, mountPath: /run/secrets, readOnly: true }
             - { name: realm, mountPath: /opt/keycloak/data/import, readOnly: true }
+            - { name: cache, mountPath: /opt/keycloak/conf/muxon-cache.xml, subPath: muxon-cache.xml, readOnly: true }
       volumes:
         - name: secrets
           secret:
@@ -122,6 +134,9 @@ spec:
         - name: realm
           configMap:
             name: muxon-keycloak-realm
+        - name: cache
+          configMap:
+            name: muxon-keycloak-cache
 ---
 apiVersion: v1
 kind: Service

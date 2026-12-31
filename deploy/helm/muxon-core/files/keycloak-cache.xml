@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Keycloak's own conf/cache-ispn.xml, with a stack that notices a lost copy sooner. -->
+<infinispan
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="urn:infinispan:config:15.0 http://www.infinispan.org/schemas/infinispan-config-15.0.xsd"
+        xmlns="urn:infinispan:config:15.0">
+    <jgroups>
+        <!-- Each sign-in waits for all copies. The stack "kubernetes" gives up a silent one after 40 seconds. -->
+        <stack name="muxon" extends="kubernetes">
+            <FD_ALL3 interval="1000" timeout="5000" stack.combine="COMBINE"/>
+        </stack>
+    </jgroups>
+    <cache-container name="keycloak">
+        <transport stack="muxon" lock-timeout="60000"/>
+    </cache-container>
+</infinispan>
