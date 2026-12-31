@@ -15,11 +15,13 @@
  */
 package com.yorel.muxon.providers.network;
 
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.UUID;
 
 /**
  * Runs provider reconciliation for startup, periodic, post-inventory, and on-demand triggers. The
- * provider lock is held for the whole body so two triggers cannot reconcile one provider together.
+ * provider lock is held for the whole body so two triggers, or two copies of Core, cannot reconcile
+ * one provider together.
  */
 public final class NetworkReconcileScheduler {
 
@@ -30,14 +32,10 @@ public final class NetworkReconcileScheduler {
     ON_DEMAND
   }
 
-  private final NetworkReconcileLock lock;
+  private final ExclusiveWork work;
 
-  public NetworkReconcileScheduler() {
-    this(new NetworkReconcileLock());
-  }
-
-  public NetworkReconcileScheduler(NetworkReconcileLock lock) {
-    this.lock = lock;
+  public NetworkReconcileScheduler(ExclusiveWork work) {
+    this.work = work;
   }
 
   /** Returns false when this provider is already reconciling. The body is not called. */
@@ -45,14 +43,9 @@ public final class NetworkReconcileScheduler {
     if (trigger == null || body == null) {
       throw new IllegalArgumentException("trigger and body are required");
     }
-    if (!lock.tryAcquire(providerId)) {
-      return false;
+    if (providerId == null) {
+      throw new IllegalArgumentException("providerId is required");
     }
-    try {
-      body.run();
-      return true;
-    } finally {
-      lock.release(providerId);
-    }
+    return work.runIfFree("network:" + providerId, body);
   }
 }

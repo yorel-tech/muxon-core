@@ -115,6 +115,24 @@ public class QueueEntryEntity {
   @Column(name = "error_message", nullable = true)
   private String errorMessage;
 
+  /** Set by the database when the entry is queued. */
+  @Column(name = "seq", insertable = false, updatable = false)
+  private Long seq;
+
+  /** Entries of one category with the same key are handled one after the other. */
+  @Column(name = "ordering_key", updatable = false)
+  private String orderingKey;
+
+  @Column(name = "claim_id")
+  private UUID claimId;
+
+  @Column(name = "claimed_until")
+  private Instant claimedUntil;
+
+  @Column(name = "checkpoint")
+  @JdbcTypeCode(SqlTypes.JSON)
+  private Map<String, Object> checkpoint;
+
   // Constructors
   public QueueEntryEntity() {}
 
@@ -285,5 +303,41 @@ public class QueueEntryEntity {
 
   public void setErrorMessage(String errorMessage) {
     this.errorMessage = errorMessage;
+  }
+
+  public Long getSeq() {
+    return seq;
+  }
+
+  public String getOrderingKey() {
+    return orderingKey;
+  }
+
+  public void setOrderingKey(String orderingKey) {
+    this.orderingKey = orderingKey;
+  }
+
+  public UUID getClaimId() {
+    return claimId;
+  }
+
+  public void setClaimId(UUID claimId) {
+    this.claimId = claimId;
+  }
+
+  public Instant getClaimedUntil() {
+    return claimedUntil;
+  }
+
+  public void setClaimedUntil(Instant claimedUntil) {
+    this.claimedUntil = claimedUntil;
+  }
+
+  public Map<String, Object> getCheckpoint() {
+    return checkpoint;
+  }
+
+  public void setCheckpoint(Map<String, Object> checkpoint) {
+    this.checkpoint = checkpoint;
   }
 }

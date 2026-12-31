@@ -19,20 +19,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /** Serialized, coalesced SDN applies: one apply covers every mutation that precedes it. */
 class ProxmoxSdnApplyCoordinatorTest {
 
+  private static final Supplier<ExclusiveWork.Claim> APPLIES =
+      () -> ExclusiveWork.withinProcess().tryClaim("sdn").orElseThrow();
+
   @Test
   void singleCallerAppliesOnce() throws Exception {
-    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator();
+    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator(APPLIES);
     AtomicInteger applies = new AtomicInteger();
 
     long gen = coordinator.nextGeneration();
@@ -48,7 +53,7 @@ class ProxmoxSdnApplyCoordinatorTest {
 
   @Test
   void alreadyAppliedGenerationSkipsWork() throws Exception {
-    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator();
+    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator(APPLIES);
     AtomicInteger applies = new AtomicInteger();
 
     long first = coordinator.nextGeneration();
@@ -70,7 +75,7 @@ class ProxmoxSdnApplyCoordinatorTest {
 
   @Test
   void concurrentCallersCoalesceIntoOneApply() throws Exception {
-    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator();
+    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator(APPLIES);
     AtomicInteger applies = new AtomicInteger();
     CountDownLatch applyStarted = new CountDownLatch(1);
     CountDownLatch releaseApply = new CountDownLatch(1);
@@ -116,7 +121,7 @@ class ProxmoxSdnApplyCoordinatorTest {
 
   @Test
   void laterMutationTriggersANewApply() throws Exception {
-    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator();
+    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator(APPLIES);
     AtomicInteger applies = new AtomicInteger();
 
     long first = coordinator.nextGeneration();
@@ -139,7 +144,7 @@ class ProxmoxSdnApplyCoordinatorTest {
 
   @Test
   void failedApplyFailsWaitersAndAllowsRetry() throws Exception {
-    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator();
+    ProxmoxSdnApplyCoordinator coordinator = new ProxmoxSdnApplyCoordinator(APPLIES);
     AtomicInteger applies = new AtomicInteger();
 
     long gen = coordinator.nextGeneration();
@@ -169,5 +174,34 @@ class ProxmoxSdnApplyCoordinatorTest {
     assertEquals("pve1", ProxmoxSdnApplyCoordinator.nodeFromUpid("UPID:pve1:0001:2:sdn:root@pam:"));
     assertThrows(ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid("bogus"));
     assertThrows(ProxmoxApiException.class, () -> ProxmoxSdnApplyCoordinator.nodeFromUpid(null));
+  }
+
+  @Test
+  void twoCopiesOfMuxonNeverApplyAtTheSameTime() throws Exception {
+    ExclusiveWork work = ExclusiveWork.withinProcess();
+    AtomicInteger running = new AtomicInteger();
+    AtomicInteger most = new AtomicInteger();
+    try (var threads = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+      java.util.concurrent.Callable<Void> copy =
+          () -> {
+            var coordinator =
+                new ProxmoxSdnApplyCoordinator(
+                    () -> work.claim("sdn:pve", java.time.Duration.ofSeconds(10)));
+            coordinator.awaitApplied(
+                coordinator.nextGeneration(),
+                () -> {
+                  most.accumulateAndGet(running.incrementAndGet(), Math::max);
+                  Thread.sleep(200);
+                  running.decrementAndGet();
+                  return null;
+                });
+            return null;
+          };
+      for (var result : threads.invokeAll(java.util.List.of(copy, copy))) {
+        result.get();
+      }
+    }
+
+    assertEquals(1, most.get());
   }
 }

@@ -24,6 +24,7 @@ import com.yorel.muxon.api.model.AccountUpdate;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.UserPrincipal;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.IdpUserEntity;
 import com.yorel.muxon.db.model.RoleBindingEntity;
 import com.yorel.muxon.db.repository.IdpUserRepository;
@@ -58,6 +59,7 @@ public class AccountsService {
   private final AuditService auditService;
   private final AuthorizationService authorizationService;
   private final TransactionTemplate transaction;
+  private final CacheChanges cacheChanges;
 
   public AccountsService(
       KeycloakAdmin keycloak,
@@ -67,7 +69,8 @@ public class AccountsService {
       RoleBindingAudit roleBindingAudit,
       AuditService auditService,
       AuthorizationService authorizationService,
-      TransactionTemplate transaction) {
+      TransactionTemplate transaction,
+      CacheChanges cacheChanges) {
     this.keycloak = keycloak;
     this.idpUsers = idpUsers;
     this.roleBindings = roleBindings;
@@ -76,6 +79,7 @@ public class AccountsService {
     this.auditService = auditService;
     this.authorizationService = authorizationService;
     this.transaction = transaction;
+    this.cacheChanges = cacheChanges;
   }
 
   public AccountList list(String query, int page, int perPage) {
@@ -134,6 +138,7 @@ public class AccountsService {
       user.put("enabled", request.getEnabled().booleanValue());
     }
     keycloak.put(user, "users", id);
+    cacheChanges.changed(CacheChanges.ACCOUNTS, id);
     if (disabling) {
       signOut(id);
     }
@@ -155,6 +160,7 @@ public class AccountsService {
     refuseOwnAccount(id);
     localAccount(id);
     keycloak.delete("users", id);
+    cacheChanges.changed(CacheChanges.ACCOUNTS, id);
     transaction.executeWithoutResult(status -> removeRoles(id));
     authorizationService.evictCacheForUser(id);
     authorizationService.evictCacheForExternalId(id);

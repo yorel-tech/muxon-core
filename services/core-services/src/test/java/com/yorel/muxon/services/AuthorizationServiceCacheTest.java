@@ -27,12 +27,14 @@ import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.config.CacheConfig;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcOperations;
 
 /** Role bindings are read once per user until they are evicted or expire. */
 class AuthorizationServiceCacheTest {
@@ -43,7 +45,11 @@ class AuthorizationServiceCacheTest {
   private final PermissionRegistry registry = PermissionRegistry.coreOnly();
   private final AuthorizationServiceImpl service =
       new AuthorizationServiceImpl(
-          bindings, new RoleRegistry(registry), registry, new CacheConfig().authzBindingCache(300));
+          bindings,
+          new RoleRegistry(registry),
+          registry,
+          new CacheConfig().authzBindingCache(300),
+          new CacheChanges(mock(JdbcOperations.class)));
 
   @Test
   void allChecksOfAUserShareOneRead() {

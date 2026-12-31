@@ -16,7 +16,6 @@
 package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.enums.EntityType;
-import com.yorel.muxon.api.enums.QueueCategory;
 import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.db.model.QueueEntryEntity;
 import jakarta.persistence.LockModeType;
@@ -37,6 +36,26 @@ import org.springframework.transaction.annotation.Transactional;
 /** Repository for queue entry operations */
 @Repository
 public interface QueueEntryRepository extends JpaRepository<QueueEntryEntity, UUID> {
+
+  String CLAIM =
+      "UPDATE orchestrator_queue SET status = 'PROCESSING', claim_id = :claimId,"
+          + " claimed_until = clock_timestamp() + make_interval(secs => :seconds),"
+          + " processed_at = clock_timestamp()"
+          + " WHERE id = ANY(ARRAY(SELECT q.id FROM orchestrator_queue q"
+          + " WHERE q.queue_category = CAST(:category AS queue_category) AND q.status = 'PENDING'";
+
+  String FIRST_OF_ITS_KEY =
+      "(q.ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM orchestrator_queue earlier"
+          + " WHERE earlier.queue_category = q.queue_category"
+          + " AND earlier.ordering_key = q.ordering_key AND earlier.seq < q.seq"
+          + " AND earlier.status IN ('PENDING', 'PROCESSING')))";
+
+  String LOCK = " ORDER BY q.seq LIMIT :limit FOR UPDATE SKIP LOCKED))";
+
+  /** Keeps the checkpoint, which the next attempt needs. */
+  String RELEASE =
+      "UPDATE orchestrator_queue SET status = 'PENDING', claim_id = NULL, claimed_until = NULL,"
+          + " processed_at = NULL, error_message = NULL ";
 
   /** Find pending entries for processing */
   @Query("SELECT q FROM QueueEntryEntity q WHERE q.status = 'PENDING' ORDER BY q.createdAt ASC")
@@ -86,43 +105,6 @@ public interface QueueEntryRepository extends JpaRepository<QueueEntryEntity, UU
       @Param("limit") int limit);
 
   /**
-   * Find pending commands by entity type and lock for update (claim). Caller must set status to
-   * PROCESSING and save. Events about the same entity types share the table and are left for their
-   * own consumers.
-   */
-  @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query(
-      "SELECT q FROM QueueEntryEntity q WHERE q.entityType = :entityType AND q.queueCategory = :category AND q.status = :status ORDER BY q.createdAt ASC")
-  List<QueueEntryEntity> findPendingByEntityTypeForUpdate(
-      @Param("entityType") com.yorel.muxon.api.enums.EntityType entityType,
-      @Param("category") QueueCategory category,
-      @Param("status") QueueStatus status,
-      Pageable pageable);
-
-  /** Get stalled entries (old PENDING never claimed) older than threshold */
-  @Query(
-      "SELECT q FROM QueueEntryEntity q WHERE q.status = 'PENDING' AND q.createdAt < :cutoff ORDER BY q.createdAt ASC")
-  List<QueueEntryEntity> getStalledEntries(@Param("cutoff") Instant cutoff);
-
-  /**
-   * Find entries stuck in PROCESSING (claimed but not completed) older than cutoff. Used for stall
-   * reset so they can be retried.
-   */
-  @Query(
-      "SELECT q FROM QueueEntryEntity q WHERE q.status = 'PROCESSING' AND q.processedAt < :cutoff ORDER BY q.processedAt ASC")
-  List<QueueEntryEntity> findStaleProcessingEntries(@Param("cutoff") Instant cutoff);
-
-  /**
-   * Poll for pending entries by queue category with pessimistic lock (claim). Used by
-   * TaskEventQueue and EntityEventQueue DB implementations.
-   */
-  @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query(
-      "SELECT q FROM QueueEntryEntity q WHERE q.queueCategory = :category AND q.status = 'PENDING' ORDER BY q.createdAt ASC")
-  List<QueueEntryEntity> findPendingByCategoryForUpdate(
-      @Param("category") QueueCategory category, Pageable pageable);
-
-  /**
    * Fail all pending queue rows for a given entity and command type (e.g. supersede stale work).
    */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
@@ -137,29 +119,88 @@ public interface QueueEntryRepository extends JpaRepository<QueueEntryEntity, UU
       @Param("errorMessage") String errorMessage,
       @Param("now") Instant now);
 
-  /** Mark an entry as failed with error message */
+  /**
+   * Claims the oldest pending commands of an entity type that no earlier open command with the same
+   * ordering key holds back. Rows that another copy is claiming are skipped. Read the claimed rows
+   * with {@link #findByClaimIdOrderBySeqAsc}.
+   */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
-  @Transactional
   @Query(
-      "UPDATE QueueEntryEntity q SET q.status = 'FAILED', q.errorMessage = :errorMessage, q.processedAt = :processedAt, q.updatedAt = :processedAt WHERE q.id = :id")
-  int markFailed(
+      nativeQuery = true,
+      value =
+          CLAIM
+              + " AND q.entity_type = CAST(:entityType AS entity_type)"
+              + " AND "
+              + FIRST_OF_ITS_KEY
+              + LOCK)
+  int claimCommands(
+      @Param("category") String category,
+      @Param("entityType") String entityType,
+      @Param("claimId") UUID claimId,
+      @Param("seconds") long seconds,
+      @Param("limit") int limit);
+
+  /** Like {@link #claimCommands}, for all entity types. */
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query(nativeQuery = true, value = CLAIM + " AND " + FIRST_OF_ITS_KEY + LOCK)
+  int claimEvents(
+      @Param("category") String category,
+      @Param("claimId") UUID claimId,
+      @Param("seconds") long seconds,
+      @Param("limit") int limit);
+
+  List<QueueEntryEntity> findByClaimIdOrderBySeqAsc(UUID claimId);
+
+  /** The entry, locked, if it is still worked on under this claim. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT q FROM QueueEntryEntity q WHERE q.id = :id AND q.claimId = :claimId"
+          + " AND q.status = 'PROCESSING'")
+  Optional<QueueEntryEntity> findClaimedForUpdate(
+      @Param("id") UUID id, @Param("claimId") UUID claimId);
+
+  /** Ends an entry if it is still worked on under this claim. */
+  @Modifying(flushAutomatically = true)
+  @Query(
+      "UPDATE QueueEntryEntity q SET q.status = :status, q.errorMessage = :errorMessage,"
+          + " q.claimId = null, q.claimedUntil = null, q.checkpoint = null,"
+          + " q.processedAt = :now, q.updatedAt = :now"
+          + " WHERE q.id = :id AND q.claimId = :claimId AND q.status = 'PROCESSING'")
+  int end(
       @Param("id") UUID id,
+      @Param("claimId") UUID claimId,
+      @Param("status") QueueStatus status,
       @Param("errorMessage") String errorMessage,
-      @Param("processedAt") Instant processedAt);
+      @Param("now") Instant now);
 
-  /** Mark an entry as completed */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
-  @Transactional
   @Query(
-      "UPDATE QueueEntryEntity q SET q.status = 'COMPLETED', q.processedAt = :processedAt, q.updatedAt = :processedAt WHERE q.id = :id")
-  int markCompleted(@Param("id") UUID id, @Param("processedAt") Instant processedAt);
+      nativeQuery = true,
+      value =
+          "UPDATE orchestrator_queue"
+              + " SET claimed_until = clock_timestamp() + make_interval(secs => :seconds)"
+              + " WHERE id = :id AND claim_id = :claimId AND status = 'PROCESSING'")
+  int renewClaim(
+      @Param("id") UUID id, @Param("claimId") UUID claimId, @Param("seconds") long seconds);
 
-  /** Restart the stall clock of an entry that is still being processed */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
-  @Transactional
   @Query(
-      "UPDATE QueueEntryEntity q SET q.processedAt = :now, q.updatedAt = :now WHERE q.id = :id AND q.status = 'PROCESSING'")
-  int renewClaim(@Param("id") UUID id, @Param("now") Instant now);
+      nativeQuery = true,
+      value = RELEASE + "WHERE id = :id AND claim_id = :claimId AND status = 'PROCESSING'")
+  int releaseClaim(@Param("id") UUID id, @Param("claimId") UUID claimId);
+
+  @Query(
+      nativeQuery = true,
+      value =
+          "SELECT count(*) FROM orchestrator_queue"
+              + " WHERE status = 'PROCESSING' AND claimed_until < clock_timestamp()")
+  int countExpiredClaims();
+
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query(
+      nativeQuery = true,
+      value = RELEASE + "WHERE status = 'PROCESSING' AND claimed_until < clock_timestamp()")
+  int releaseExpiredClaims();
 
   interface QueueStatusErrorProjection {
     QueueStatus getStatus();

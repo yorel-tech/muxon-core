@@ -25,17 +25,15 @@ import com.yorel.muxon.worker.executors.VmTaskExecutor;
 import com.yorel.muxon.worker.plugin.PluginResourceDispatcher;
 import com.yorel.muxon.worker.plugin.PluginRouteTarget;
 import com.yorel.muxon.worker.plugin.ResourceTypeRegistry;
+import java.util.EnumSet;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class TaskRouter {
-
-  private static final Logger log = LoggerFactory.getLogger(TaskRouter.class);
 
   @Value("${muxon.plugins.framework.enabled:true}")
   private boolean pluginFrameworkEnabled;
@@ -47,14 +45,30 @@ public class TaskRouter {
   @Autowired private ResourceTypeRegistry resourceTypeRegistry;
   @Autowired private PluginResourceDispatcher pluginResourceDispatcher;
 
+  /** The entity types whose commands {@link #route} can carry out. */
+  public Set<EntityType> routableTypes() {
+    return EnumSet.of(
+        EntityType.VM,
+        EntityType.PROVIDER,
+        EntityType.SUBNET,
+        EntityType.VPC,
+        EntityType.CONTENT_LIBRARY,
+        EntityType.PLUGIN_RESOURCE);
+  }
+
+  /**
+   * Carries out a command and ends it.
+   *
+   * @throws RuntimeException when the command could not be handed to an executor. It is then not
+   *     ended.
+   */
   public void route(CommandMessage command) {
     if (command == null) {
       return;
     }
     EntityType type = command.entityType();
     if (type == null) {
-      log.warn("Cannot route command {} (null entityType)", command.id());
-      return;
+      throw new IllegalStateException("The command has no entity type");
     }
 
     // Queued against the provider, but the content executor is the one that carries it out.
@@ -74,7 +88,7 @@ public class TaskRouter {
       }
       case CONTENT_LIBRARY -> contentTaskExecutor.execute(command);
       case PLUGIN_RESOURCE -> routePluginResource(command);
-      default -> log.warn("No executor for entityType={} commandId={}", type, command.id());
+      default -> throw new IllegalStateException("No executor for entity type " + type);
     }
   }
 
@@ -85,29 +99,22 @@ public class TaskRouter {
    */
   private void routePluginResource(CommandMessage command) {
     if (!pluginFrameworkEnabled) {
-      log.error("Plugin framework is disabled; rejecting PLUGIN_RESOURCE command {}", command.id());
-      return;
+      throw new IllegalStateException("The plugin framework is disabled");
     }
 
     String kind = extractKind(command);
     if (kind == null || kind.isBlank()) {
-      log.error("PLUGIN_RESOURCE command {} has no 'kind' in payload", command.id());
-      return;
+      throw new IllegalStateException("The plugin command has no 'kind'");
     }
 
     // 'vm' kind must never enter this path
     if ("vm".equalsIgnoreCase(kind)) {
-      log.error(
-          "'vm' kind must be dispatched as EntityType.VM, not PLUGIN_RESOURCE. Command: {}",
-          command.id());
-      return;
+      throw new IllegalStateException("A VM cannot be handled by a plugin");
     }
 
     Optional<PluginRouteTarget> target = resourceTypeRegistry.resolveKind(kind);
     if (target.isEmpty()) {
-      log.error(
-          "No active plugin registered for kind '{}' — rejecting command {}", kind, command.id());
-      return;
+      throw new IllegalStateException("No active plugin handles the kind '" + kind + "'");
     }
 
     pluginResourceDispatcher.dispatch(command, target.get());

@@ -69,7 +69,12 @@ public class SecurityConfig {
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
-                auth.requestMatchers("/actuator/health", "/actuator/info", "/error")
+                auth.requestMatchers(
+                        "/actuator/health",
+                        "/actuator/health/liveness",
+                        "/actuator/health/readiness",
+                        "/actuator/info",
+                        "/error")
                     .permitAll()
                     // Handlers annotated @PublicEndpoint (e.g. /api/v1/status, /api/v1/info).
                     .requestMatchers(new PublicEndpointRequestMatcher(applicationContext))

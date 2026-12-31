@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.worker;
 
+import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue.PayloadKeys;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
@@ -31,13 +33,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
- * Reports what a worker is doing on a job. Workers never write job rows: the orchestrator applies
- * these events.
+ * Reports what a worker is doing on a job, and ends the command behind it. Workers never write job
+ * rows: the orchestrator applies these events.
  *
  * <p>Except for {@link #completed}, each event commits on its own, so it is visible while the
  * caller's transaction is still open and survives if that transaction rolls back.
+ *
+ * <p>Every method throws {@link com.yorel.muxon.spi.queue.ClaimLostException} when the worker no
+ * longer holds the command, and then reports nothing.
  */
 @Component
 public class JobEventPublisher {
@@ -47,56 +53,82 @@ public class JobEventPublisher {
 
   private static final Logger log = LoggerFactory.getLogger(JobEventPublisher.class);
 
+  @Autowired private CommandQueue commandQueue;
   @Autowired private TaskEventQueue taskEventQueue;
+  @Autowired private TransactionOperations transactions;
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void started(UUID commandId, UUID jobId, String currentStep) {
-    publish(
-        commandId, jobId, TaskEventTypes.STARTED, Map.of(PayloadKeys.CURRENT_STEP, currentStep));
+  public void started(CommandMessage command, UUID jobId, String currentStep) {
+    commandQueue.requireClaim(command);
+    publish(command, jobId, TaskEventTypes.STARTED, Map.of(PayloadKeys.CURRENT_STEP, currentStep));
   }
 
   /** Names the step the job is on. */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void step(UUID commandId, UUID jobId, String currentStep) {
+  public void step(CommandMessage command, UUID jobId, String currentStep) {
+    commandQueue.requireClaim(command);
     publish(
-        commandId, jobId, TaskEventTypes.HEARTBEAT, Map.of(PayloadKeys.CURRENT_STEP, currentStep));
+        command, jobId, TaskEventTypes.HEARTBEAT, Map.of(PayloadKeys.CURRENT_STEP, currentStep));
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void progress(UUID commandId, UUID jobId, int percentage) {
+  public void progress(CommandMessage command, UUID jobId, int percentage) {
+    commandQueue.requireClaim(command);
     publish(
-        commandId,
+        command,
         jobId,
         TaskEventTypes.HEARTBEAT,
         Map.of(PayloadKeys.PROGRESS_PERCENTAGE, percentage));
   }
 
   /**
-   * Joins the caller's transaction, so a job is only reported complete if its results are saved.
+   * Completes the command and its job. Joins the caller's transaction, so both are only reported
+   * complete if the results are saved.
    *
    * @param resultJson the job result as a JSON object
    */
   @Transactional
-  public void completed(UUID commandId, UUID jobId, String resultJson) {
-    publish(commandId, jobId, TaskEventTypes.COMPLETED, Map.of(PayloadKeys.RESULT, resultJson));
+  public void completed(CommandMessage command, UUID jobId, String resultJson) {
+    commandQueue.markCompleted(command);
+    publish(command, jobId, TaskEventTypes.COMPLETED, Map.of(PayloadKeys.RESULT, resultJson));
   }
 
+  /** Fails the command and its job. */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void failed(UUID commandId, UUID jobId, String errorMessage) {
+  public void failed(CommandMessage command, UUID jobId, String errorMessage) {
+    failed(command, jobId, errorMessage, () -> {});
+  }
+
+  /**
+   * Fails the command and its job.
+   *
+   * @param alsoReport stored in the same transaction
+   */
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void failed(CommandMessage command, UUID jobId, String errorMessage, Runnable alsoReport) {
+    commandQueue.markFailed(command, errorMessage);
+    alsoReport.run();
     publish(
-        commandId,
+        command,
         jobId,
         TaskEventTypes.FAILED,
         Map.of(PayloadKeys.ERROR_MESSAGE, errorMessage != null ? errorMessage : "unknown"));
   }
 
+  /**
+   * Ends a command whose job was cancelled.
+   *
+   * @param alsoReport stored in the same transaction
+   */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void cancelled(UUID commandId, UUID jobId) {
-    publish(commandId, jobId, TaskEventTypes.CANCELLED, Map.of());
+  public void cancelled(CommandMessage command, UUID jobId, String message, Runnable alsoReport) {
+    commandQueue.markFailed(command, message);
+    alsoReport.run();
+    publish(command, jobId, TaskEventTypes.CANCELLED, Map.of());
   }
 
   /** Sends a heartbeat for the job at a fixed interval until the result is closed. */
-  public KeepAlive keepAlive(UUID commandId, UUID jobId) {
+  public KeepAlive keepAlive(CommandMessage command, UUID jobId) {
     ScheduledExecutorService timer =
         Executors.newSingleThreadScheduledExecutor(
             r -> {
@@ -107,7 +139,11 @@ public class JobEventPublisher {
     timer.scheduleAtFixedRate(
         () -> {
           try {
-            publish(commandId, jobId, TaskEventTypes.HEARTBEAT, Map.of());
+            transactions.executeWithoutResult(
+                tx -> {
+                  commandQueue.requireClaim(command);
+                  publish(command, jobId, TaskEventTypes.HEARTBEAT, Map.of());
+                });
           } catch (Exception e) {
             log.warn("Failed to send heartbeat for job {}: {}", jobId, e.getMessage());
           }
@@ -118,13 +154,14 @@ public class JobEventPublisher {
     return timer::shutdown;
   }
 
-  private void publish(UUID commandId, UUID jobId, String type, Map<String, Object> details) {
+  private void publish(
+      CommandMessage command, UUID jobId, String type, Map<String, Object> details) {
     if (jobId == null) {
       return;
     }
     Map<String, Object> payload = new HashMap<>(details);
     payload.put(PayloadKeys.JOB_ID, jobId.toString());
-    taskEventQueue.publishTaskEvent(commandId, type, payload);
+    taskEventQueue.publishTaskEvent(command.id(), type, payload);
   }
 
   /** Running heartbeat; closing it stops the heartbeat. */

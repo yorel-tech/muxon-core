@@ -7,6 +7,7 @@ repositories {
 }
 
 dependencies {
+    testImplementation(project(":libs:core-auth"))
     testImplementation(project(":libs:core-api"))
     testImplementation(project(":libs:core-commons"))
     testImplementation(project(":libs:core-persistence"))
@@ -19,6 +20,12 @@ dependencies {
     testImplementation(libs.spring.boot.starter.security)
     testCompileOnly(libs.swagger.annotations)
     testImplementation(libs.jackson.databind)
+    testImplementation(libs.flyway.core)
+    testImplementation(platform(libs.spring.grpc.dependencies))
+    testImplementation("io.grpc:grpc-services")
+    testImplementation(libs.spring.grpc.client.spring.boot.starter) {
+        exclude(group = "io.grpc", module = "grpc-netty")
+    }
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
     testImplementation("org.junit.platform:junit-platform-suite:1.10.0")
     testImplementation("org.junit.platform:junit-platform-suite-api")
@@ -37,6 +44,12 @@ tasks.test {
     useJUnitPlatform { excludeTags("proxmox", "compose", "scale") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+    // The tests with several workers start each one as a process of its own.
+    dependsOn(":services:orchestrator:bootJar")
+    systemProperty(
+        "muxon.orchestrator.libs",
+        project(":services:orchestrator").layout.buildDirectory.dir("libs").get().asFile.path
+    )
 }
 
 // Creates VMs on the Proxmox server given by the MUXON_ITS_PROXMOX_* variables.

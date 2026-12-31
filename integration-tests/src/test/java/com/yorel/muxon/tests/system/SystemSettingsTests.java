@@ -16,6 +16,7 @@
 package com.yorel.muxon.tests.system;
 
 import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
@@ -24,7 +25,8 @@ import static org.hamcrest.Matchers.notNullValue;
 
 import com.yorel.muxon.tests.BaseIntegrationTest;
 import io.restassured.response.Response;
-import org.junit.jupiter.api.AfterAll;
+import java.time.Duration;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -44,16 +46,27 @@ public class SystemSettingsTests extends BaseIntegrationTest {
         environment.sql("SELECT row_to_json(i) FROM identity_providers i WHERE is_system");
   }
 
-  @AfterAll
-  public static void restoreIdp() {
+  /** Muxon uses changed settings at once, so the next request could not sign in otherwise. */
+  @AfterEach
+  public void restoreIdp() {
     environment.sql(
         """
         UPDATE identity_providers t
         SET name = o.name, enabled = o.enabled, metadata = o.metadata
         FROM json_populate_record(NULL::identity_providers, $idp$%s$idp$) o
-        WHERE t.id = o.id
+        WHERE t.id = o.id;
+        SELECT pg_notify('muxon_cache', 'identity-providers');
         """
             .formatted(originalIdp));
+    await()
+        .atMost(Duration.ofSeconds(10))
+        .until(
+            () ->
+                given()
+                        .header("Authorization", "Bearer " + accessToken)
+                        .get("/me/api-tokens")
+                        .statusCode()
+                    == 200);
   }
 
   // ==================== System Settings (All) ====================

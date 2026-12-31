@@ -35,9 +35,18 @@ public interface CommandQueue {
   UUID sendCommand(CommandMessage command);
 
   /**
-   * Poll for pending commands of the given entity type. Implementation should apply
-   * visibility/claim semantics (e.g. set PROCESSING) so the same entry is not processed by another
-   * worker. Caller must eventually call markCompleted or markFailed.
+   * Whether a command sent in a transaction is stored with it, or not at all when it is rolled
+   * back.
+   */
+  default boolean joinsTransactions() {
+    return false;
+  }
+
+  /**
+   * Claims pending commands of the given entity type. Commands that depend on each other, such as
+   * two for one VM, are only handed out one after the other. The caller must end each one with
+   * {@link #markCompleted}, {@link #completeWithPayload} or {@link #markFailed}, and call {@link
+   * #renewClaim} until then.
    *
    * @param entityType filter by entity type (e.g. VM)
    * @param limit maximum number of commands to return
@@ -46,55 +55,89 @@ public interface CommandQueue {
   List<CommandMessage> pollCommands(EntityType entityType, int limit);
 
   /**
-   * Mark a command as successfully completed.
+   * Marks a command as completed. Joins the caller's transaction, so what the caller reports about
+   * the command is stored together with its end, or not at all.
    *
-   * @param commandId id of the command returned by pollCommands or sendCommand
+   * @param command a command returned by pollCommands
+   * @throws ClaimLostException when the worker no longer holds the command
    */
-  void markCompleted(UUID commandId);
+  default void markCompleted(CommandMessage command) {
+    markCompleted(command.id());
+  }
 
   /**
-   * Mark a command completed and persist the final payload in one transaction. Use this when the
-   * API polls on {@code COMPLETED} and reads {@code payload} (e.g. console resolve); otherwise a
-   * separate payload update plus {@link #markCompleted(UUID)} can commit status before payload is
-   * visible.
+   * Completes a command and replaces its payload in one step. Use this when the API waits for
+   * {@code COMPLETED} and then reads the payload (e.g. console resolve).
+   *
+   * @throws ClaimLostException when the worker no longer holds the command
    */
-  void completeWithPayload(UUID commandId, Map<String, Object> payload);
+  default void completeWithPayload(CommandMessage command, Map<String, Object> payload) {
+    completeWithPayload(command.id(), payload);
+  }
 
   /**
-   * Mark a command as failed with an error message.
+   * Marks a command as failed. Joins the caller's transaction like {@link
+   * #markCompleted(CommandMessage)}.
    *
-   * @param commandId id of the command
-   * @param errorMessage error description
+   * @throws ClaimLostException when the worker no longer holds the command
    */
-  void markFailed(UUID commandId, String errorMessage);
+  default void markFailed(CommandMessage command, String errorMessage) {
+    markFailed(command.id(), errorMessage);
+  }
+
+  /** For queues whose claims do not expire. */
+  default void markCompleted(UUID commandId) {
+    throw new UnsupportedOperationException("This queue needs the claimed command");
+  }
+
+  /** For queues whose claims do not expire. */
+  default void completeWithPayload(UUID commandId, Map<String, Object> payload) {
+    throw new UnsupportedOperationException("This queue needs the claimed command");
+  }
+
+  /** For queues whose claims do not expire. */
+  default void markFailed(UUID commandId, String errorMessage) {
+    throw new UnsupportedOperationException("This queue needs the claimed command");
+  }
 
   /**
-   * Tell the queue that a claimed command is still being worked on, so that it is not treated as
-   * stalled. Optional: does nothing where claims do not expire.
+   * Extends the claim on a command that is waiting or running.
    *
-   * @param commandId id of a command returned by pollCommands
+   * @return false when the worker no longer holds the command
    */
-  default void renewClaim(UUID commandId) {}
+  default boolean renewClaim(CommandMessage command) {
+    return true;
+  }
 
   /**
-   * Get stalled (old pending/processing) entries for monitoring or reset. Optional: implementations
-   * may throw UnsupportedOperationException if not applicable.
+   * Makes sure that the worker still holds the command, until the caller's transaction ends.
    *
-   * @param staleThresholdMinutes entries older than this (in minutes) are considered stalled
-   * @return count of stalled entries (or 0 if not supported)
+   * @throws ClaimLostException when it does not
    */
-  default int getStalledCount(int staleThresholdMinutes) {
+  default void requireClaim(CommandMessage command) {}
+
+  /**
+   * Stores what the command has set in motion. A later attempt finds it in {@link
+   * CommandMessage#checkpoint()}.
+   *
+   * @throws ClaimLostException when the worker no longer holds the command
+   */
+  default void saveCheckpoint(CommandMessage command, Map<String, Object> state) {}
+
+  /** Gives back a command that was claimed and not started, so that another worker can take it. */
+  default void releaseClaim(CommandMessage command) {}
+
+  /** Number of queue entries, events included, whose claim ended without a result. */
+  default int countExpiredClaims() {
     return 0;
   }
 
   /**
-   * Reset stalled entries back to PENDING so they can be retried. Optional: implementations may
-   * throw UnsupportedOperationException if not applicable.
+   * Makes entries whose claim ended available again.
    *
-   * @param staleThresholdMinutes entries older than this are reset
-   * @return number of entries reset (or 0 if not supported)
+   * @return number of entries released
    */
-  default int resetStalledEntries(int staleThresholdMinutes) {
+  default int releaseExpiredClaims() {
     return 0;
   }
 }

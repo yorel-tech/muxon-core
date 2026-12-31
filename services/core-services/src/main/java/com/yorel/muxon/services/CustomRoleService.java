@@ -35,8 +35,6 @@ import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 /** Creating, changing and deleting custom roles. */
@@ -198,21 +196,6 @@ public class CustomRoleService {
         auditAction,
         role.getId(),
         Map.of("name", role.getName(), "permissions", List.copyOf(role.getActions())));
-    // Forgetting before the commit would let another request cache the old actions again.
-    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-      forget();
-      return;
-    }
-    TransactionSynchronizationManager.registerSynchronization(
-        new TransactionSynchronization() {
-          @Override
-          public void afterCommit() {
-            forget();
-          }
-        });
-  }
-
-  private void forget() {
     store.forget();
     authorizationService.evictAllUserPermissions();
   }

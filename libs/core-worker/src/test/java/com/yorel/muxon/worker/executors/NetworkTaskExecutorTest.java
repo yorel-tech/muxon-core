@@ -123,18 +123,18 @@ class NetworkTaskExecutorTest {
           }
 
           @Override
-          public void markCompleted(UUID commandId) {
-            completed.add(commandId);
+          public void markCompleted(CommandMessage command) {
+            completed.add(command.id());
           }
 
           @Override
-          public void completeWithPayload(UUID commandId, Map<String, Object> payload) {
-            completed.add(commandId);
+          public void completeWithPayload(CommandMessage command, Map<String, Object> payload) {
+            completed.add(command.id());
           }
 
           @Override
-          public void markFailed(UUID commandId, String errorMessage) {
-            failed.put(commandId, errorMessage);
+          public void markFailed(CommandMessage command, String errorMessage) {
+            failed.put(command.id(), errorMessage);
           }
         };
     EntityEventQueue entityEventQueue =
@@ -163,10 +163,10 @@ class NetworkTaskExecutorTest {
           }
 
           @Override
-          public void markProcessed(UUID eventId) {}
+          public void markProcessed(EntityEventMessage event) {}
 
           @Override
-          public void markFailed(UUID eventId, String error) {}
+          public void markFailed(EntityEventMessage event, String error) {}
         };
     TaskEventQueue taskEventQueue =
         new TaskEventQueue() {
@@ -187,10 +187,10 @@ class NetworkTaskExecutorTest {
           }
 
           @Override
-          public void markProcessed(UUID eventId) {}
+          public void markProcessed(TaskEventMessage event) {}
 
           @Override
-          public void markFailed(UUID eventId, String error) {}
+          public void markFailed(TaskEventMessage event, String error) {}
         };
     NetworkProvider fakeProvider =
         new NetworkProvider() {

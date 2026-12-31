@@ -20,8 +20,10 @@ import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.QueueEntryEntity;
 import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import java.time.Instant;
 import java.util.Map;
+import java.util.UUID;
 
 /** Maps between QueueEntry (JPA) and CommandMessage (transport-agnostic DTO). */
 public final class QueueEntryMapper {
@@ -48,6 +50,8 @@ public final class QueueEntryMapper {
         .createdAt(entry.getCreatedAt() != null ? entry.getCreatedAt() : Instant.now())
         .requestId(entry.getRequestId())
         .correlationId(entry.getCorrelationId())
+        .claimId(entry.getClaimId())
+        .checkpoint(entry.getCheckpoint())
         .build();
   }
 
@@ -76,7 +80,27 @@ public final class QueueEntryMapper {
     entry.setRequestId(msg.requestId());
     entry.setCorrelationId(msg.correlationId());
     entry.setVersion(DEFAULT_VERSION);
+    entry.setOrderingKey(orderingKey(msg));
     return entry;
+  }
+
+  /**
+   * Commands with the same key are carried out one after the other, whichever worker claims them.
+   * Library copies have a key of their own, because they can take hours and other commands for the
+   * provider do not depend on them.
+   */
+  private static String orderingKey(CommandMessage msg) {
+    if (ProviderQueueCommands.isContentCopyCommand(msg.queueType())) {
+      return "COPY:" + msg.entityId();
+    }
+    return switch (msg.entityType()) {
+      case VM, SUBNET, VPC -> entityKey(msg.entityType(), msg.entityId());
+      default -> null;
+    };
+  }
+
+  static String entityKey(EntityType type, UUID id) {
+    return type.name() + ":" + id;
   }
 
   private static EntityType convertToModelEntityType(

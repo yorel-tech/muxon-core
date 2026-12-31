@@ -59,6 +59,8 @@ public class JobQueryGrpcService extends JobQueryServiceGrpc.JobQueryServiceImpl
     } catch (IllegalArgumentException e) {
       responseObserver.onError(
           io.grpc.Status.NOT_FOUND.withDescription(e.getMessage()).asRuntimeException());
+    } catch (RuntimeException e) {
+      responseObserver.onError(FailedCall.toStatus(e));
     }
   }
 
@@ -94,9 +96,8 @@ public class JobQueryGrpcService extends JobQueryServiceGrpc.JobQueryServiceImpl
 
       responseObserver.onNext(builder.build());
       responseObserver.onCompleted();
-    } catch (IllegalArgumentException e) {
-      responseObserver.onError(
-          io.grpc.Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
+    } catch (RuntimeException e) {
+      responseObserver.onError(FailedCall.toStatus(e));
     }
   }
 

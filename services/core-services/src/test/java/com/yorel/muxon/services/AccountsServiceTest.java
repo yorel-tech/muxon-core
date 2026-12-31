@@ -31,6 +31,7 @@ import com.yorel.muxon.api.model.AccountPassword;
 import com.yorel.muxon.api.model.AccountUpdate;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.UserPrincipal;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.RoleBindingEntity;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.IdpUserRepository;
@@ -55,6 +56,7 @@ class AccountsServiceTest {
   private final RoleBindingRepository bindings = mock(RoleBindingRepository.class);
   private final UserRoleBindingViewRepository view = mock(UserRoleBindingViewRepository.class);
   private final ObjectMapper json = new ObjectMapper();
+  private final CacheChanges cacheChanges = mock(CacheChanges.class);
   private final AccountsService service =
       new AccountsService(
           keycloak,
@@ -64,7 +66,8 @@ class AccountsServiceTest {
           mock(RoleBindingAudit.class),
           mock(AuditService.class),
           mock(AuthorizationService.class),
-          mock(TransactionTemplate.class));
+          mock(TransactionTemplate.class),
+          cacheChanges);
 
   private final UUID target = UUID.randomUUID();
   private final String caller = UUID.randomUUID().toString();
@@ -182,6 +185,7 @@ class AccountsServiceTest {
                 "{\"username\": \"jdoe\", \"email\": \"a@b.c\", \"firstName\": \"Jane\"}"),
             "users",
             target.toString());
+    verify(cacheChanges).changed(CacheChanges.ACCOUNTS, target.toString());
   }
 
   @Test

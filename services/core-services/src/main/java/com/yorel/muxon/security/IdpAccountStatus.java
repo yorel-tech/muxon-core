@@ -18,6 +18,7 @@ package com.yorel.muxon.security;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yorel.muxon.common.EncryptionUtil;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.IdentityProviderEntity;
 import com.yorel.muxon.db.model.IdpUserEntity;
 import com.yorel.muxon.db.model.OidcIdentityProviderEntity;
@@ -40,9 +41,14 @@ public class IdpAccountStatus {
   private final Cache<String, Boolean> active =
       Caffeine.newBuilder().expireAfterWrite(Duration.ofMinutes(1)).maximumSize(10_000).build();
 
-  public IdpAccountStatus(IdentityProviderRepository identityProviders, OidcUserService oidcUsers) {
+  public IdpAccountStatus(
+      IdentityProviderRepository identityProviders,
+      OidcUserService oidcUsers,
+      CacheChanges cacheChanges) {
     this.identityProviders = identityProviders;
     this.oidcUsers = oidcUsers;
+    cacheChanges.onChange(CacheChanges.ACCOUNTS, this::forget);
+    cacheChanges.onChange(CacheChanges.IDENTITY_PROVIDERS, key -> active.invalidateAll());
   }
 
   /**
@@ -52,6 +58,14 @@ public class IdpAccountStatus {
    */
   public boolean isActive(IdpUserEntity user) {
     return active.get(user.getExternalId(), id -> ask(user));
+  }
+
+  private void forget(String externalId) {
+    if (externalId == null) {
+      active.invalidateAll();
+    } else {
+      active.invalidate(externalId);
+    }
   }
 
   private boolean ask(IdpUserEntity user) {

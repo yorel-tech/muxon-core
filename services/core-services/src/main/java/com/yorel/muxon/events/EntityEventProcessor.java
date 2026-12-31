@@ -16,6 +16,7 @@
 package com.yorel.muxon.events;
 
 import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
@@ -25,6 +26,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Polls the {@link EntityEventQueue} and routes each event to the appropriate entity handler.
@@ -44,31 +46,46 @@ public class EntityEventProcessor {
 
   @Autowired private EntityEventQueue entityEventQueue;
 
+  @Autowired private TransactionOperations transactions;
+
   @Autowired private VmEntityEventHandler vmEventHandler;
 
   @Autowired private ContentLibraryEntityEventHandler contentLibraryEntityEventHandler;
 
   @Autowired private SubnetEntityEventHandler subnetEventHandler;
 
+  /** Each poll returns the next event of each resource, so it polls until none is left. */
   @Scheduled(fixedDelay = 2000)
   public void processEntityEvents() {
-    List<EntityEventMessage> events = entityEventQueue.pollEntityEvents(POLL_BATCH);
-    if (events.isEmpty()) {
-      return;
+    List<EntityEventMessage> events;
+    while (!(events = entityEventQueue.pollEntityEvents(POLL_BATCH)).isEmpty()) {
+      log.debug("Processing {} entity event(s)", events.size());
+      events.forEach(this::process);
     }
-    log.debug("Processing {} entity event(s)", events.size());
-    for (EntityEventMessage event : events) {
+  }
+
+  private void process(EntityEventMessage event) {
+    try {
+      transactions.executeWithoutResult(
+          tx -> {
+            dispatch(event);
+            entityEventQueue.markProcessed(event);
+          });
+    } catch (Exception ex) {
       try {
-        dispatch(event);
-        entityEventQueue.markProcessed(event.id());
-      } catch (Exception ex) {
+        Interruptions.rethrow(ex);
         log.error(
             "Failed to process entity event {} (type={}): {}",
             event.id(),
             event.eventType(),
             ex.getMessage(),
             ex);
-        entityEventQueue.markFailed(event.id(), ex.getMessage());
+        entityEventQueue.markFailed(event, ex.getMessage());
+      } catch (RuntimeException interruption) {
+        log.warn(
+            "Entity event {} is left for another attempt: {}",
+            event.id(),
+            interruption.getMessage());
       }
     }
   }

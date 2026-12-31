@@ -47,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 class VmDayTwoTaskTest {
 
@@ -63,6 +64,8 @@ class VmDayTwoTaskTest {
   @BeforeEach
   void setUp() {
     ReflectionTestUtils.setField(executor, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        executor, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "taskEventQueue", mock(TaskEventQueue.class));
     ReflectionTestUtils.setField(executor, "entityEventQueue", events);
     ReflectionTestUtils.setField(executor, "vmRepository", vms);
@@ -90,7 +93,7 @@ class VmDayTwoTaskTest {
     verify(provider).resizeVm(request.capture());
     assertEquals(Map.of(1, 2048L), request.getValue().diskSizesMb());
     assertEquals(Map.of("cpus", 4, "disk_sizes_mb", Map.of()), event(EntityEventTypes.VM_RESIZED));
-    verify(commands).markFailed(commandId, "disk failed");
+    verify(commands).markFailed(any(CommandMessage.class), eq("disk failed"));
   }
 
   @Test
@@ -108,7 +111,7 @@ class VmDayTwoTaskTest {
     assertEquals(
         VmSnapshotRequest.hypervisorName(snapshot.getId()), request.getValue().snapshotName());
     event(EntityEventTypes.VM_SNAPSHOT_CREATED);
-    verify(commands).markCompleted(commandId);
+    verify(commands).markCompleted(any(CommandMessage.class));
   }
 
   @Test

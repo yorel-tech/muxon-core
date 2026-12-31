@@ -12,6 +12,15 @@ dependencies {
     implementation(project(":libs:core-api"))
     implementation(project(":libs:core-commons"))
     implementation(libs.jackson.databind)
+    implementation(libs.postgresql)
+
+    testImplementation("org.springframework.boot:spring-boot-starter-test:4.0.3")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 tasks.register<JavaExec>("validateDbSchema") {

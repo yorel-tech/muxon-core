@@ -389,12 +389,14 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
         "INSERT INTO leases (vm_id, expires_at, set_at, created_at)"
             + " VALUES (?, now() - interval '1 day', now() - interval '9 days', now())",
         vmId);
-    db.update("UPDATE lease_job_claims SET claimed_until = now() + interval '1 minute'");
+    db.update(
+        "INSERT INTO work_claims (name, claim_id, claimed_until)"
+            + " VALUES ('job:LeaseJob.run', gen_random_uuid(), now() + interval '1 minute')");
     job.run();
     verify(worker, never()).powerOffVM(any());
 
     db.update("UPDATE vms SET status = 'DELETED' WHERE id = ?", vmId);
-    db.update("UPDATE lease_job_claims SET claimed_until = now() - interval '1 minute'");
+    db.update("DELETE FROM work_claims");
     job.run();
     verify(worker, never()).powerOffVM(any());
     assertEquals(0, db.queryForObject("SELECT count(*) FROM leases", Integer.class));

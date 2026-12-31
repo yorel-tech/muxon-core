@@ -37,6 +37,7 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.nio.file.Path;
@@ -56,6 +57,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 
 /** Any failure while a VM is created is reported, so the VM does not stay in PENDING. */
@@ -73,8 +75,9 @@ class VmCreateFailureTest {
   @Mock TenantAwareVmProviderRegistry providerRegistry;
   @Mock VmProvider provider;
   @Mock ProviderContext context;
-  @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1);
+  @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1, ExclusiveWork.withinProcess());
   @Spy ObjectMapper objectMapper = new ObjectMapper();
+  @Spy TransactionOperations transactions = TransactionOperations.withoutTransaction();
   @InjectMocks VmTaskExecutor executor;
   @TempDir Path seeds;
 
@@ -137,6 +140,6 @@ class VmCreateFailureTest {
             any(),
             payload.capture());
     assertEquals("CREATION_FAILED", payload.getValue().get("error_code"));
-    verify(commandQueue).markFailed(eq(command.id()), contains(message));
+    verify(commandQueue).markFailed(eq(command), contains(message));
   }
 }

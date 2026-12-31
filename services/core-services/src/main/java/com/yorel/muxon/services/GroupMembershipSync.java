@@ -19,6 +19,7 @@ import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.IdentityProviderEntity;
 import com.yorel.muxon.db.model.IdpUserEntity;
 import com.yorel.muxon.db.model.IdpUserGroupEntity;
@@ -60,6 +61,7 @@ public class GroupMembershipSync {
   private final IdentityProviderRepository identityProviders;
   private final AuthorizationService authorizationService;
   private final TransactionTemplate transaction;
+  private final CacheChanges cacheChanges;
 
   /** External user ID to the issue time of the newest token whose user was looked up. */
   private final Cache<String, Instant> synced;
@@ -72,6 +74,7 @@ public class GroupMembershipSync {
       IdentityProviderRepository identityProviders,
       AuthorizationService authorizationService,
       TransactionTemplate transaction,
+      CacheChanges cacheChanges,
       @Value("${authz.cache.ttl-seconds:300}") long ttlSeconds) {
     this.keycloak = keycloak;
     this.roleBindings = roleBindings;
@@ -80,11 +83,13 @@ public class GroupMembershipSync {
     this.identityProviders = identityProviders;
     this.authorizationService = authorizationService;
     this.transaction = transaction;
+    this.cacheChanges = cacheChanges;
     this.synced =
         Caffeine.newBuilder()
             .maximumSize(50_000)
             .expireAfterWrite(Duration.ofSeconds(ttlSeconds))
             .build();
+    cacheChanges.onChange(CacheChanges.GROUPS, key -> synced.invalidateAll());
   }
 
   /** Call before reading the roles of the token's user. */
@@ -131,7 +136,7 @@ public class GroupMembershipSync {
 
   /** Call when the groups that have roles change, so that everyone is looked up again. */
   public void forgetAll() {
-    synced.invalidateAll();
+    cacheChanges.changedAll(CacheChanges.GROUPS);
   }
 
   private Set<String> groupsOf(String externalId) {

@@ -62,6 +62,20 @@ Proxmox configuration afterwards, so the user needs permission to manage storage
 The tests delete the VMs they create. The copied template images stay in `local`, because the containers
 stop before Muxon removes them. The tests fail, and are not skipped, when a setting is missing.
 
+### Tests with several copies
+
+The tests in `integration/scaleout` run several copies of Core and the orchestrator on one PostgreSQL and a simulated Proxmox
+cluster, and stop, kill, freeze or cut off some of them. They need Docker or Podman, but no images:
+
+```bash
+./gradlew :integration-tests:test --tests '*integration.scaleout*'
+```
+
+- `OrchestratorProcess` starts an orchestrator from its JAR in a process of its own, with a claim timeout of 6 seconds.
+- `SecondCore` starts another copy of Core inside the test.
+- `SimulatedDatacenter` stores a provider and requests VMs. `FakePveCluster` records what is built, and can call the test before or
+  after a request, for example to kill a worker at that moment.
+
 ### Scale test
 
 `MuxonScaleTest` creates the v1 target of 100 tenants and 2,000 VMs through the API, on a simulated
@@ -85,6 +99,7 @@ report is written to `integration-tests/build/reports/scale/report.md`.
 | `MUXON_SCALE_PVE_TASK_MS` | 0 | How long each simulated Proxmox task takes |
 | `MUXON_SCALE_READ_P95_MS` | 2000 | The test fails when a read is slower than this at the 95th percentile |
 | `MUXON_SCALE_PROVISION_TIMEOUT_MIN` | 90 | How long to wait for all VMs to be created |
+| `MUXON_ITS_ORCHESTRATORS` | 1 | Orchestrators to start, here and in the other tests that use the images |
 
 The run fails when a request fails, a VM does not reach `ACTIVE`, a tenant sees the wrong number of VMs
 or a read is over its budget. The simulated cluster answers at once unless told otherwise, so the times

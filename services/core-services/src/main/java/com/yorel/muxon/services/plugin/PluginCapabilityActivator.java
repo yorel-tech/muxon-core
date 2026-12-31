@@ -18,6 +18,7 @@ package com.yorel.muxon.services.plugin;
 import com.yorel.muxon.api.enums.CatalogContributionStatus;
 import com.yorel.muxon.api.enums.PluginCapabilityType;
 import com.yorel.muxon.api.enums.ResourceTypeStatus;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.PluginCapabilityEntity;
 import com.yorel.muxon.db.model.PluginCatalogContributionEntity;
 import com.yorel.muxon.db.model.PluginEntity;
@@ -57,6 +58,7 @@ public class PluginCapabilityActivator {
   @Autowired private PluginUiModuleRepository uiModuleRepository;
   @Autowired private PluginCatalogContributionRepository catalogContributionRepository;
   @Autowired private PluginGrpcChannelFactory channelFactory;
+  @Autowired private CacheChanges cacheChanges;
 
   /**
    * Calls DescribeCapabilities on the plugin, validates the response against manifest declarations,
@@ -91,6 +93,7 @@ public class PluginCapabilityActivator {
       }
     }
 
+    cacheChanges.changedAll(CacheChanges.PLUGINS);
     log.info("All capabilities activated for plugin {}:{}", plugin.getName(), plugin.getVersion());
   }
 

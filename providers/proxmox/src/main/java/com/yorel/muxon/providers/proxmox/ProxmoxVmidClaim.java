@@ -17,16 +17,19 @@ package com.yorel.muxon.providers.proxmox;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Takes a VM number for a new VM. Proxmox only reports the lowest free number and holds it once the
  * create request is in, so VMs built side by side would ask for the same one. Asking and requesting
- * happen one at a time per cluster, and a number that someone else took in between is given up for
- * the next.
+ * happen one at a time per cluster in this process. Other orchestrators and other clients can still
+ * take the number in between. The next try then uses a number a little higher than the lowest, so
+ * that two orchestrators do not keep racing for the same one.
  */
 final class ProxmoxVmidClaim {
 
-  private static final int ATTEMPTS = 5;
+  private static final int ATTEMPTS = 10;
+  private static final int SPREAD = 50;
   private static final Map<String, Object> CLUSTERS = new ConcurrentHashMap<>();
 
   record Claimed<T>(int vmid, T result) {}
@@ -43,19 +46,25 @@ final class ProxmoxVmidClaim {
 
   static <T> Claimed<T> claim(String cluster, NextId nextId, Create<T> create) throws Exception {
     synchronized (CLUSTERS.computeIfAbsent(cluster, key -> new Object())) {
-      int vmid = nextId.get();
+      int free = nextId.get();
+      int vmid = free;
       for (int attempt = 1; ; attempt++) {
         try {
           return new Claimed<>(vmid, create.request(vmid));
         } catch (Exception e) {
-          // If the number is still the free one, something else is wrong.
-          int free = nextId.get();
-          if (attempt == ATTEMPTS || free == vmid) {
+          int nowFree = nextId.get();
+          boolean taken = nowFree != free || isTaken(e);
+          if (attempt == ATTEMPTS || !taken) {
             throw e;
           }
-          vmid = free;
+          free = nowFree;
+          vmid = free + ThreadLocalRandom.current().nextInt(1, SPREAD);
         }
       }
     }
+  }
+
+  private static boolean isTaken(Exception e) {
+    return e.getMessage() != null && e.getMessage().contains("already exists");
   }
 }

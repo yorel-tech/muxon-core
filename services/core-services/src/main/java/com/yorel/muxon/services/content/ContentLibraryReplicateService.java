@@ -43,6 +43,7 @@ import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.spi.queue.ProviderQueueMetadataKeys;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import jakarta.transaction.Transactional;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -57,7 +58,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -109,9 +109,7 @@ public class ContentLibraryReplicateService {
   private final LibraryFileCopier fileCopier;
   private final TransactionOperations transactions;
   private final OperationErrorText operationErrorText;
-
-  /** Distributions being copied by this process, so that two requests do not write one file. */
-  private final Set<UUID> copying = ConcurrentHashMap.newKeySet();
+  private final ExclusiveWork work;
 
   public ContentLibraryReplicateService(
       ContentLibraryRepository contentLibraryRepository,
@@ -128,7 +126,8 @@ public class ContentLibraryReplicateService {
       CommandQueue commandQueue,
       LibraryFileCopier fileCopier,
       TransactionOperations transactions,
-      OperationErrorText operationErrorText) {
+      OperationErrorText operationErrorText,
+      ExclusiveWork work) {
     this.contentLibraryRepository = contentLibraryRepository;
     this.contentItemRepository = contentItemRepository;
     this.contentLibraryDistributionRepository = contentLibraryDistributionRepository;
@@ -144,6 +143,7 @@ public class ContentLibraryReplicateService {
     this.fileCopier = fileCopier;
     this.transactions = transactions;
     this.operationErrorText = operationErrorText;
+    this.work = work;
   }
 
   @Transactional
@@ -220,14 +220,14 @@ public class ContentLibraryReplicateService {
    */
   public ContentReplicateResponse replicateToProviderStorage(UUID libraryId, UUID distributionId) {
     // The copy itself runs between two short transactions, because it can take hours.
-    if (!copying.add(distributionId)) {
-      throw new IllegalArgumentException("This library is already being replicated there");
-    }
-    try {
+    ExclusiveWork.Claim claim =
+        work.tryClaim("library-copy:" + distributionId)
+            .orElseThrow(
+                () ->
+                    new IllegalArgumentException("This library is already being replicated there"));
+    try (claim) {
       Prepared prepared = transactions.execute(tx -> prepareReplicate(libraryId, distributionId));
       return prepared.copy() == null ? prepared.queued() : copyToPools(prepared.copy());
-    } finally {
-      copying.remove(distributionId);
     }
   }
 

@@ -16,6 +16,7 @@
 package com.yorel.muxon.services;
 
 import com.yorel.muxon.auth.CustomRoleSource;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.CustomRoleEntity;
 import com.yorel.muxon.db.repository.CustomRoleRepository;
 import java.time.Duration;
@@ -36,10 +37,13 @@ public class CustomRoleStore implements CustomRoleSource {
   private record Snapshot(Map<String, Set<String>> actions, long loadedAt) {}
 
   private final CustomRoleRepository roles;
+  private final CacheChanges cacheChanges;
   private volatile Snapshot snapshot;
 
-  public CustomRoleStore(CustomRoleRepository roles) {
+  public CustomRoleStore(CustomRoleRepository roles, CacheChanges cacheChanges) {
     this.roles = roles;
+    this.cacheChanges = cacheChanges;
+    cacheChanges.onChange(CacheChanges.CUSTOM_ROLES, key -> snapshot = null);
   }
 
   @Override
@@ -59,7 +63,8 @@ public class CustomRoleStore implements CustomRoleSource {
     return current.actions().getOrDefault(roleName, Set.of());
   }
 
+  /** Call within the transaction that changes a role. */
   public void forget() {
-    snapshot = null;
+    cacheChanges.changedAll(CacheChanges.CUSTOM_ROLES);
   }
 }

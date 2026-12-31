@@ -17,6 +17,7 @@ package com.yorel.muxon.services.plugin;
 
 import com.yorel.muxon.api.enums.PluginSource;
 import com.yorel.muxon.api.enums.PluginStatus;
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.PluginEntity;
 import com.yorel.muxon.db.model.PluginHealthLogEntity;
 import com.yorel.muxon.db.plugin.PluginLifecycleEvent;
@@ -55,6 +56,7 @@ public class PluginHealthMonitorService {
   @Autowired private PluginGrpcChannelFactory channelFactory;
   @Autowired private ApplicationEventPublisher eventPublisher;
 
+  @SingleCopy
   @Scheduled(
       fixedDelayString = "${muxon.plugins.health.interval-seconds:30}",
       timeUnit = TimeUnit.SECONDS)

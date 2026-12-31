@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.VmRepository;
@@ -54,15 +55,14 @@ import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import fr.freshperf.pve4j.Proxmox;
-import fr.freshperf.pve4j.entities.PveTask;
 import fr.freshperf.pve4j.entities.nodes.PveNodesIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuConfigUpdateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuCreateOptions;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuIndex;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuStatus;
 import fr.freshperf.pve4j.entities.nodes.node.qemu.PveQemuVmVncProxy;
-import fr.freshperf.pve4j.request.ProxmoxRequest;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -77,6 +77,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -135,45 +136,48 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<VmCreationResult> createVm(VmCreationRequest request) {
     logger.info("Creating VM {} on Proxmox provider {}", request.vmId(), providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           String uploadedSeedNode = null;
           try {
             ProxmoxProviderContext context = (ProxmoxProviderContext) request.providerContext();
             Proxmox client = getOrCreateClient(context);
 
-            PveQemuCreateOptions createOptions = buildQemuCreateOptions(request, context);
-
-            // Create VM on the target node
-            String nodeName = resolveTargetNodeName(client, context);
-
-            if (request.customizationSeed() != null) {
-              // The create call below attaches it, so it has to be on the node first.
-              ProxmoxFirstBoot.uploadSeed(
-                  context.getClusterEndpoint(),
-                  context.getCredentials(),
-                  nodeName,
-                  Path.of(request.customizationSeed().isoPath()),
-                  ProxmoxFirstBoot.seedFileName(request.vmId()));
-              uploadedSeedNode = nodeName;
-            }
-
-            ProxmoxVmidClaim.Claimed<PveTask> claimed =
-                ProxmoxVmidClaim.claim(
+            ProxmoxVmBuild build =
+                ProxmoxVmBuild.connect(context.getClusterEndpoint(), context.getCredentials());
+            ProxmoxVmBuild.Built built = build.earlier(request.vmId()).orElse(null);
+            if (built == null) {
+              PveQemuCreateOptions createOptions = buildQemuCreateOptions(request, context);
+              String targetNode = resolveTargetNodeName(client, context);
+              if (request.customizationSeed() != null) {
+                // The create call below attaches it, so it has to be on the node first.
+                ProxmoxFirstBoot.uploadSeed(
                     context.getClusterEndpoint(),
-                    () -> client.getCluster().getNextId().execute(),
-                    vmid ->
-                        client
-                            .getNodes()
-                            .get(nodeName)
-                            .getQemu()
-                            .create(vmid, createOptions)
-                            .execute());
-            int nextVmId = claimed.vmid();
+                    context.getCredentials(),
+                    targetNode,
+                    Path.of(request.customizationSeed().isoPath()),
+                    ProxmoxFirstBoot.seedFileName(request.vmId()));
+                uploadedSeedNode = targetNode;
+              }
+              built =
+                  build.create(
+                      context.getClusterEndpoint(),
+                      targetNode,
+                      () -> client.getCluster().getNextId().execute(),
+                      vmid ->
+                          client
+                              .getNodes()
+                              .get(targetNode)
+                              .getQemu()
+                              .create(vmid, createOptions)
+                              .execute()
+                              .getUpid());
+            } else if (request.customizationSeed() != null) {
+              uploadedSeedNode = built.node();
+            }
+            String nodeName = built.node();
+            int nextVmId = built.vmid();
             String vmIdStr = String.valueOf(nextVmId);
-            logger.info(
-                "Creating VM {} with VMID {} on node {}", request.vmId(), nextVmId, nodeName);
-            ProxmoxRequest.waitForCompletion(client, claimed.result());
 
             List<Long> diskSizes = VmDiskSize.diskSizesMb(request.spec(), 0);
             for (int i = 0; i < diskSizes.size(); i++) {
@@ -183,43 +187,17 @@ public class ProxmoxVmProvider implements VmProvider {
               }
             }
 
-            boolean autoStart = true;
-
-            VmInfo vmInfo = null;
-            if (autoStart) {
-              logger.info("Starting VM {} on node {}", nextVmId, nodeName);
-              client
-                  .getNodes()
-                  .get(nodeName)
-                  .getQemu()
-                  .get(nextVmId)
-                  .start()
-                  .waitForCompletion(client)
-                  .execute();
-              vmInfo = getVmInfoFromProxmox(client, nodeName, vmIdStr);
-            } else {
-              vmInfo =
-                  VmInfo.builder()
-                      .externalVmId(vmIdStr)
-                      .status(VmStatus.STOPPED)
-                      .powerState(VmPowerState.OFF)
-                      .ipAddresses(List.of())
-                      .hostname(null)
-                      .resourceUsage(null)
-                      .metadata(
-                          Map.of(
-                              "provider", "proxmox",
-                              "node", nodeName,
-                              "vmid", vmIdStr))
-                      .lastUpdated(Instant.now())
-                      .build();
-            }
+            logger.info("Starting VM {} on node {}", nextVmId, nodeName);
+            ProxmoxVmPowerControl.connect(context.getClusterEndpoint(), context.getCredentials())
+                .start(nextVmId);
+            VmInfo vmInfo = getVmInfoFromProxmox(client, nodeName, vmIdStr);
 
             logger.info("Successfully created VM {} with external ID: {}", request.vmId(), vmIdStr);
 
             return VmCreationResult.success(vmIdStr, vmInfo);
 
           } catch (Exception e) {
+            Interruptions.rethrow(e);
             if (uploadedSeedNode != null) {
               // It can hold passwords, and no later step would remove it.
               deleteUploadedSeed(request, uploadedSeedNode);
@@ -261,7 +239,7 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<VmDeletionResult> deleteVm(VmDeletionRequest request) {
     logger.info("Deleting VM {} from Proxmox provider {}", request.vmId(), providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<VmEntity> vmEntityOpt = vmRepository.findById(request.vmId());
@@ -280,50 +258,30 @@ public class ProxmoxVmProvider implements VmProvider {
 
             ProxmoxProviderContext context =
                 new ProxmoxProviderContext(providerOpt.get(), "pve-node-01", "1", "local-lvm");
-            Proxmox client = getOrCreateClient(context);
-
-            String nodeName = findVmNode(client, vmId);
-
+            ProxmoxVmBuild build =
+                ProxmoxVmBuild.connect(context.getClusterEndpoint(), context.getCredentials());
+            build.awaitEarlierTask();
+            int vmid = Integer.parseInt(vmId.trim());
+            String nodeName = build.find(vmid).orElse(null);
             if (nodeName == null) {
+              if (ProxmoxVmBuild.deletionBegan()) {
+                return VmDeletionResult.success();
+              }
               logger.warn("VM {} not found on any node", vmId);
               return VmDeletionResult.failure("VM not found");
             }
 
-            // Stop VM if running
             try {
-              client
-                  .getNodes()
-                  .get(nodeName)
-                  .getQemu()
-                  .get(Integer.parseInt(vmId))
-                  .getStatus()
-                  .execute();
-              // VM exists, stop it first
-              client
-                  .getNodes()
-                  .get(nodeName)
-                  .getQemu()
-                  .get(Integer.parseInt(vmId))
-                  .stop()
-                  .waitForCompletion(client)
-                  .execute();
-            } catch (Exception e) {
-              // VM might already be stopped
-              logger.debug("VM {} might already be stopped: {}", vmId, e.getMessage());
+              build.powerOff(nodeName, vmid);
+            } catch (ProxmoxApiException e) {
+              // If it still runs, the deletion fails and says so.
+              logger.debug("Could not stop VM {}: {}", vmId, e.getMessage());
             }
 
             ProxmoxFirstBoot.connect(context.getClusterEndpoint(), context.getCredentials())
                 .deleteSeed(nodeName, ProxmoxFirstBoot.seedFileName(request.vmId()));
 
-            // Delete VM
-            client
-                .getNodes()
-                .get(nodeName)
-                .getQemu()
-                .get(Integer.parseInt(vmId))
-                .delete()
-                .waitForCompletion(client)
-                .execute();
+            build.delete(nodeName, vmid);
 
             logger.info(
                 "Successfully deleted VM {} from Proxmox provider {}", request.vmId(), providerId);
@@ -331,6 +289,7 @@ public class ProxmoxVmProvider implements VmProvider {
             return VmDeletionResult.success();
 
           } catch (Exception e) {
+            Interruptions.rethrow(e);
             logger.error(
                 "Failed to delete VM {} on Proxmox provider {}: {}",
                 request.vmId(),
@@ -380,7 +339,7 @@ public class ProxmoxVmProvider implements VmProvider {
       BiFunction<ProxmoxVmPowerControl, Integer, VmInfo> action) {
     logger.info("VM {} {} on Proxmox provider {}", request.vmId(), operation, providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             String externalId = request.externalVmId();
@@ -399,6 +358,7 @@ public class ProxmoxVmProvider implements VmProvider {
                 "VM {} {} finished on Proxmox provider {}", request.vmId(), operation, providerId);
             return VmOperationResult.success(vmInfo);
           } catch (Exception e) {
+            Interruptions.rethrow(e);
             logger.error(
                 "Failed to {} VM {} on Proxmox provider {}: {}",
                 operation,
@@ -441,11 +401,12 @@ public class ProxmoxVmProvider implements VmProvider {
   @Override
   public CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
     logger.info("VM {} resize on Proxmox provider {}", request.vmId(), providerId);
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             return dayTwo().resize(vmid(request.externalVmId()), request);
           } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
             logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
             return VmResizeResult.failure("Failed to resize VM: " + e.getMessage());
           }
@@ -484,11 +445,12 @@ public class ProxmoxVmProvider implements VmProvider {
       VmSnapshotRequest request,
       BiFunction<ProxmoxVmDayTwo, Integer, VmInfo> action) {
     logger.info("VM {}: {} on Proxmox provider {}", request.vmId(), operation, providerId);
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             return VmOperationResult.success(action.apply(dayTwo(), vmid(request.externalVmId())));
           } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
             logger.error("Failed to {} VM {}: {}", operation, request.vmId(), e.getMessage(), e);
             return powerFailure(operation, e);
           }
@@ -514,7 +476,7 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<Optional<VmInfo>> getVmInfo(String externalVmId) {
     logger.debug("Getting VM info for {} on Proxmox provider {}", externalVmId, providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
@@ -551,7 +513,7 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<List<VmInfo>> listVms(VmListRequest request) {
     logger.debug("Listing VMs on Proxmox provider {}", providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           List<VmInfo> vmList = new ArrayList<>();
 
@@ -597,7 +559,7 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<ProviderCapabilities> getCapabilities() {
     logger.debug("Getting capabilities for Proxmox provider {}", providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
@@ -647,7 +609,7 @@ public class ProxmoxVmProvider implements VmProvider {
   public CompletableFuture<ValidationResult> validateVmSpec(String spec) {
     logger.debug("Validating VM spec for Proxmox provider {}", providerId);
 
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           List<String> errors = new ArrayList<>();
 
@@ -680,6 +642,12 @@ public class ProxmoxVmProvider implements VmProvider {
   }
 
   // Helper methods
+
+  /** Runs the work on another thread, for the same command as the calling thread. */
+  private static <T> CompletableFuture<T> async(Supplier<T> work) {
+    CommandCheckpoint checkpoint = CommandCheckpoint.current();
+    return CompletableFuture.supplyAsync(() -> checkpoint.during(work));
+  }
 
   private Proxmox getOrCreateClient(ProxmoxProviderContext context) {
     // Keyed by credentials too, so new passwords or TLS settings apply at once.
@@ -731,6 +699,7 @@ public class ProxmoxVmProvider implements VmProvider {
     var builder =
         PveQemuCreateOptions.builder()
             .name(proxmoxName(request))
+            .description(ProxmoxVmBuild.ownerNote(request.vmId()))
             .memory(size.memoryMb())
             .cores(size.cpus())
             .ostype("l26")
@@ -1078,7 +1047,7 @@ public class ProxmoxVmProvider implements VmProvider {
 
   private CompletableFuture<VmOperationResult> isoOperation(
       String verb, String externalVmId, IsoChange change) {
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
@@ -1094,6 +1063,7 @@ public class ProxmoxVmProvider implements VmProvider {
             return new VmOperationResult(
                 VmOperationResult.ResultType.SUCCESS, null, "ISO " + verb + "ed", null);
           } catch (Exception e) {
+            Interruptions.rethrow(e);
             logger.warn("ISO {} failed on VM {}: {}", verb, externalVmId, e.getMessage());
             return VmOperationResult.failure("ISO " + verb + " failed: " + e.getMessage());
           }
@@ -1141,7 +1111,7 @@ public class ProxmoxVmProvider implements VmProvider {
 
   private CompletableFuture<VmOperationResult> deviceOperation(
       String what, String externalVmId, DeviceChange change) {
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
@@ -1158,6 +1128,7 @@ public class ProxmoxVmProvider implements VmProvider {
                 VmInfo.builder().externalVmId(externalVmId).metadata(Map.of("node", node)).build();
             return VmOperationResult.success(info);
           } catch (Exception e) {
+            Interruptions.rethrow(e);
             logger.warn("{} failed on VM {}: {}", what, externalVmId, e.getMessage());
             return VmOperationResult.failure(what + " failed: " + e.getMessage());
           }
@@ -1180,7 +1151,7 @@ public class ProxmoxVmProvider implements VmProvider {
 
   @Override
   public CompletableFuture<VmConsoleConnectionInfo> getConsoleConnection(VmConsoleRequest request) {
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           if (request.externalId() == null || request.externalId().isBlank()) {
             throw new IllegalStateException(
@@ -1291,7 +1262,7 @@ public class ProxmoxVmProvider implements VmProvider {
 
   @Override
   public CompletableFuture<GuestAgentInfo> queryGuestAgent(String externalVmId) {
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);
@@ -1312,7 +1283,7 @@ public class ProxmoxVmProvider implements VmProvider {
   @Override
   public CompletableFuture<VmOperationResult> detachCustomizationSeed(
       String externalVmId, String seedIsoPath) {
-    return CompletableFuture.supplyAsync(
+    return async(
         () -> {
           try {
             Optional<ProviderEntity> providerOpt = providerRepository.findById(providerId);

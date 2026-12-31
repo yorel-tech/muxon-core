@@ -41,6 +41,7 @@ import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.executors.VmTaskExecutor;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
@@ -59,6 +60,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -166,7 +168,7 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
         request.getValue().nicAttachments().stream()
             .map(ResolvedNicAttachment::networkName)
             .toList());
-    verify(commands, never()).markFailed(any(), any());
+    verify(commands, never()).markFailed(any(CommandMessage.class), any());
   }
 
   @Test
@@ -176,7 +178,7 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
     worker.execute(command);
 
     verify(hypervisor, never()).createVm(any());
-    verify(commands).markFailed(eq(command.id()), contains("not a member of the subnet fabric"));
+    verify(commands).markFailed(eq(command), contains("not a member of the subnet fabric"));
   }
 
   private void selectNode(String node) {
@@ -192,7 +194,10 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
     when(hypervisor.id()).thenReturn("proxmox");
     when(hypervisor.createVm(any()))
         .thenReturn(CompletableFuture.completedFuture(VmCreationResult.success("101", null)));
-    ReflectionTestUtils.setField(worker, "nodeBuildSlots", new NodeBuildSlots(1));
+    ReflectionTestUtils.setField(
+        worker, "nodeBuildSlots", new NodeBuildSlots(1, ExclusiveWork.withinProcess()));
+    ReflectionTestUtils.setField(
+        worker, "transactions", TransactionOperations.withoutTransaction());
     Map.of(
             "commandQueue",
             commands,

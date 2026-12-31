@@ -132,11 +132,13 @@ services:
   core-services:
     image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/core-services:${MUXON_VERSION:-latest}
     restart: unless-stopped
+    # Lets requests end.
+    stop_grace_period: 40s
     environment:
       MUXON_SKIP_BOOTSTRAP: "1"
       # Bearer token a Prometheus server sends to read /metrics. Empty: nothing can read them.
       MUXON_METRICS_TOKEN: ${MUXON_METRICS_TOKEN:-}
-      SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS: static://orchestrator:9090
+      SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS: dns:///orchestrator:9090
       MUXON_CONSOLE_PROXYWSBASEURL: ${MUXON_CONSOLE_WS_URL:?run ./install.sh or see INSTALL.md}
     ports:
       # Plain HTTP, for local checks only. Remote clients use the gateway.
@@ -160,6 +162,8 @@ services:
   orchestrator:
     image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/orchestrator:${MUXON_VERSION:-latest}
     restart: unless-stopped
+    # Lets running jobs end, for as long as muxon.worker.shutdown-grace-seconds.
+    stop_grace_period: 75s
     command:
       - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
     secrets:

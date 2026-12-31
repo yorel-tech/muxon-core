@@ -16,18 +16,18 @@
 package com.yorel.muxon.worker.plugin;
 
 import com.yorel.muxon.api.enums.ResourceTypeStatus;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.ResourceTypeDefinitionEntity;
 import com.yorel.muxon.db.repository.PluginRepository;
 import com.yorel.muxon.db.repository.ResourceTypeDefinitionRepository;
 import jakarta.annotation.PostConstruct;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 /**
@@ -44,26 +44,30 @@ public class ResourceTypeRegistry {
 
   private static final Set<String> RESERVED_KINDS = Set.of("vm");
 
-  private final Map<String, PluginRouteTarget> cache = new ConcurrentHashMap<>();
+  private volatile Map<String, PluginRouteTarget> cache = Map.of();
 
   @Autowired private ResourceTypeDefinitionRepository resourceTypeDefinitionRepository;
   @Autowired private PluginRepository pluginRepository;
+  @Autowired private CacheChanges cacheChanges;
 
   @PostConstruct
   public void load() {
+    // Core changes the plugins, in another process.
+    cacheChanges.onChange(CacheChanges.PLUGINS, key -> reload());
     reload();
   }
 
   public void reload() {
-    cache.clear();
+    Map<String, PluginRouteTarget> active = new HashMap<>();
     resourceTypeDefinitionRepository
         .findAll()
         .forEach(
             rtd -> {
               if (rtd.getStatus() == ResourceTypeStatus.ACTIVE) {
-                cache.put(rtd.getKind(), toRouteTarget(rtd));
+                active.put(rtd.getKind(), toRouteTarget(rtd));
               }
             });
+    cache = active;
     log.info("ResourceTypeRegistry loaded {} active kinds", cache.size());
   }
 
@@ -76,11 +80,6 @@ public class ResourceTypeRegistry {
       return Optional.empty();
     }
     return Optional.ofNullable(cache.get(kind));
-  }
-
-  @EventListener
-  public void onPluginLifecycleEvent(com.yorel.muxon.db.plugin.PluginLifecycleEvent event) {
-    reload();
   }
 
   private PluginRouteTarget toRouteTarget(ResourceTypeDefinitionEntity rtd) {

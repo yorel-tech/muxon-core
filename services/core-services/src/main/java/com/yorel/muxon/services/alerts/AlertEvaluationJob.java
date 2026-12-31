@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services.alerts;
 
+import com.yorel.muxon.db.claims.SingleCopy;
 import java.time.Instant;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -34,6 +35,7 @@ public class AlertEvaluationJob {
     this.notifier = notifier;
   }
 
+  @SingleCopy
   @Scheduled(
       initialDelayString = "${muxon.alerts.initial-delay-ms:30000}",
       fixedDelayString = "${muxon.alerts.interval-ms:60000}")
@@ -43,6 +45,7 @@ public class AlertEvaluationJob {
   }
 
   /** Apart from the check, so that a receiver that hangs does not delay it. */
+  @SingleCopy
   @Scheduled(
       initialDelayString = "${muxon.alerts.initial-delay-ms:30000}",
       fixedDelayString = "${muxon.alerts.interval-ms:60000}")

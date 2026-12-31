@@ -141,4 +141,33 @@ class ProxmoxVmDevicesTest {
     assertEquals(1, pve.countRequests("DELETE", RULES + "/1"));
     assertEquals(0, pve.countRequests("DELETE", RULES + "/0"));
   }
+
+  @Test
+  void aRepeatedAddKeepsTheDeviceOfTheAttemptBefore() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    pve.enqueueGet(VM + "/config", "{" + BOOT + "}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    saved.run(() -> devices.addDisk("pve", 101, 1, 2048, null));
+
+    pve.enqueueGet(VM + "/config", "{" + BOOT + ",\"scsi1\":\"ceph:vm-101-disk-1,size=2G\"}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    saved.run(() -> devices.addDisk("pve", 101, 1, 2048, null));
+
+    assertEquals(1, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void aRepeatedRemovalDestroysTheVolumeThatWasOnlyDetached() {
+    SavedCheckpoint saved =
+        new SavedCheckpoint(Map.of("removingDisk", "ceph:vm-101-disk-1,size=2G"));
+    String detached = "{" + BOOT + ",\"unused0\":\"ceph:vm-101-disk-1\"}";
+    pve.enqueueGet(VM + "/config", detached);
+    pve.enqueueGet(VM + "/config", detached);
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    saved.run(() -> devices.removeDisk("pve", 101, 1));
+
+    assertTrue(pve.lastRequest("PUT", VM + "/config").body().contains("delete=unused0"));
+  }
 }

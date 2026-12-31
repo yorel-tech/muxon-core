@@ -289,4 +289,23 @@ class ProxmoxVmPowerControlTest {
     VmOperationResult unprovisioned = provider().suspendVm(request(null)).join();
     assertEquals(VmOperationResult.ResultType.FAILED, unprovisioned.resultType());
   }
+
+  @Test
+  void aRepeatedRestartDoesNotRebootAgain() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    stubVm(RUNNING, RUNNING, RUNNING);
+    stubTask("reboot", "OK");
+    saved.run(() -> power().restart(101));
+
+    stubVm(RUNNING, RUNNING, RUNNING);
+    String task =
+        "/api2/json/nodes/pve2/tasks/"
+            + ProxmoxApiClient.encodeSegment("UPID:pve2:0001:reboot:101:root@pam:")
+            + "/status";
+    server.enqueueGet(task, "{\"status\":\"stopped\",\"exitstatus\":\"OK\"}");
+    server.enqueueGet(task, "{\"status\":\"stopped\",\"exitstatus\":\"OK\"}");
+    saved.run(() -> power().restart(101));
+
+    assertEquals(List.of("reboot"), actions());
+  }
 }

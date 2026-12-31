@@ -35,7 +35,8 @@ public record EntityEventMessage(
     UUID taskId, // the task that triggered this event (nullable)
     Map<String, Object> payload,
     String source,
-    Instant createdAt) {
+    Instant createdAt,
+    UUID claimId) {
   public static Builder builder() {
     return new Builder();
   }
@@ -49,6 +50,7 @@ public record EntityEventMessage(
     private Map<String, Object> payload;
     private String source;
     private Instant createdAt;
+    private UUID claimId;
 
     public Builder id(UUID id) {
       this.id = id;
@@ -90,6 +92,11 @@ public record EntityEventMessage(
       return this;
     }
 
+    public Builder claimId(UUID claimId) {
+      this.claimId = claimId;
+      return this;
+    }
+
     public EntityEventMessage build() {
       return new EntityEventMessage(
           id,
@@ -99,7 +106,8 @@ public record EntityEventMessage(
           taskId,
           payload != null ? Map.copyOf(payload) : Map.of(),
           source,
-          createdAt != null ? createdAt : Instant.now());
+          createdAt != null ? createdAt : Instant.now(),
+          claimId);
     }
   }
 }

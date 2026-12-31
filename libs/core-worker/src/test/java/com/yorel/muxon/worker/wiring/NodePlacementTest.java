@@ -20,14 +20,20 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.Node;
+import com.yorel.muxon.db.claims.VmPlacements;
+import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
-import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.VmRepository;
-import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
@@ -35,8 +41,45 @@ class NodePlacementTest {
 
   private static final long GIB = 1024;
 
+  /** Stands in for the table; its queries are tested on PostgreSQL. */
+  private final class InMemory extends VmPlacements {
+    private final Map<UUID, Placement> rows = new HashMap<>();
+
+    private InMemory() {
+      super(null, null);
+    }
+
+    @Override
+    public <T> T choose(Collection<UUID> nodeGroups, Supplier<T> choice) {
+      return choice.get();
+    }
+
+    @Override
+    public void removeSettled() {
+      rows.keySet().removeAll(settled);
+    }
+
+    @Override
+    public Optional<UUID> nodeOf(UUID vmId) {
+      return Optional.ofNullable(rows.get(vmId)).map(Placement::nodeId);
+    }
+
+    @Override
+    public List<Placement> on(Collection<UUID> nodeIds, UUID exceptVmId) {
+      return rows.values().stream().filter(row -> nodeIds.contains(row.nodeId())).toList();
+    }
+
+    @Override
+    public void save(UUID vmId, Placement placement) {
+      rows.put(vmId, placement);
+    }
+  }
+
+  private static final NodeClusterEntity CLUSTER = new NodeClusterEntity("lab");
+
+  private final Set<UUID> settled = new HashSet<>();
   private final VmRepository vms = mock(VmRepository.class);
-  private final NodePlacement placement = new NodePlacement(vms);
+  private final NodePlacement placement = new NodePlacement(vms, new InMemory());
   private final NodeEntity first = node("pve1", 64 * GIB, Node.StatusEnum.READY);
   private final NodeEntity second = node("pve2", 64 * GIB, Node.StatusEnum.READY);
   private final NodeEntity third = node("pve3", 64 * GIB, Node.StatusEnum.READY);
@@ -47,6 +90,7 @@ class NodePlacementTest {
     node.setId(UUID.randomUUID());
     node.setMemMb((int) memoryMb);
     node.setStatus(status);
+    node.setCluster(CLUSTER);
     return node;
   }
 
@@ -54,14 +98,6 @@ class NodePlacementTest {
     VmRepository.PlacedVm vm = mock(VmRepository.PlacedVm.class);
     when(vm.getNodeId()).thenReturn(node.getId());
     when(vm.getSpec()).thenReturn("{\"compute\":{\"cpus\":1,\"memorySizeMb\":" + memoryMb + "}}");
-    return vm;
-  }
-
-  /** A VM row that waits for its node. */
-  private static VmEntity waiting(UUID id, VmStatus status) {
-    VmEntity vm = mock(VmEntity.class);
-    when(vm.getId()).thenReturn(id);
-    when(vm.getStatus()).thenReturn(status);
     return vm;
   }
 
@@ -79,19 +115,7 @@ class NodePlacementTest {
 
   @Test
   void vmsStillBeingBuiltAreSpreadAsWell() {
-    List<VmEntity> building = new ArrayList<>();
-    when(vms.findAllById(any())).thenReturn(building);
-
-    List<String> picks =
-        IntStream.range(0, 6)
-            .mapToObj(
-                i -> {
-                  UUID id = UUID.randomUUID();
-                  String name = chosen(id);
-                  building.add(waiting(id, VmStatus.PENDING));
-                  return name;
-                })
-            .toList();
+    List<String> picks = IntStream.range(0, 6).mapToObj(i -> chosen(UUID.randomUUID())).toList();
 
     assertEquals(List.of("pve1", "pve2", "pve3", "pve1", "pve2", "pve3"), picks);
   }
@@ -100,18 +124,28 @@ class NodePlacementTest {
   void aFailedVmFreesItsPick() {
     UUID failed = UUID.randomUUID();
     assertEquals("pve1", chosen(failed));
-    List<VmEntity> rows = List.of(waiting(failed, VmStatus.ERROR));
-    when(vms.findAllById(any())).thenReturn(rows);
+    settled.add(failed);
 
     assertEquals("pve1", chosen(UUID.randomUUID()));
   }
 
   @Test
-  void askingAgainForTheSameVmDoesNotCountItTwice() {
+  void aRetriedCreationKeepsItsNode() {
     UUID retried = UUID.randomUUID();
+    assertEquals("pve1", chosen(retried));
+    var stored = List.of(placed(first, 32 * GIB));
+    when(vms.findPlacedOn(any(), any())).thenReturn(stored);
 
     assertEquals("pve1", chosen(retried));
+  }
+
+  @Test
+  void aRetriedCreationLeavesANodeThatWentDown() {
+    UUID retried = UUID.randomUUID();
     assertEquals("pve1", chosen(retried));
+    first.setStatus(Node.StatusEnum.DOWN);
+
+    assertEquals("pve2", chosen(retried));
   }
 
   @Test

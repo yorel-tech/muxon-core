@@ -70,7 +70,7 @@ class NetworkTaskExecutorEdgeTest {
   void successIsRecordedAndCompletesTheCommand() {
     when(reconciler.reconcile(vpcId)).thenReturn(true);
     executor.execute(command(1));
-    verify(queue).markCompleted(commandId);
+    verify(queue).markCompleted(any(CommandMessage.class));
     assertEquals("SUCCEEDED", recorded().getStatus());
   }
 
@@ -94,7 +94,7 @@ class NetworkTaskExecutorEdgeTest {
         .thenThrow(new NetworkProviderException(ProviderErrorCategory.UNAVAILABLE, "down"));
     executor.execute(command(NetworkRetryPolicy.MAX_ATTEMPTS));
     verify(reconciler).markFailed(vpcId);
-    verify(queue).markFailed(eq(commandId), contains("down"));
+    verify(queue).markFailed(any(CommandMessage.class), contains("down"));
     verify(queue, never()).sendCommand(any());
   }
 
@@ -110,7 +110,7 @@ class NetworkTaskExecutorEdgeTest {
             new NetworkProviderException(ProviderErrorCategory.UNSUPPORTED, "not supported"));
     executor.execute(command(1));
     verify(operations, never()).save(any());
-    verify(queue).markFailed(commandId, "not supported");
+    verify(queue).markFailed(any(CommandMessage.class), eq("not supported"));
   }
 
   private NetworkOperationEntity recorded() {

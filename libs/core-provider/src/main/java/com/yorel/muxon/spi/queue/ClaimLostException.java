@@ -13,27 +13,14 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.yorel.muxon.providers.network;
+package com.yorel.muxon.spi.queue;
 
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * One in-flight reconciliation per provider. A second caller observes the lock and does not enter.
- */
-public final class NetworkReconcileLock {
+/** The claim on a queue entry ended or passed to another worker, so nothing may be recorded. */
+public class ClaimLostException extends CommandInterruptedException {
 
-  private final Set<UUID> held = ConcurrentHashMap.newKeySet();
-
-  public boolean tryAcquire(UUID providerId) {
-    if (providerId == null) {
-      throw new IllegalArgumentException("providerId is required");
-    }
-    return held.add(providerId);
-  }
-
-  public void release(UUID providerId) {
-    held.remove(providerId);
+  public ClaimLostException(UUID entryId) {
+    super("The claim on queue entry " + entryId + " is no longer held");
   }
 }

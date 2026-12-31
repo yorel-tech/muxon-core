@@ -266,15 +266,6 @@ public class LeaseStore {
         id);
   }
 
-  /** Whether the caller is the one copy of Core that runs the lease job until this time. */
-  boolean claimRun(Instant now, Instant until) {
-    return db.update(
-            "UPDATE lease_job_claims SET claimed_until = ? WHERE id = 1 AND claimed_until <= ?",
-            Timestamp.from(until),
-            Timestamp.from(now))
-        == 1;
-  }
-
   private static String vmsOf(LeaseTarget target) {
     return "SELECT v.id FROM vms v WHERE v."
         + (target.kind() == LeaseTarget.Kind.VM ? "id" : "stack_id")

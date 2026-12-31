@@ -30,16 +30,21 @@ import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.providers.network.SubnetProviderHandleCodec;
 import com.yorel.muxon.providers.network.SubnetProviderHandleCodec.SubnetProviderHandle;
 import com.yorel.muxon.providers.network.SubnetSpec;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /** Runs the subnet lifecycle against {@link FakePveSdn}, which answers like a real cluster. */
 class ProxmoxSubnetProvisionerTest {
+
+  private static final Supplier<ExclusiveWork.Claim> APPLIES =
+      () -> ExclusiveWork.withinProcess().tryClaim("sdn").orElseThrow();
 
   private static final String ZONE = FakePveSdn.ZONE;
   private static final UUID PROVIDER = UUID.randomUUID();
@@ -66,7 +71,7 @@ class ProxmoxSubnetProvisionerTest {
         new ProxmoxSdnAdmin(client),
         new ProxmoxNetworkDiscovery(client),
         new ProxmoxTaskPoller(client, Duration.ofMillis(1), duration -> {}),
-        new ProxmoxSdnApplyCoordinator(),
+        new ProxmoxSdnApplyCoordinator(APPLIES),
         Duration.ofSeconds(10),
         Duration.ofMillis(200),
         Duration.ofMillis(1),

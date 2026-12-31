@@ -19,8 +19,10 @@ import com.yorel.muxon.grpc.workflow.v1.ContentLibraryWorkflowServiceGrpc;
 import com.yorel.muxon.grpc.workflow.v1.JobQueryServiceGrpc;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import io.grpc.ManagedChannel;
+import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.grpc.client.ChannelBuilderOptions;
 import org.springframework.grpc.client.GrpcChannelFactory;
 
 /**
@@ -36,7 +38,7 @@ import org.springframework.grpc.client.GrpcChannelFactory;
  *     client:
  *       channels:
  *         orchestrator:
- *           address: static://localhost:9090
+ *           address: dns:///orchestrator:9090
  *           negotiation-type: PLAINTEXT
  * </pre>
  */
@@ -45,7 +47,11 @@ public class WorkflowGrpcClients {
 
   @Bean(destroyMethod = "shutdown")
   public ManagedChannel orchestratorChannel(GrpcChannelFactory channelFactory) {
-    return channelFactory.createChannel("orchestrator");
+    return channelFactory.createChannel(
+        "orchestrator",
+        ChannelBuilderOptions.defaults()
+            .withInterceptors(List.of(new RepeatableCalls()))
+            .withCustomizer((name, channel) -> RepeatableCalls.configure(channel)));
   }
 
   @Bean

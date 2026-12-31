@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.NetworkOperationEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.NetworkOperationRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.providers.network.EdgeAttachmentGate;
@@ -40,6 +41,7 @@ import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import com.yorel.muxon.spi.queue.ProviderQueueMetadataKeys;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.edge.EdgeStateReconciler;
 import java.time.Instant;
 import java.util.HashMap;
@@ -100,7 +102,8 @@ public class NetworkTaskExecutor {
       EntityEventQueue entityEventQueue,
       TaskEventQueue taskEventQueue,
       TenantAwareNetworkProviderRegistry providerRegistry,
-      VlanReservationService vlanReservations) {
+      VlanReservationService vlanReservations,
+      ExclusiveWork exclusiveWork) {
     this(
         subnetRepository,
         operationRepository,
@@ -112,7 +115,8 @@ public class NetworkTaskExecutor {
             providerRegistry.getNetworkProvider(
                 provider.getId(),
                 () ->
-                    new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials())),
+                    new ProxmoxNetworkProvider(
+                        provider.getEndpoint(), provider.getCredentials(), exclusiveWork)),
         vlanReservations);
   }
 
@@ -196,14 +200,14 @@ public class NetworkTaskExecutor {
       reconcileEdge(entry);
       return;
     }
-    commandQueue.markFailed(entry.id(), "Unknown network queue type: " + queueType);
+    commandQueue.markFailed(entry, "Unknown network queue type: " + queueType);
   }
 
   private void reconcileEdge(CommandMessage entry) {
     UUID vpcId = entry.entityId();
     if (vpcId == null || edgeStateReconciler == null) {
       commandQueue.markFailed(
-          entry.id(), vpcId == null ? "Edge command carries no VPC id" : "Edge is not configured");
+          entry, vpcId == null ? "Edge command carries no VPC id" : "Edge is not configured");
       return;
     }
     int attempt = parseAttempt(entry);
@@ -211,8 +215,9 @@ public class NetworkTaskExecutor {
       if (edgeStateReconciler.reconcile(vpcId) || lastEdgeOperationFailed(vpcId)) {
         recordEdgeOperation(vpcId, attempt, "SUCCEEDED", null, null);
       }
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       NetworkRetryPolicy.Decision decision = NetworkRetryPolicy.classify(e, attempt);
       String category = decision.category();
       String message = decision.redactedMessage();
@@ -232,14 +237,14 @@ public class NetworkTaskExecutor {
             NetworkQueueCommands.EDGE_STATE_RECONCILE,
             attempt + 1,
             decision);
-        commandQueue.markCompleted(entry.id());
+        commandQueue.markCompleted(entry);
         return;
       }
       recordEdgeOperation(vpcId, attempt, "FAILED", category, message);
       if (!(e instanceof EdgeStateReconciler.NoEdgeNodeException)) {
         edgeStateReconciler.markFailed(vpcId);
       }
-      commandQueue.markFailed(entry.id(), message);
+      commandQueue.markFailed(entry, message);
     }
   }
 
@@ -281,16 +286,16 @@ public class NetworkTaskExecutor {
     int attempt = parseAttempt(entry);
     SubnetEntity subnet = subnetRepository.findById(subnetId).orElse(null);
     if (subnet == null) {
-      commandQueue.markFailed(entry.id(), "Subnet not found: " + subnetId);
+      commandQueue.markFailed(entry, "Subnet not found: " + subnetId);
       return;
     }
     if (subnet.getStatus() == SubnetStatus.ACTIVE && subnet.getProviderHandle() != null) {
       logger.info("Subnet {} already provisioned; adopting existing segment", subnetId);
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
       return;
     }
     if (subnet.getStatus() == SubnetStatus.DELETING) {
-      commandQueue.markFailed(entry.id(), "Subnet " + subnetId + " is being deleted");
+      commandQueue.markFailed(entry, "Subnet " + subnetId + " is being deleted");
       return;
     }
 
@@ -331,7 +336,7 @@ public class NetworkTaskExecutor {
           Map.of(
               NetworkQueuePayloadKeys.ERROR_CATEGORY, decision.category(),
               NetworkQueuePayloadKeys.ERROR_MESSAGE, decision.redactedMessage()));
-      commandQueue.markFailed(entry.id(), decision.redactedMessage());
+      commandQueue.markFailed(entry, decision.redactedMessage());
       return;
     }
     try {
@@ -365,9 +370,10 @@ public class NetworkTaskExecutor {
               subnetId.toString(),
               NetworkQueuePayloadKeys.PROVIDER_HANDLE,
               handle == null ? "" : handle));
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
       logger.info("Subnet provisioned: subnetId={}, handle={}", subnetId, handle);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       NetworkRetryPolicy.Decision decision = NetworkRetryPolicy.classify(e, attempt);
       if (decision.retryable()) {
         recordOperation(
@@ -379,7 +385,7 @@ public class NetworkTaskExecutor {
             decision.redactedMessage(),
             null);
         reenqueue(entry, subnetId, NetworkQueueCommands.SUBNET_PROVISION, attempt + 1, decision);
-        commandQueue.markCompleted(entry.id());
+        commandQueue.markCompleted(entry);
         logger.info(
             "Subnet provision retryable, re-enqueued: subnetId={}, attempt={}, delay={}s, category={}",
             subnetId,
@@ -414,7 +420,7 @@ public class NetworkTaskExecutor {
                 NetworkQueuePayloadKeys.ERROR_MESSAGE,
                 decision.redactedMessage()));
         releaseVlan(subnet);
-        commandQueue.markFailed(entry.id(), decision.redactedMessage());
+        commandQueue.markFailed(entry, decision.redactedMessage());
       }
     }
   }
@@ -429,7 +435,7 @@ public class NetworkTaskExecutor {
     if (subnet == null) {
       // Already removed: repeated delete is idempotent.
       logger.info("Subnet {} already removed; delete is a no-op", subnetId);
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
       return;
     }
     String handle = subnet.getProviderHandle();
@@ -438,7 +444,7 @@ public class NetworkTaskExecutor {
     if (unfinished && !hasProxmoxProvider(subnet)) {
       publishDeleted(entry, subnetId, "");
       releaseVlan(subnet);
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
       return;
     }
     ProviderEntity provider = providerFor(subnet, entry);
@@ -459,9 +465,10 @@ public class NetworkTaskExecutor {
       recordOperation(subnetId, "SUBNET_DELETE", attempt, "SUCCEEDED", null, null, null);
       publishDeleted(entry, subnetId, handle);
       releaseVlan(subnet);
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
       logger.info("Subnet segment deleted: subnetId={}, handle={}", subnetId, handle);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       NetworkRetryPolicy.Decision decision = NetworkRetryPolicy.classify(e, attempt);
       if (decision.retryable()) {
         recordOperation(
@@ -473,7 +480,7 @@ public class NetworkTaskExecutor {
             decision.redactedMessage(),
             null);
         reenqueue(entry, subnetId, NetworkQueueCommands.SUBNET_DELETE, attempt + 1, decision);
-        commandQueue.markCompleted(entry.id());
+        commandQueue.markCompleted(entry);
         logger.info(
             "Subnet delete retryable, re-enqueued: subnetId={}, attempt={}, category={}",
             subnetId,
@@ -506,7 +513,7 @@ public class NetworkTaskExecutor {
                 subnetId.toString(),
                 NetworkQueuePayloadKeys.ERROR_MESSAGE,
                 decision.redactedMessage()));
-        commandQueue.markFailed(entry.id(), decision.redactedMessage());
+        commandQueue.markFailed(entry, decision.redactedMessage());
       }
     }
   }
@@ -568,7 +575,7 @@ public class NetworkTaskExecutor {
         subnet.getId(), entry.queueType(), parseAttempt(entry), "FAILED", category, message, null);
     subnet.setStatus(SubnetStatus.ERROR);
     subnetRepository.save(subnet);
-    commandQueue.markFailed(entry.id(), message);
+    commandQueue.markFailed(entry, message);
     return null;
   }
 
@@ -742,13 +749,13 @@ public class NetworkTaskExecutor {
       raw = entry.entityId() != null ? entry.entityId().toString() : null;
     }
     if (raw == null) {
-      commandQueue.markFailed(entry.id(), "Network command carries no subnet id");
+      commandQueue.markFailed(entry, "Network command carries no subnet id");
       return null;
     }
     try {
       return UUID.fromString(raw.toString());
     } catch (IllegalArgumentException e) {
-      commandQueue.markFailed(entry.id(), "Network command carries an invalid subnet id: " + raw);
+      commandQueue.markFailed(entry, "Network command carries an invalid subnet id: " + raw);
       return null;
     }
   }

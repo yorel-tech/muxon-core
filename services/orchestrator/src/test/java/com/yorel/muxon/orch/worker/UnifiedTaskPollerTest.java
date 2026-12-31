@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.orch.worker;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -33,6 +34,7 @@ import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.TaskRouter;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -46,8 +48,8 @@ class UnifiedTaskPollerTest {
 
   private final CommandQueue queue = mock(CommandQueue.class);
   private final TaskRouter router = mock(TaskRouter.class);
-  private final ClaimedCommands claimed = new ClaimedCommands(queue);
-  private final UnifiedTaskPoller poller = new UnifiedTaskPoller();
+  private final ClaimedCommands claimed = new ClaimedCommands(queue, 120, 5);
+  private final UnifiedTaskPoller poller = new UnifiedTaskPoller(120);
   private final VmCommandSlots vmCommands = new VmCommandSlots(2);
   private final CountDownLatch uploadMayEnd = new CountDownLatch(1);
 
@@ -69,7 +71,7 @@ class UnifiedTaskPollerTest {
   @AfterEach
   void tearDown() {
     uploadMayEnd.countDown();
-    claimed.stop();
+    claimed.close();
     vmCommands.stop();
   }
 
@@ -89,8 +91,17 @@ class UnifiedTaskPollerTest {
 
     claimed.renew();
 
-    verify(queue).renewClaim(upload.id());
-    verify(queue, never()).renewClaim(sync.id());
+    verify(queue).renewClaim(upload);
+    verify(queue, never()).renewClaim(sync);
+  }
+
+  @Test
+  void aTypeThatNobodyPollsStopsTheStart() {
+    when(router.routableTypes()).thenReturn(Set.of(EntityType.VM, EntityType.PLUGIN_RESOURCE));
+    poller.requireAllTypesPolled();
+
+    when(router.routableTypes()).thenReturn(Set.of(EntityType.VM, EntityType.NODE));
+    assertThrows(IllegalStateException.class, poller::requireAllTypesPolled);
   }
 
   @Test

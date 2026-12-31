@@ -26,6 +26,7 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.RoleBindingSubjectType;
 import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.IdpUserEntity;
 import com.yorel.muxon.db.model.IdpUserGroupEntity;
 import com.yorel.muxon.db.model.OidcIdentityProviderEntity;
@@ -41,6 +42,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -64,7 +66,15 @@ class GroupMembershipSyncTest {
   void setUp() {
     sync =
         new GroupMembershipSync(
-            keycloak, bindings, users, groups, providers, authorization, transaction, 300);
+            keycloak,
+            bindings,
+            users,
+            groups,
+            providers,
+            authorization,
+            transaction,
+            new CacheChanges(mock(JdbcOperations.class)),
+            300);
     when(transaction.execute(any()))
         .thenAnswer(call -> call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
     RoleBindingEntity mapping = new RoleBindingEntity();

@@ -25,6 +25,7 @@ import com.yorel.muxon.providers.network.NetworkReconciler.Decision;
 import com.yorel.muxon.providers.network.NetworkReconciler.Desired;
 import com.yorel.muxon.providers.network.NetworkReconciler.Observed;
 import com.yorel.muxon.spi.queue.NetworkQueueCommands;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -40,7 +41,8 @@ class NetworkReconcileTest {
 
   @Test
   void schedulerLockRejectsAConcurrentProviderRun() throws Exception {
-    NetworkReconcileScheduler scheduler = new NetworkReconcileScheduler();
+    NetworkReconcileScheduler scheduler =
+        new NetworkReconcileScheduler(ExclusiveWork.withinProcess());
     CountDownLatch inside = new CountDownLatch(1);
     CountDownLatch release = new CountDownLatch(1);
     AtomicBoolean first = new AtomicBoolean();

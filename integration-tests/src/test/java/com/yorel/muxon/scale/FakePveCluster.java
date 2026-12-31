@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.KeyManagerFactory;
@@ -52,32 +53,46 @@ import tools.jackson.databind.ObjectMapper;
  * storage and to create, start, stop and delete VMs, with no hypervisor behind them. It serves
  * HTTPS with a certificate of its own, which clients pin by its {@link #fingerprint()}.
  */
-final class FakePveCluster implements AutoCloseable {
+public final class FakePveCluster implements AutoCloseable {
 
-  static final List<String> NODES = List.of("pve1", "pve2", "pve3");
+  public static final List<String> NODES = List.of("pve1", "pve2", "pve3");
   private static final long GIB = 1024L * 1024 * 1024;
   private static final char[] STORE_PASSWORD = "scale-test".toCharArray();
   private static final Pattern QEMU = Pattern.compile("/nodes/([^/]+)/qemu/(\\d+)(/.*)?");
 
-  private record Vm(int vmid, String node, String name, boolean running) {
+  /**
+   * @param createdBy the task that creates the VM. Until it ends, the VM is only a reserved number.
+   */
+  private record Vm(
+      int vmid, String node, String name, String notes, String createdBy, boolean running) {
     Vm withPower(boolean on) {
-      return new Vm(vmid, node, name, on);
+      return new Vm(vmid, node, name, notes, createdBy, on);
     }
   }
 
-  private record Answer(int status, Object data) {}
+  private record Task(String upid, String node, String type, int vmid, long started, long ends) {}
+
+  private record Answer(int status, Object data, String message) {
+    Answer(int status, Object data) {
+      this(status, data, null);
+    }
+  }
 
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
-  private final Map<String, Long> tasks = new ConcurrentHashMap<>();
+  private final Map<String, Task> tasks = new ConcurrentHashMap<>();
   private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
   private final AtomicLong nextTask = new AtomicLong();
   private final ExecutorService executor = Executors.newFixedThreadPool(16);
   private final Duration taskTime;
+  private volatile Consumer<String> beforeRequest = request -> {};
+  private volatile Consumer<String> afterRequest = request -> {};
   private final HttpsServer server;
   private final String fingerprint;
+  private final Set<String> deletedVolumes = ConcurrentHashMap.newKeySet();
+  private volatile boolean agentsAnswer;
 
-  FakePveCluster(Duration taskTime) {
+  public FakePveCluster(Duration taskTime) {
     this.taskTime = taskTime;
     try {
       KeyStore keys = selfSignedKeys();
@@ -102,28 +117,77 @@ final class FakePveCluster implements AutoCloseable {
     server.start();
   }
 
-  int port() {
+  public int port() {
     return server.getAddress().getPort();
   }
 
-  String fingerprint() {
+  public String fingerprint() {
     return fingerprint;
   }
 
+  /**
+   * Calls these with {@code METHOD path} before each request takes effect, and after that but
+   * before it is answered.
+   */
+  public void onRequest(Consumer<String> before, Consumer<String> after) {
+    beforeRequest = before;
+    afterRequest = after;
+  }
+
+  /** The names of all VMs. */
+  public List<String> vmNames() {
+    return vms.values().stream().map(Vm::name).sorted().toList();
+  }
+
+  /** Adds a VM that Muxon knows nothing about. */
+  public void addForeignVm(int vmid, String node, String name) {
+    String task = task(node, "qmcreate", vmid);
+    vms.put(vmid, new Vm(vmid, node, name, "", task, false));
+  }
+
   /** VMs on each node. */
-  Map<String, Long> vmsPerNode() {
+  public Map<String, Long> vmsPerNode() {
     Map<String, Long> counts = new java.util.TreeMap<>();
     NODES.forEach(node -> counts.put(node, 0L));
     vms.values().forEach(vm -> counts.merge(vm.node(), 1L, Long::sum));
     return counts;
   }
 
-  long runningVms() {
+  public long runningVms() {
     return vms.values().stream().filter(Vm::running).count();
   }
 
   /** Requests this cluster has no answer for, as {@code METHOD path}. */
-  Set<String> unknownRequests() {
+  /** The most VMs that one node was creating at the same moment. */
+  public long mostCreationsAtOncePerNode() {
+    List<Task> creations =
+        tasks.values().stream().filter(task -> task.type().equals("qmcreate")).toList();
+    return creations.stream()
+        .mapToLong(
+            one ->
+                creations.stream()
+                    .filter(other -> other.node().equals(one.node()))
+                    .filter(other -> begin(other) <= begin(one) && begin(one) < other.ends())
+                    .count())
+        .max()
+        .orElse(0);
+  }
+
+  private long begin(Task task) {
+    return task.ends() - taskTime.toNanos();
+  }
+
+  /** From now on, the guest agent answers in every VM. */
+  public void startGuestAgents() {
+    agentsAnswer = true;
+  }
+
+  /** Volumes that were deleted from a storage. */
+  public Set<String> deletedVolumes() {
+    return deletedVolumes;
+  }
+
+  public Set<String> unknownRequests() {
     return Set.copyOf(unknownRequests);
   }
 
@@ -189,13 +253,18 @@ final class FakePveCluster implements AutoCloseable {
     System.out.println("PVE " + method + " " + path);
     Answer answer;
     try {
+      beforeRequest.accept(method + " " + path);
       answer = answer(method, path, parse(query), form);
+      afterRequest.accept(method + " " + path);
     } catch (RuntimeException e) {
       unknownRequests.add(method + " " + path + " failed: " + e);
       answer = new Answer(500, null);
     }
     Map<String, Object> body = new HashMap<>();
     body.put("data", answer.data());
+    if (answer.message() != null) {
+      body.put("message", answer.message());
+    }
     byte[] payload = mapper.writeValueAsBytes(body);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
     exchange.sendResponseHeaders(answer.status(), payload.length);
@@ -235,12 +304,27 @@ final class FakePveCluster implements AutoCloseable {
     if (method.equals("POST") && path.matches("/nodes/[^/]+/qemu")) {
       int vmid = Integer.parseInt(form.getOrDefault("vmid", query.get("vmid")));
       String name = form.getOrDefault("name", query.getOrDefault("name", "vm-" + vmid));
-      Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, false));
-      return previous == null ? ok(task(parts[2], "qmcreate")) : new Answer(500, null);
+      String notes = form.getOrDefault("description", query.getOrDefault("description", ""));
+      String task = task(parts[2], "qmcreate", vmid);
+      Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, notes, task, false));
+      return previous == null
+          ? ok(task)
+          : new Answer(
+              500, null, "VM " + vmid + " already exists on node '" + previous.node() + "'");
+    }
+    if (method.equals("DELETE") && path.matches("/nodes/[^/]+/storage/[^/]+/content/.+")) {
+      deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
+      return ok(null);
     }
     if (method.equals("GET")) {
       if (path.matches("/nodes/[^/]+/tasks/[^/]+/status")) {
         return taskStatus(parts[2], parts[4]);
+      }
+      if (path.matches("/nodes/[^/]+/tasks")) {
+        return ok(tasks(parts[2], query.get("typefilter"), query.get("vmid")));
+      }
+      if (path.matches("/nodes/[^/]+/status")) {
+        return ok(Map.of("cpuinfo", Map.of("sockets", 2)));
       }
       if (path.matches("/nodes/[^/]+/storage")) {
         return ok(storages());
@@ -292,18 +376,30 @@ final class FakePveCluster implements AutoCloseable {
                 "uptime",
                 vm.running() ? 1 : 0));
       case "GET /config":
-        return ok(Map.of("name", vm.name()));
+        return ok(
+            isRunning(tasks.get(vm.createdBy()))
+                ? Map.of("lock", "create")
+                : Map.of("name", vm.name(), "description", vm.notes()));
+      case "GET /agent/network-get-interfaces":
+        return agentsAnswer
+            ? ok(
+                Map.of(
+                    "result",
+                    List.of(Map.of("ip-addresses", List.of(Map.of("ip-address", "10.0.0.5"))))))
+            : new Answer(500, null);
+      case "GET /agent/get-host-name", "GET /agent/file-read":
+        return new Answer(500, null);
       case "PUT /config", "POST /config":
         return ok(null);
       case "POST /status/start":
         vms.put(vmid, vm.withPower(true));
-        return ok(task(vm.node(), "qmstart"));
+        return ok(task(vm.node(), "qmstart", vmid));
       case "POST /status/stop", "POST /status/shutdown":
         vms.put(vmid, vm.withPower(false));
-        return ok(task(vm.node(), "qmstop"));
+        return ok(task(vm.node(), "qmstop", vmid));
       case "DELETE ":
         vms.remove(vmid);
-        return ok(task(vm.node(), "qmdestroy"));
+        return ok(task(vm.node(), "qmdestroy", vmid));
       default:
         unknownRequests.add(method + " " + path);
         return new Answer(501, null);
@@ -314,27 +410,41 @@ final class FakePveCluster implements AutoCloseable {
     return new Answer(200, data);
   }
 
-  private String task(String node, String type) {
+  private String task(String node, String type, int vmid) {
+    long number = nextTask.incrementAndGet();
     String upid =
-        "UPID:%s:%08X:%08X:%08X:%s::root@pam:"
-            .formatted(node, 1, 1, nextTask.incrementAndGet(), type);
-    tasks.put(upid, System.nanoTime() + taskTime.toNanos());
+        "UPID:%s:%08X:%08X:%08X:%s:%d:root@pam:".formatted(node, 1, 1, number, type, vmid);
+    tasks.put(
+        upid, new Task(upid, node, type, vmid, number, System.nanoTime() + taskTime.toNanos()));
     return upid;
   }
 
+  private static boolean isRunning(Task task) {
+    return System.nanoTime() < task.ends();
+  }
+
+  private List<Map<String, Object>> tasks(String node, String type, String vmid) {
+    return tasks.values().stream()
+        .filter(task -> task.node().equals(node) && task.type().equals(type))
+        .filter(task -> String.valueOf(task.vmid()).equals(vmid))
+        .<Map<String, Object>>map(
+            task -> Map.of("upid", task.upid(), "starttime", task.started(), "type", task.type()))
+        .toList();
+  }
+
   private Answer taskStatus(String node, String upid) {
-    Long done = tasks.get(upid);
-    if (done == null) {
+    Task task = tasks.get(upid);
+    if (task == null) {
       return new Answer(500, null);
     }
     Map<String, Object> status = new HashMap<>();
     status.put("upid", upid);
     status.put("node", node);
-    if (System.nanoTime() >= done) {
+    if (isRunning(task)) {
+      status.put("status", "running");
+    } else {
       status.put("status", "stopped");
       status.put("exitstatus", "OK");
-    } else {
-      status.put("status", "running");
     }
     return ok(status);
   }

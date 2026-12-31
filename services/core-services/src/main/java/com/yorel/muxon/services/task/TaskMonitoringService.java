@@ -16,14 +16,18 @@
 package com.yorel.muxon.services.task;
 
 import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TaskLogRepository;
 import com.yorel.muxon.db.repository.TaskStepRepository;
+import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.services.statemachine.EntityStateMachine;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +39,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class TaskMonitoringService {
 
+  /** Longer than any repeated call to the orchestrator takes. */
+  private static final Duration CREATION_REQUEST = Duration.ofMinutes(5);
+
   private static final Logger logger = LoggerFactory.getLogger(TaskMonitoringService.class);
 
   @Autowired private JobRepository jobRepository;
@@ -42,6 +49,8 @@ public class TaskMonitoringService {
   @Autowired private TaskStepRepository taskStepRepository;
 
   @Autowired private TaskLogRepository taskLogRepository;
+
+  @Autowired private VmRepository vmRepository;
 
   @Autowired private EntityStateMachine entityStateMachine;
 
@@ -51,6 +60,22 @@ public class TaskMonitoringService {
   @Value("${muxon.tasks.cleanup-after-days:30}")
   private int cleanupAfterDays;
 
+  /**
+   * Fails VMs whose creation nobody works on: Core died before the orchestrator got the request.
+   * Otherwise they would stay in PENDING and hold the tenant's quota.
+   */
+  @SingleCopy
+  @Scheduled(fixedDelay = 60000)
+  @Transactional
+  public void failLostCreations() {
+    for (UUID vmId : vmRepository.findWithLostCreation(Instant.now().minus(CREATION_REQUEST))) {
+      if (vmRepository.markCreateDispatchFailed(vmId) > 0) {
+        logger.warn("VM {} failed: the request to create it got lost", vmId);
+      }
+    }
+  }
+
+  @SingleCopy
   @Scheduled(fixedDelay = 60000)
   @Transactional
   public void checkTimeouts() {
@@ -86,6 +111,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(fixedDelay = 60000)
   @Transactional
   public void checkStaleHeartbeats() {
@@ -120,6 +146,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(fixedDelay = 3600000)
   @Transactional
   public void checkCancellationRequests() {
@@ -157,6 +184,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(cron = "0 0 2 * * ?")
   @Transactional
   public void cleanupOldTasks() {

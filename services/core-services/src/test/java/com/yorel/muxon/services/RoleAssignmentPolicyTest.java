@@ -27,6 +27,7 @@ import com.yorel.muxon.auth.PermissionRegistry;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.config.CacheConfig;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.CustomRoleEntity;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.CustomRoleRepository;
@@ -58,7 +59,11 @@ class RoleAssignmentPolicyTest {
           permissions,
           customRoles,
           new AuthorizationServiceImpl(
-              bindings, roles, permissions, new CacheConfig().authzBindingCache(300)),
+              bindings,
+              roles,
+              permissions,
+              new CacheConfig().authzBindingCache(300),
+              mock(CacheChanges.class)),
           bindings);
 
   @BeforeEach

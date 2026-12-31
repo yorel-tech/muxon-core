@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.db.model.VmEntity;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +32,13 @@ import org.springframework.data.repository.query.Param;
 
 /** Repository for VM entity operations */
 public interface VmRepository extends JpaRepository<VmEntity, UUID> {
+
+  /**
+   * A request can fail although the orchestrator has accepted it, when only its answer got lost.
+   */
+  String WITHOUT_CREATE_JOB =
+      "NOT EXISTS (SELECT 1 FROM jobs j WHERE j.target_entity_id = vms.id"
+          + " AND j.job_type::text = 'VM_CREATE')";
 
   /** VMs that still have a seed or answer disk, so their first boot or install is unfinished. */
   List<VmEntity> findByCustomizationSeedPathIsNotNullAndExternalIdIsNotNull();
@@ -203,9 +211,22 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
       @Param("nodeIds") Collection<UUID> nodeIds, @Param("deleted") VmStatus deleted);
 
   /** Marks a VM as failed if the orchestrator never picked up its create request. */
-  default int markCreateDispatchFailed(UUID vmId) {
-    return updateStatusIf(vmId, VmStatus.PENDING, VmStatus.ERROR);
-  }
+  @Modifying
+  @Query(
+      value =
+          "UPDATE vms SET status = 'ERROR', updated_at = now() WHERE id = :vmId"
+              + " AND status = 'PENDING' AND "
+              + WITHOUT_CREATE_JOB,
+      nativeQuery = true)
+  int markCreateDispatchFailed(@Param("vmId") UUID vmId);
+
+  /** VMs that wait for a creation that nobody works on, because its request got lost. */
+  @Query(
+      value =
+          "SELECT id FROM vms WHERE status = 'PENDING' AND created_at < :before AND "
+              + WITHOUT_CREATE_JOB,
+      nativeQuery = true)
+  List<UUID> findWithLostCreation(@Param("before") Instant before);
 
   @Modifying
   @Query("UPDATE VmEntity v SET v.status = :next WHERE v.id = :vmId AND v.status = :expected")
