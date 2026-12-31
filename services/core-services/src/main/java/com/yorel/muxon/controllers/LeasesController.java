@@ -46,7 +46,11 @@ public class LeasesController implements LeasesApi {
         LeaseModels.toModel(
             leases.view(
                 leases
-                    .changeVm(tenantId, vmId, request.getExpiresAt().toInstant())
+                    .changeVm(
+                        tenantId,
+                        vmId,
+                        request.getExpiresAt().toInstant(),
+                        request.getApprovalNote())
                     .orElseThrow())));
   }
 
@@ -66,7 +70,11 @@ public class LeasesController implements LeasesApi {
             leases.view(
                 leases
                     .changeStack(
-                        tenantId, datacenterId, stackId, request.getExpiresAt().toInstant())
+                        tenantId,
+                        datacenterId,
+                        stackId,
+                        request.getExpiresAt().toInstant(),
+                        request.getApprovalNote())
                     .orElseThrow())));
   }
 

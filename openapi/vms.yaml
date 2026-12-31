@@ -203,6 +203,13 @@ components:
         storageClass:
           type: string
           description: Storage class of the disk. The VM's default class applies when left out.
+        approvalNote:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
 
     VmNicAddRequest:
       type: object
@@ -711,6 +718,13 @@ components:
           description: >
             When the VM expires and is stopped. Leave it out for a VM that does not expire. Refused
             when the stack has an expiry date, because the VM follows that one.
+        approval_note:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
         content_item_id:
           type: string
           format: uuid
@@ -837,6 +851,8 @@ components:
           description: Creation timestamp
         job:
           $ref: '#/components/schemas/VmJob'
+        approval:
+          $ref: './commons.yaml#/components/schemas/HeldForApproval'
 
     VmJob:
       type: object
@@ -907,6 +923,8 @@ components:
           type: string
           format: uuid
           description: ID of the job that carries out the operation
+        approval:
+          $ref: './commons.yaml#/components/schemas/HeldForApproval'
 
     VmConsoleResponse:
       type: object
@@ -1007,6 +1025,13 @@ components:
           maxItems: 31
           items:
             $ref: '#/components/schemas/VmDiskResize'
+        approvalNote:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
 
     VmDiskResize:
       type: object

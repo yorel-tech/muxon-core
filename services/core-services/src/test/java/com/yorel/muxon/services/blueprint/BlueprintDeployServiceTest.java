@@ -57,6 +57,8 @@ import com.yorel.muxon.services.ComputeProfileService;
 import com.yorel.muxon.services.StackService;
 import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
+import com.yorel.muxon.services.approval.ApprovalsForTests;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import jakarta.validation.Validation;
 import java.util.List;
@@ -346,22 +348,27 @@ class BlueprintDeployServiceTest {
 
   @Test
   void previewsTheVmsWithoutCreatingAnything() {
-    List<VmSpec> specs = List.of(new VmSpec(), new VmSpec(), new VmSpec());
-    when(vms.previewSpecs(eq(tenantId), any())).thenReturn(specs);
+    List<GovernedChange.VmChange> changes =
+        List.of(new GovernedChange.VmChange("web", null, new VmSpec(), template.getId()));
+    when(vms.preview(eq(tenantId), any())).thenReturn(changes);
 
     // The password is not needed.
     assertEquals(
-        specs, service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+        changes,
+        service.previewChanges(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
-    verify(vms).previewSpecs(eq(tenantId), captor.capture());
+    verify(vms).preview(eq(tenantId), captor.capture());
     VmCreateRequest web = captor.getValue().get(0);
     assertEquals(profileId, web.getComputeProfileId());
     assertEquals(null, web.getCustomization());
     assertEquals(null, web.getStackId());
     verify(vms, never()).saveVms(any(), any(), any());
     verify(stacks, never()).create(any(), any(), any(), any(), any(), any());
+    assertEquals(
+        List.of(changes.get(0).after()),
+        service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
   }
 
   @Test
@@ -373,5 +380,33 @@ class BlueprintDeployServiceTest {
     assertThrows(
         PermissionDeniedException.class,
         () -> service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+  }
+
+  @Test
+  void asksOnceForAllVmsOfADeployment() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+
+    deploy();
+
+    GovernedChange change = gate.only();
+    assertEquals(GovernedChange.Kind.BLUEPRINT_DEPLOY, change.kind());
+    assertEquals(blueprint.getId(), change.targetId());
+    assertEquals("shop", change.targetName());
+    assertEquals(
+        List.of("shop-web-1", "shop-web-2", "shop-db"),
+        change.vms().stream().map(GovernedChange.VmChange::name).toList());
+    assertEquals(template.getId(), change.vms().get(0).templateId());
+  }
+
+  @Test
+  void aHeldDeploymentIsRolledBackAndStartsNoVm() {
+    service.setApprovals(ApprovalsForTests.holding());
+
+    assertThrows(ApprovalsForTests.Held.class, this::deploy);
+
+    verify(transactions).rollback(any());
+    verify(transactions, never()).commit(any());
+    verify(vms, never()).dispatchCreate(any(), any());
   }
 }

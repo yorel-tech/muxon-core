@@ -265,4 +265,18 @@ class RoleRegistryTest {
             .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
             .get("showback"));
   }
+
+  @Test
+  void approvalBucketFollowsTheEnterpriseActions() {
+    assertEquals(
+        Map.of("manageRules", false, "decideAny", true, "decide", true),
+        RoleRegistry.capabilitiesFromActions(Set.of("approval:decide_any", "approval:decide"))
+            .get("approval"));
+    // Core has none of these actions, not even for its administrator.
+    assertEquals(
+        Map.of("manageRules", false, "decideAny", false, "decide", false),
+        new RoleRegistry()
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("approval"));
+  }
 }

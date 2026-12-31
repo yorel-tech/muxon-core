@@ -35,6 +35,13 @@ components:
         expiresAt:
           type: string
           format: date-time
+        approvalNote:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
 
 paths:
   /tenants/{tenantId}/vms/{vmId}/lease:
@@ -65,6 +72,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LeaseInfo'
+        '202':
+          description: >
+            The renewal waits for approval, and the date has not changed yet (Enterprise). The body has
+            one field, `approval`, as in the answer to a new VM.
         '400':
           $ref: './commons.yaml#/components/responses/BadRequest'
         '403':
@@ -125,6 +136,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LeaseInfo'
+        '202':
+          description: >
+            The renewal waits for approval, and the date has not changed yet (Enterprise). The body has
+            one field, `approval`, as in the answer to a new VM.
         '400':
           $ref: './commons.yaml#/components/responses/BadRequest'
         '403':

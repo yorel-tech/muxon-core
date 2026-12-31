@@ -106,6 +106,8 @@ components:
           $ref: "#/components/schemas/OrchestrationCapabilities"
         showback:
           $ref: "#/components/schemas/ShowbackCapabilities"
+        approval:
+          $ref: "#/components/schemas/ApprovalCapabilities"
 
     ShowbackCapabilities:
       type: object
@@ -115,6 +117,14 @@ components:
         viewAll: { type: boolean, description: "Read the cost reports of all tenants (showback:read_all)." }
         viewPrices: { type: boolean, description: "Read price lists (price_list:read)." }
         managePrices: { type: boolean, description: "Change price lists (price_list:manage)." }
+
+    ApprovalCapabilities:
+      type: object
+      description: Approval of requests in the enterprise edition. Always false in Core.
+      properties:
+        manageRules: { type: boolean, description: "Set approval rules (approval_rules:manage)." }
+        decideAny: { type: boolean, description: "Decide what waits for the platform team (approval:decide_any)." }
+        decide: { type: boolean, description: "Decide what waits for the approvers of a tenant (approval:decide)." }
 
     InfraCapabilities:
       type: object

@@ -66,6 +66,8 @@ type VMCreate struct {
 	ContentItemID    string `json:"content_item_id,omitempty"`
 	ComputeProfileID string `json:"compute_profile_id,omitempty"`
 	Spec             VMSpec `json:"spec"`
+	// ApprovalNote is for whoever approves the request, if an approval rule holds it.
+	ApprovalNote string `json:"approval_note,omitempty"`
 }
 
 // Job is work the server does after it has accepted a request.
@@ -90,14 +92,19 @@ func (c *Client) GetVM(ctx context.Context, tenantID, id string) (*VM, error) {
 	return &out, c.Do(ctx, get, vmPath(tenantID, id), nil, nil, &out)
 }
 
-// CreateVM asks for a VM and returns its ID and the job that builds it.
+// CreateVM asks for a VM and returns its ID and the job that builds it. The error is a *HeldError if
+// the request waits for approval, and then there is no VM.
 func (c *Client) CreateVM(ctx context.Context, tenantID string, req VMCreate) (vmID, jobID string, err error) {
 	var out struct {
-		ID  string `json:"id"`
-		Job *Job   `json:"job"`
+		ID       string     `json:"id"`
+		Job      *Job       `json:"job"`
+		Approval *HeldError `json:"approval"`
 	}
 	if err := c.Do(ctx, post, vmPath(tenantID), nil, req, &out); err != nil {
 		return "", "", err
+	}
+	if out.Approval != nil {
+		return "", "", out.Approval
 	}
 	if out.Job != nil {
 		jobID = out.Job.ID

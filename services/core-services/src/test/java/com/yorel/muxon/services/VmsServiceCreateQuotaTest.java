@@ -16,7 +16,9 @@
 package com.yorel.muxon.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -53,6 +55,8 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.approval.ApprovalsForTests;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
@@ -488,9 +492,65 @@ class VmsServiceCreateQuotaTest {
     when(profiles.applyProfile(eq(profileId), eq(grantId), any())).thenReturn(small);
     request.setComputeProfileId(profileId);
 
-    assertEquals(small, service.previewSpecs(tenantId, List.of(request)).get(0).getCompute());
+    assertEquals(small, service.preview(tenantId, List.of(request)).get(0).after().getCompute());
 
     verify(vms, never()).save(any());
     verifyNoInteractions(quota, workflow);
+  }
+
+  @Test
+  void asksForApprovalAfterTheChecksAndBeforeTheVmIsSaved() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    when(workflow.createVM(any())).thenReturn(job);
+    request.setApprovalNote("for the launch");
+
+    service.createVm(tenantId, request);
+
+    GovernedChange change = gate.only();
+    assertEquals(GovernedChange.Kind.VM_CREATE, change.kind());
+    assertEquals(tenantId, change.tenantId());
+    assertEquals(grantId, change.grantId());
+    assertEquals("web-1", change.targetName());
+    assertEquals("for the launch", change.note());
+    assertNull(change.vms().get(0).before());
+    assertEquals(2, change.vms().get(0).after().getCompute().getCpus());
+  }
+
+  @Test
+  void aHeldRequestCreatesNoVmAndStartsNoJob() {
+    service.setApprovals(ApprovalsForTests.holding());
+
+    assertThrows(ApprovalsForTests.Held.class, () -> service.createVm(tenantId, request));
+
+    verify(quota).checkVmFits(any(), any());
+    verify(vms, never()).save(any());
+    verify(transactions, never()).commit(any());
+    verify(workflow, never()).createVM(any());
+  }
+
+  @Test
+  void aRequestThatDoesNotFitTheQuotaIsNotSentForApproval() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    org.mockito.Mockito.doThrow(new IllegalStateException("over the limit"))
+        .when(quota)
+        .checkVmFits(any(), any());
+
+    assertThrows(IllegalStateException.class, () -> service.createVm(tenantId, request));
+
+    assertTrue(gate.changes().isEmpty());
+  }
+
+  @Test
+  void theGateGetsTheRequestAsItWasSent() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    when(workflow.createVM(any())).thenReturn(job);
+    var sent = new ObjectMapper().valueToTree(request);
+
+    service.createVm(tenantId, request);
+
+    assertEquals(sent, gate.only().request());
   }
 }

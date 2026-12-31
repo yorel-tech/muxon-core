@@ -166,6 +166,32 @@ components:
           type: object
           additionalProperties: true
 
+    HeldForApproval:
+      type: object
+      description: >
+        The request waits for a person to approve it, and nothing was created or changed. Set only when
+        approval rules of the Enterprise edition hold the request. The answer then has none of its other
+        fields, and its Location header names the waiting request.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          example: WAITING
+        approver:
+          type: string
+          enum: [TENANT, PLATFORM]
+          description: Whether the tenant's approvers or the platform team decide.
+        reasons:
+          type: array
+          items:
+            type: string
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the request ends if nobody decides.
+
   responses:
     NotFound:
       description: Resource not found

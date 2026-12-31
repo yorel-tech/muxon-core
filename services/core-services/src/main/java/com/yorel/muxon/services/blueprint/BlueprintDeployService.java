@@ -38,6 +38,8 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.services.StackService;
 import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
+import com.yorel.muxon.services.approval.Approvals;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintRenderer.RenderedVm;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Disk;
@@ -52,6 +54,7 @@ import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -99,6 +102,13 @@ public class BlueprintDeployService {
     this.transaction = new TransactionTemplate(transactionManager);
   }
 
+  private Approvals approvals = Approvals.NONE;
+
+  @Autowired
+  void setApprovals(Approvals approvals) {
+    this.approvals = approvals;
+  }
+
   private record Saved(UUID stackId, UUID datacenterId, List<NewVm> vms) {}
 
   /**
@@ -126,12 +136,19 @@ public class BlueprintDeployService {
         .vms(vms);
   }
 
-  /**
-   * The specs of the VMs that a deployment with these inputs would create, after the same checks
-   * but without quota and names. Secret inputs may be left out, because they are used for passwords
-   * only.
-   */
+  /** The specs of the VMs in {@link #previewChanges}. */
   public List<VmSpec> preview(
+      UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
+    return previewChanges(tenantId, blueprintId, grantId, inputs).stream()
+        .map(GovernedChange.VmChange::after)
+        .toList();
+  }
+
+  /**
+   * The VMs that a deployment with these inputs would create, after the same checks but without
+   * quota and names. Secret inputs may be left out, because they are used for passwords only.
+   */
+  public List<GovernedChange.VmChange> previewChanges(
       UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
     requirePermissions(tenantId);
     BlueprintDefinition definition =
@@ -140,7 +157,7 @@ public class BlueprintDeployService {
     definition.inputs().values().stream()
         .filter(Input::secret)
         .forEach(input -> given.put(input.name(), objectMapper.valueToTree("preview")));
-    return vmsService.previewSpecs(
+    return vmsService.preview(
         tenantId,
         render(definition, given, "preview").stream()
             .map(vm -> toRequest(tenantId, grantId, null, vm).customization(null))
@@ -187,7 +204,19 @@ public class BlueprintDeployService {
     stack.setBlueprintId(blueprint.getId());
     List<VmCreateRequest> vms =
         rendered.stream().map(vm -> toRequest(tenantId, grant.getId(), stack.getId(), vm)).toList();
-    return new Saved(stack.getId(), datacenterId, vmsService.saveVms(tenantId, grant.getId(), vms));
+    List<NewVm> saved = vmsService.saveVms(tenantId, grant.getId(), vms);
+    approvals.admit(
+        new GovernedChange(
+            GovernedChange.Kind.BLUEPRINT_DEPLOY,
+            tenantId,
+            grant.getId(),
+            blueprint.getId(),
+            request.getStackName(),
+            saved.stream().map(NewVm::change).toList(),
+            null,
+            request,
+            request.getApprovalNote()));
+    return new Saved(stack.getId(), datacenterId, saved);
   }
 
   private BlueprintVm dispatch(UUID tenantId, String resource, NewVm vm) {

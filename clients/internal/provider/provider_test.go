@@ -24,6 +24,8 @@ type vmServer struct {
 	vm        map[string]any
 	jobStatus string
 	creates   []string
+	// held makes new VMs wait for approval.
+	held bool
 }
 
 func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -39,6 +41,12 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		req["id"], req["status"], req["ip_addresses"] = "vm1", "ACTIVE", []string{"10.0.0.9"}
 		req["spec"].(map[string]any)["compute"] = map[string]any{"cpus": 2, "memorySizeMb": 4096}
 		s.vm = req
+		if s.held {
+			// Approved while Terraform is not looking.
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"approval":{"id":"a1","approver":"TENANT","reasons":["too large"],"expiresAt":"2027-01-14T08:00:00Z"}}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"id":"vm1","job":{"id":"j"}}`)
 	case path == "/jobs/removal":
 		_, _ = io.WriteString(w, `{"id":"removal","status":"COMPLETED"}`)
@@ -130,6 +138,25 @@ func TestVMThatIsNotBuiltIsAnError(t *testing.T) {
 		ProtoV6ProviderFactories: factories(),
 		Steps:                    []resource.TestStep{{Config: config(srv.URL, "one"), ExpectError: regexp.MustCompile("no room")}},
 	})
+}
+
+func TestHeldVMFailsAndCanBeImportedAfterApproval(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED", held: true}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: config(srv.URL, "one"), ExpectError: regexp.MustCompile(`(?s)needs approval.*a1.*too\s+large`)},
+			// Importing works only for a VM that is not in the state yet.
+			{Config: config(srv.URL, "one"), ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1", ImportStatePersist: true},
+			{Config: config(srv.URL, "one"), PlanOnly: true},
+		},
+	})
+	if len(s.creates) != 1 {
+		t.Errorf("creates %v", s.creates)
+	}
 }
 
 func TestImportIDs(t *testing.T) {

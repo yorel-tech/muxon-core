@@ -207,3 +207,18 @@ func TestUpdateGrantLimitsKeepsTheRestOfTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestListApprovalsReadsEveryPage(t *testing.T) {
+	var queries []string
+	c, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		queries = append(queries, r.URL.Path+"?"+r.URL.RawQuery)
+		_, _ = fmt.Fprintf(w, `{"total":2,"items":[{"id":"%s"}]}`, r.URL.Query().Get("page"))
+	})
+	all, err := c.ListApprovals(context.Background(), "t", ApprovalFilter{Status: "waiting", Mine: true})
+	if err != nil || len(all) != 2 || all[0].ID != "0" || all[1].ID != "1" {
+		t.Fatalf("%v %v", all, err)
+	}
+	if want := "/api/v1/tenants/t/approval-requests?mine=true&page=0&size=200&status=WAITING"; queries[0] != want {
+		t.Errorf("asked for %s", queries[0])
+	}
+}

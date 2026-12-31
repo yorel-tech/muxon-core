@@ -32,8 +32,12 @@ muxon api GET /storage-classes   # any other endpoint
 ```
 
 Commands: `tenant`, `datacenter`, `compute-profile`, `vpc`, `subnet`, `security-group`, `stack`, `vm`,
-`job`, `api`. VM commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
+`job`, `approval`, `api`. VM commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
 long a command waits.
+
+With approval rules (Enterprise), `muxon vm create` can end with an error that names a waiting request:
+the VM does not exist yet. Add `--approval-note` to tell the approver why you need it. `muxon approval`
+lists, shows, cancels, approves and rejects requests; `--all-tenants` is for platform administrators.
 
 `muxon login` saves the credentials in your user configuration directory (`MUXON_CONFIG` overrides the
 file), readable only by you. A saved token is only sent to the endpoint it was saved for.
@@ -67,6 +71,10 @@ See [`examples/basic`](examples/basic/main.tf).
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
+
+If a VM needs approval (Enterprise), the apply fails with the ID of the request and the VM is not in the
+state. After approval, `muxon approval get ID` shows the ID of the VM. Import it with
+`terraform import muxon_vm.NAME tenant_id/id`.
 
 Data sources `muxon_tenant`, `muxon_datacenter` and `muxon_compute_profile` find an ID by `name`.
 `muxon_datacenter` needs a system role.

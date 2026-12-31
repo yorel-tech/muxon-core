@@ -45,6 +45,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,6 +104,8 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
     when(worker.createVM(any())).thenReturn(accepted);
     when(worker.powerOffVM(any())).thenReturn(accepted);
     when(worker.powerOnVM(any())).thenReturn(accepted);
+    when(worker.resizeVM(any())).thenReturn(accepted);
+    when(worker.changeDevice(any())).thenReturn(accepted);
 
     UUID providerId = UUID.randomUUID();
     UUID clusterId = UUID.randomUUID();
@@ -195,6 +198,54 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
                 java.sql.Timestamp.class,
                 vmId)
             .toInstant());
+  }
+
+  /** Only Enterprise has approval rules. In Core, requests do not wait and notes are ignored. */
+  @Test
+  void nothingNeedsApprovalInCore() throws Exception {
+    JsonNode capabilities = ok(call("GET", "/api/v1/me/capabilities", null, operator));
+    for (String flag : List.of("manageRules", "decideAny", "decide")) {
+      assertFalse(capabilities.get("approval").get(flag).asBoolean(), flag);
+    }
+
+    JsonNode created =
+        carriedOut(
+            call(
+                "POST",
+                "/api/v1/tenants/" + tenantId + "/vms",
+                """
+                {"name": "large", "tenant_datacenter_grant_id": "%s", "approval_note": "Please",
+                 "spec": {"compute": {"cpus": 64, "memorySizeMb": 65536},
+                          "storage": {"disks": [{"name": "root", "sizeMb": 5120}]}}}
+                """
+                    .formatted(grantId),
+                operator));
+    UUID vmId = UUID.fromString(created.get("id").asString());
+    db.update("UPDATE vms SET status = 'STOPPED', external_id = '100' WHERE id = ?", vmId);
+
+    String resize = "{\"cpus\": 96, \"approvalNote\": \"Please\"}";
+    carriedOut(call("POST", vm(vmId) + "/resize", resize, operator));
+    String disk = "{\"sizeMb\": 10240, \"approvalNote\": \"Please\"}";
+    carriedOut(call("POST", vm(vmId) + "/disks", disk, operator));
+
+    ok(call("PUT", vmLease(vmId), expiresAt(now.plus(2, ChronoUnit.DAYS)), operator));
+    Instant later = now.plus(90, ChronoUnit.DAYS);
+    JsonNode renewed =
+        ok(
+            call(
+                "PUT",
+                vmLease(vmId),
+                "{\"expiresAt\": \"" + later + "\", \"approvalNote\": \"Please\"}",
+                operator));
+    assertEquals(later, Instant.parse(renewed.get("expiresAt").asString()));
+    assertFalse(renewed.hasNonNull("approval"));
+  }
+
+  private JsonNode carriedOut(HttpResponse<String> response) {
+    assertEquals(202, response.statusCode(), response.body());
+    JsonNode answer = json.readTree(response.body());
+    assertFalse(answer.hasNonNull("approval"), response.body());
+    return answer;
   }
 
   @Test
