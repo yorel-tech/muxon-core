@@ -15,7 +15,6 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import com.yorel.muxon.common.tls.HypervisorTls;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -46,13 +45,13 @@ import tools.jackson.databind.ObjectMapper;
  *       tokens, API-token secrets, and passwords never reach exceptions or logs.
  * </ul>
  *
- * <p>The server's certificate is checked as the credentials' {@link HypervisorTls} settings say.
- * Token-scoped credentials remain the recommended posture.
+ * <p>The server's certificate is checked as the credentials' {@link
+ * com.yorel.muxon.common.tls.HypervisorTls} settings say. Token-scoped credentials remain the
+ * recommended posture.
  */
 public final class ProxmoxApiClient {
 
   public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(30);
-  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
   private static final int MAX_ERROR_SNIPPET = 300;
 
   private static final Pattern PASSWORD_PARAM = Pattern.compile("(?i)(password=)[^&\\s\"}]*");
@@ -115,12 +114,7 @@ public final class ProxmoxApiClient {
             "Proxmox credentials require apiToken or username/password");
       }
     }
-    this.http =
-        HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .sslContext(HypervisorTls.fromCredentials(credentials).sslContext())
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+    this.http = new ProxmoxHttp(ProxmoxAddresses.of(this.endpoint, credentials));
   }
 
   public AuthMode authMode() {
