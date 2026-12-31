@@ -179,6 +179,12 @@ public final class Browser {
     return send(authorized(path));
   }
 
+  /** The identity provider's ID of the person who is signed in. */
+  public String userId() {
+    String claims = new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]));
+    return JSON.readTree(claims).get("sub").asString();
+  }
+
   /** Calls the API and returns its answer. */
   public JsonNode api(String method, String path, Map<String, ?> body, int status)
       throws Exception {
