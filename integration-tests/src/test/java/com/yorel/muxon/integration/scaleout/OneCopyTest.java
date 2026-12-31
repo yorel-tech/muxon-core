@@ -19,17 +19,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.net.httpserver.HttpServer;
 import com.yorel.muxon.CoreServicesApplication;
 import com.yorel.muxon.db.claims.WorkClaims;
 import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.scale.FakePveCluster;
+import com.yorel.muxon.services.alerts.AlertEvaluationJob;
+import com.yorel.muxon.services.alerts.AlertSettingsService;
+import com.yorel.muxon.services.alerts.AlertSeverity;
 import com.yorel.muxon.spi.work.ExclusiveWork;
+import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -123,6 +132,71 @@ class OneCopyTest extends StorageIntegrationTestBase {
       assertTrue(proxmox.mostCreationsAtOncePerNode() <= 4);
       assertEquals(Set.of(), proxmox.unknownRequests());
       assertTrue(one.log().contains("Creating VM") && other.log().contains("Creating VM"));
+    }
+  }
+
+  @Test
+  void twoCopiesOfCoreSendAnAlertOnce() throws Exception {
+    List<String> received = new CopyOnWriteArrayList<>();
+    HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    receiver.setExecutor(Executors.newCachedThreadPool());
+    receiver.createContext(
+        "/",
+        exchange -> {
+          received.add(new String(exchange.getRequestBody().readAllBytes()));
+          pause(500); // long enough for the other copy to see the alert as not sent
+          exchange.sendResponseHeaders(204, -1);
+          exchange.close();
+        });
+    receiver.start();
+    AlertSettingsService settings = core.getBean(AlertSettingsService.class);
+    settings.save(
+        false,
+        null,
+        true,
+        "http://127.0.0.1:" + receiver.getAddress().getPort() + "/",
+        "key",
+        AlertSeverity.WARNING);
+    try (SecondCore second = new SecondCore(core.getEnvironment());
+        var threads = Executors.newFixedThreadPool(2)) {
+      UUID alert = UUID.randomUUID();
+      db.update(
+          "INSERT INTO alerts (id, alert_key, rule, severity, resource_type, resource_id, resource_name,"
+              + " message, opened_at, updated_at)"
+              + " VALUES (?, 'test', 'TEST', 'CRITICAL', 'NODE', ?, 'pve1', 'down', now(), now())",
+          alert,
+          alert);
+      db.update(
+          "INSERT INTO alert_notifications (id, alert_id, channel, event, status, created_at)"
+              + " VALUES (?, ?, 'WEBHOOK', 'OPENED', 'PENDING', now())",
+          UUID.randomUUID(),
+          alert);
+      List<Callable<Void>> bothSend =
+          Stream.of(core.getBean(AlertEvaluationJob.class), second.bean(AlertEvaluationJob.class))
+              .<Callable<Void>>map(
+                  job ->
+                      () -> {
+                        job.send();
+                        return null;
+                      })
+              .toList();
+      for (var sent : threads.invokeAll(bothSend)) {
+        sent.get();
+      }
+    } finally {
+      settings.save(false, null, false, null, null, AlertSeverity.WARNING);
+      db.update("DELETE FROM alerts");
+      receiver.stop(0);
+    }
+
+    assertEquals(1, received.size());
+  }
+
+  private static void pause(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
     }
   }
 
