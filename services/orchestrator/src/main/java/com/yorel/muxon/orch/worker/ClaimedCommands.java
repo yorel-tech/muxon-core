@@ -30,6 +30,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -44,9 +45,6 @@ public class ClaimedCommands {
 
   private static final Logger log = LoggerFactory.getLogger(ClaimedCommands.class);
 
-  /** Several renewals fit into the claim timeout, so that one that fails does no harm. */
-  private static final long RENEW_SECONDS = 20;
-
   private final CommandQueue commandQueue;
   private final Map<UUID, CommandMessage> claimed = new ConcurrentHashMap<>();
   private final ExecutorService uploads =
@@ -54,9 +52,13 @@ public class ClaimedCommands {
   private final ScheduledExecutorService renewals =
       Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "command-claim-renewal"));
 
-  public ClaimedCommands(CommandQueue commandQueue) {
+  public ClaimedCommands(
+      CommandQueue commandQueue,
+      @Value("${muxon.worker.claim-timeout-seconds:120}") long claimTimeoutSeconds) {
     this.commandQueue = commandQueue;
-    renewals.scheduleWithFixedDelay(this::renew, RENEW_SECONDS, RENEW_SECONDS, TimeUnit.SECONDS);
+    // Several renewals fit into the claim timeout, so that one that fails does no harm.
+    long interval = TimeUnit.SECONDS.toMillis(claimTimeoutSeconds) / 6;
+    renewals.scheduleWithFixedDelay(this::renew, interval, interval, TimeUnit.MILLISECONDS);
   }
 
   /** Records a command as in progress. {@link #run} or {@link #runUpload} must follow. */

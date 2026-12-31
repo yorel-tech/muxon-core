@@ -55,10 +55,16 @@ public class UnifiedTaskPoller {
           EntityType.PLUGIN_RESOURCE);
 
   /** By then every living worker has renewed its claims after an outage of the database. */
-  private static final Duration CONTACT_BEFORE_RELEASE = Duration.ofSeconds(60);
+  private final Duration contactBeforeRelease;
 
-  private final DatabaseContact contact =
-      new DatabaseContact(Duration.ofSeconds(40), System::nanoTime);
+  private final DatabaseContact contact;
+
+  public UnifiedTaskPoller(
+      @Value("${muxon.worker.claim-timeout-seconds:120}") long claimTimeoutSeconds) {
+    Duration claimTimeout = Duration.ofSeconds(claimTimeoutSeconds);
+    contactBeforeRelease = claimTimeout.dividedBy(2);
+    contact = new DatabaseContact(claimTimeout.dividedBy(3), System::nanoTime);
+  }
 
   @Value("${muxon.worker.poll-batch-size:10}")
   private int pollBatchSize;
@@ -128,12 +134,12 @@ public class UnifiedTaskPoller {
   }
 
   /** Takes over the work of workers that died: their claims are no longer renewed. */
-  @Scheduled(fixedDelay = 10000)
+  @Scheduled(fixedDelayString = "#{${muxon.worker.claim-timeout-seconds:120} * 1000 / 12}")
   public void releaseExpiredClaims() {
     try {
       int expired = commandQueue.countExpiredClaims();
       contact.reached();
-      if (expired > 0 && contact.hasLasted(CONTACT_BEFORE_RELEASE)) {
+      if (expired > 0 && contact.hasLasted(contactBeforeRelease)) {
         log.info(
             "Released {} queue entries whose worker is gone", commandQueue.releaseExpiredClaims());
       }

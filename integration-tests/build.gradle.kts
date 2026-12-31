@@ -38,6 +38,12 @@ tasks.test {
     useJUnitPlatform { excludeTags("proxmox", "compose", "scale") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+    // The tests with several workers start each one as a process of its own.
+    dependsOn(":services:orchestrator:bootJar")
+    systemProperty(
+        "muxon.orchestrator.libs",
+        project(":services:orchestrator").layout.buildDirectory.dir("libs").get().asFile.path
+    )
 }
 
 // Creates VMs on the Proxmox server given by the MUXON_ITS_PROXMOX_* variables.

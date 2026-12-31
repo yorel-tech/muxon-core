@@ -48,8 +48,8 @@ class UnifiedTaskPollerTest {
 
   private final CommandQueue queue = mock(CommandQueue.class);
   private final TaskRouter router = mock(TaskRouter.class);
-  private final ClaimedCommands claimed = new ClaimedCommands(queue);
-  private final UnifiedTaskPoller poller = new UnifiedTaskPoller();
+  private final ClaimedCommands claimed = new ClaimedCommands(queue, 120);
+  private final UnifiedTaskPoller poller = new UnifiedTaskPoller(120);
   private final VmCommandSlots vmCommands = new VmCommandSlots(2);
   private final CountDownLatch uploadMayEnd = new CountDownLatch(1);
 

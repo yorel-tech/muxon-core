@@ -37,7 +37,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 class ClaimedCommandsTest {
 
   private final CommandQueue queue = mock(CommandQueue.class);
-  private final ClaimedCommands claimed = new ClaimedCommands(queue);
+  private final ClaimedCommands claimed = new ClaimedCommands(queue, 120);
   private final CommandMessage command =
       CommandMessage.builder()
           .id(UUID.randomUUID())
