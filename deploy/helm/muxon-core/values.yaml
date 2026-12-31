@@ -2,6 +2,9 @@
 publicHost: ""
 httpsPort: 443
 
+# Kernel settings of the pods, name to value. See values-three-servers.yaml in muxon-enterprise.
+podSysctls: {}
+
 # Every Muxon image is <prefix>/<name>:<tag>.
 image:
   prefix: localhost:5000/yorel
@@ -87,6 +90,8 @@ gateway:
   service:
     type: LoadBalancer
     annotations: {}
+  # Listens on httpsPort of each server that runs a gateway, for a load balancer outside the cluster.
+  hostPort: false
   tls:
     # Secret of the type kubernetes.io/tls with the certificate for publicHost.
     # Empty: the chart creates an authority once, in the secret muxon-ca, and the gateways use
@@ -104,6 +109,14 @@ storage:
   accessMode: ReadWriteOnce
   # Use this claim instead of creating one.
   existingClaim: ""
+  # A share of an NFS server, for pods on more than one server. With it, accessMode and storageClass
+  # have no meaning.
+  nfs:
+    server: ""
+    path: ""
+    # "soft" with a time limit: when the share is away, requests that need it fail after about 30
+    # seconds instead of waiting forever.
+    mountOptions: [nfsvers=4.1, soft, timeo=100, retrans=2, noresvport]
 
 database:
   # Empty: the bundled PostgreSQL.

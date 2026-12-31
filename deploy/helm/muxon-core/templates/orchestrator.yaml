@@ -30,6 +30,9 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
+            # Seed disks can hold passwords. They stay in the memory of this server until Proxmox has
+            # them, and VMs can be created while the volume for images is away.
+            - --muxon.customization.seed-storage-path=/run/muxon/seeds
           env:
             {{- include "muxon-core.javaEnv" . | nindent 12 }}
             {{- with .Values.orchestrator.env }}
@@ -57,8 +60,11 @@ spec:
           volumeMounts:
             {{- include "muxon-core.settingsMounts" . | nindent 12 }}
             - { name: data, mountPath: /var/lib/muxon }
+            - { name: seeds, mountPath: /run/muxon/seeds }
       volumes:
         {{- include "muxon-core.settingsVolumes" . | nindent 8 }}
+        - name: seeds
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.storage.existingClaim | default "muxon-data" }}

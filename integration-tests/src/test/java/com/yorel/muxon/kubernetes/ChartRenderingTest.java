@@ -90,6 +90,26 @@ class ChartRenderingTest {
   }
 
   @Test
+  void aNetworkShareHoldsTheImagesButNotTheSeedDisks() throws Exception {
+    String chart = render(HOST, "--set=storage.nfs.server=nas.example.com,storage.nfs.path=/muxon");
+
+    assertTrue(chart.contains("server: \"nas.example.com\""));
+    // A share that is away gives errors instead of threads that hang.
+    assertTrue(chart.contains("- soft"));
+    assertTrue(chart.contains("--muxon.customization.seed-storage-path=/run/muxon/seeds"));
+  }
+
+  @Test
+  void kernelSettingsReachEveryPodOfMuxon() throws Exception {
+    assertEquals(0, count(render(HOST), "sysctls:"));
+
+    String chart = render(HOST, "--set=podSysctls.net\\.ipv4\\.tcp_keepalive_time=10");
+
+    // The bootstrap job and seven deployments
+    assertEquals(8, count(chart, "- { name: net.ipv4.tcp_keepalive_time, value: \"10\" }"));
+  }
+
+  @Test
   void theCustomersCertificateReplacesTheAuthorityOfTheChart() throws Exception {
     String chart = render(HOST, "--set=gateway.tls.existingSecret=my-certificate");
 

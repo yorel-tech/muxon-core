@@ -62,6 +62,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.server.ResponseStatusException;
 
 /** An upload whose requests reach different copies of Core. */
 @SpringBootTest(
@@ -191,6 +192,34 @@ class UploadOnTwoCopiesTest extends StorageIntegrationTestBase {
     assertFalse(Files.exists(staged(upload)));
     // The client did not get the answer and asks again.
     assertDoesNotThrow(() -> one.completePlatform(library, item, upload));
+  }
+
+  /** A link to itself cannot be opened, like a network share that is away. */
+  @Test
+  void anUploadGoesOnAfterTheImageStorageWasAway() throws Exception {
+    UUID upload = begin(one, FILE);
+    assertEquals(200, send(other, upload, FILE, 0));
+    Path folder = staged(upload).getParent();
+    Path away = folder.resolveSibling("uploads-away-" + upload);
+    Files.move(folder, away);
+    Files.createSymbolicLink(folder, folder);
+    try {
+      var refused =
+          assertThrows(ResponseStatusException.class, () -> send(one, upload, FILE, PART));
+      assertEquals(503, refused.getStatusCode().value());
+      assertTrue(refused.getReason().contains("image storage"), refused.getReason());
+      assertEquals(PART, other.getPlatform(library, item, upload).getUploadedBytes());
+    } finally {
+      Files.delete(folder);
+      Files.move(away, folder);
+    }
+
+    for (int start = PART; start < FILE.length; start += PART) {
+      assertEquals(200, send(one, upload, FILE, start));
+    }
+    one.completePlatform(library, item, upload);
+
+    assertArrayEquals(FILE, Files.readAllBytes(stored()));
   }
 
   @Test

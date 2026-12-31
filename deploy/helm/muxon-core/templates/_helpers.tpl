@@ -53,6 +53,13 @@ jdbc:postgresql://postgres:5432/muxon
 {{- define "muxon-core.podDefaults" -}}
 automountServiceAccountToken: false
 enableServiceLinks: false
+{{- with .Values.podSysctls }}
+securityContext:
+  sysctls:
+    {{- range $name, $value := . }}
+    - { name: {{ $name }}, value: {{ $value | quote }} }
+    {{- end }}
+{{- end }}
 {{- with .Values.image.pullSecrets }}
 imagePullSecrets:
   {{- range . }}

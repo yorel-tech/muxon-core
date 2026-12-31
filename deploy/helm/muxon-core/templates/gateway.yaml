@@ -48,7 +48,14 @@ metadata:
     {{- include "muxon-core.labels" $service | nindent 4 }}
 spec:
   replicas: {{ .Values.gateway.replicas }}
+  {{- if .Values.gateway.hostPort }}
+  # A new copy needs the port of an old one.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 1, maxSurge: 0 }
+  {{- else }}
   {{- include "muxon-core.strategy" . | nindent 2 }}
+  {{- end }}
   selector:
     matchLabels:
       app: gateway
@@ -69,7 +76,11 @@ spec:
             - { name: MUXON_PUBLIC_HOST, value: {{ .Values.publicHost | quote }} }
             - { name: MUXON_TLS, value: {{ if $ownCertificate }}"/certs/tls.crt /certs/tls.key"{{ else }}internal{{ end }} }
           ports:
-            - { name: https, containerPort: 443 }
+            - name: https
+              containerPort: 443
+              {{- if .Values.gateway.hostPort }}
+              hostPort: {{ .Values.httpsPort }}
+              {{- end }}
             - { name: health, containerPort: 8081 }
           readinessProbe:
             httpGet: { path: /healthz, port: health }

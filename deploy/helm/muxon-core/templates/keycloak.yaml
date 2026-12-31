@@ -77,6 +77,13 @@ spec:
             - { name: KC_DB_URL, value: {{ $url | quote }} }
             - { name: KC_DB_USERNAME, value: {{ .Values.keycloak.database.username | quote }} }
             - { name: KC_HEALTH_ENABLED, value: "true" }
+            # The copies find each other through the cluster's DNS. With the default, which keeps
+            # the list in the database, sign-in hangs for minutes when a server that holds both a
+            # copy and the primary database stops: the lost copy is only removed from the list once
+            # the database answers.
+            - { name: KC_CACHE_STACK, value: kubernetes }
+            - name: JAVA_OPTS_APPEND
+              value: -Djgroups.dns.query=keycloak-cluster.{{ .Release.Namespace }}.svc
             # TLS ends at the gateway. Browsers use KC_HOSTNAME; Muxon's services call
             # http://keycloak:8085 and still get tokens that carry the public issuer.
             - { name: KC_HTTP_ENABLED, value: "true" }
@@ -128,5 +135,20 @@ spec:
     app: keycloak
   ports:
     - { name: http, port: 8085, targetPort: http }
+---
+# How the copies find each other, also while they are still starting
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-cluster
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: keycloak
+  ports:
+    - { name: cluster, port: 7800, targetPort: cluster }
 {{- include "muxon-core.disruptionBudget" $service }}
 {{- end }}

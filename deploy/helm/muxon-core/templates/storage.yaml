@@ -1,4 +1,27 @@
 {{- if not .Values.storage.existingClaim }}
+{{- $nfs := .Values.storage.nfs -}}
+{{- if $nfs.server }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ .Release.Namespace }}-data
+  labels:
+    {{- include "muxon-core.labels" (dict "root" . "name" "muxon-data") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  capacity:
+    storage: {{ .Values.storage.size }}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    {{- toYaml $nfs.mountOptions | nindent 4 }}
+  nfs:
+    server: {{ $nfs.server | quote }}
+    path: {{ required "storage.nfs.path is required with storage.nfs.server" $nfs.path | quote }}
+---
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -9,9 +32,15 @@ metadata:
     # Uninstalling Muxon does not delete the uploaded images.
     helm.sh/resource-policy: keep
 spec:
+  {{- if $nfs.server }}
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: {{ .Release.Namespace }}-data
+  {{- else }}
   accessModes: [{{ .Values.storage.accessMode }}]
   {{- with .Values.storage.storageClass }}
   storageClassName: {{ . | quote }}
+  {{- end }}
   {{- end }}
   resources:
     requests:
