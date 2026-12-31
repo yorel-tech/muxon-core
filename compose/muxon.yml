@@ -135,6 +135,9 @@ services:
     # Lets requests end.
     stop_grace_period: 40s
     environment:
+      # Shown on the Servers page
+      MUXON_VERSION: ${MUXON_VERSION:-latest}
+      MUXON_SERVER: ${MUXON_PUBLIC_HOST:-}
       MUXON_SKIP_BOOTSTRAP: "1"
       # Bearer token a Prometheus server sends to read /metrics. Empty: nothing can read them.
       MUXON_METRICS_TOKEN: ${MUXON_METRICS_TOKEN:-}
@@ -166,6 +169,10 @@ services:
     stop_grace_period: 75s
     command:
       - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
+    environment:
+      # Shown on the Servers page
+      MUXON_VERSION: ${MUXON_VERSION:-latest}
+      MUXON_SERVER: ${MUXON_PUBLIC_HOST:-}
     secrets:
       - muxon-passphrase
     volumes:
@@ -189,6 +196,9 @@ services:
     command:
       - --spring.config.additional-location=file:/etc/muxon/console-proxy-application.yaml
     environment:
+      # Shown on the Servers page
+      MUXON_VERSION: ${MUXON_VERSION:-latest}
+      MUXON_SERVER: ${MUXON_PUBLIC_HOST:-}
       MUXON_CONSOLE_ALLOWEDORIGINS: ${MUXON_PUBLIC_URL}
     secrets:
       - muxon-passphrase

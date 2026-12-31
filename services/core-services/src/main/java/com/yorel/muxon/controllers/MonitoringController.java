@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.Alert;
 import com.yorel.muxon.api.model.AlertList;
 import com.yorel.muxon.api.model.AlertNotificationSettings;
 import com.yorel.muxon.api.model.AlertSeverityLevel;
+import com.yorel.muxon.api.model.SystemInstances;
 import com.yorel.muxon.api.model.VmMetricSample;
 import com.yorel.muxon.api.model.VmMetrics;
 import com.yorel.muxon.auth.Permission;
@@ -32,6 +33,7 @@ import com.yorel.muxon.services.alerts.AlertService;
 import com.yorel.muxon.services.alerts.AlertSettingsService;
 import com.yorel.muxon.services.alerts.AlertSeverity;
 import com.yorel.muxon.services.alerts.DeliveryException;
+import com.yorel.muxon.services.instances.PlatformInstancesService;
 import com.yorel.muxon.services.metrics.VmMetricsService;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -56,16 +58,25 @@ public class MonitoringController implements MonitoringApi {
   private final AlertSettingsService settings;
   private final AlertNotifier notifier;
   private final VmMetricsService vmMetrics;
+  private final PlatformInstancesService instances;
 
   public MonitoringController(
       AlertService alerts,
       AlertSettingsService settings,
       AlertNotifier notifier,
-      VmMetricsService vmMetrics) {
+      VmMetricsService vmMetrics,
+      PlatformInstancesService instances) {
     this.alerts = alerts;
     this.settings = settings;
     this.notifier = notifier;
     this.vmMetrics = vmMetrics;
+    this.instances = instances;
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.SYSTEM_SETTINGS)
+  public ResponseEntity<SystemInstances> getSystemInstances() {
+    return ResponseEntity.ok(SystemInstancesModels.toApi(instances.current()));
   }
 
   @Override

@@ -179,4 +179,10 @@ checksum/initial-config: {{ include (print .Template.BasePath "/initial-config.y
 {{- define "muxon-core.javaEnv" -}}
 - name: JAVA_TOOL_OPTIONS
   value: "-XX:MaxRAMPercentage=60"
+# Each copy reports its version and server. The Servers page shows them.
+- name: MUXON_VERSION
+  value: {{ .Values.image.tag | quote }}
+- name: MUXON_SERVER
+  valueFrom:
+    fieldRef: { fieldPath: spec.nodeName }
 {{- end }}

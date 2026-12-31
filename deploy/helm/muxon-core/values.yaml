@@ -125,6 +125,9 @@ database:
   # Empty: the bundled PostgreSQL.
   url: ""
   username: muxon
+  # PostgreSQL servers that should run, the primary included. Muxon raises an alert when one is missing.
+  # Muxon's database user needs the role pg_read_all_stats to see the state of the replicas.
+  copies: 1
 
 # Bundled PostgreSQL, one copy. Set it to false for an external database.
 postgres:

@@ -72,6 +72,30 @@ class ChartRenderingTest {
 
     assertEquals(6, count(chart, "\nkind: PodDisruptionBudget\n"));
     assertEquals(6, count(chart, "topologyKey: kubernetes.io/hostname"));
+    assertEquals(0, count(chart, "minDomains:"));
+  }
+
+  @Test
+  void copiesNeverShareAServerWhenTheNumberOfServersIsKnown() throws Exception {
+    String chart = render(HOST, "--set=spreadOverServers=3,web.replicas=2,gateway.replicas=3");
+
+    assertEquals(1, count(chart, "minDomains: 2\n"));
+    assertEquals(1, count(chart, "minDomains: 3\n"));
+  }
+
+  @Test
+  void theApiKnowsHowManyCopiesThereShouldBe() throws Exception {
+    String chart =
+        render(
+            HOST,
+            "--set=coreServices.replicas=2,orchestrator.replicas=3,database.copies=3",
+            "--set=image.tag=1.2.0");
+
+    assertTrue(
+        chart.contains("value: \"core-services=2,orchestrator=3,console-proxy=1,database=3\""));
+    // Every copy that reports says where it runs and what it is.
+    assertEquals(3, count(chart, "fieldRef: { fieldPath: spec.nodeName }"));
+    assertEquals(3, count(chart, "- name: MUXON_VERSION\n              value: \"1.2.0\"\n"));
   }
 
   @Test

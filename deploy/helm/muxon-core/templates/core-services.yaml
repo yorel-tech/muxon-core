@@ -40,6 +40,9 @@ spec:
               value: dns:///orchestrator:9090
             - name: MUXON_CONSOLE_PROXYWSBASEURL
               value: {{ printf "%s/ws/console" (include "muxon-core.publicUrl" . | replace "https://" "wss://") }}
+            # Copies that should run. If one is missing, Muxon raises an alert.
+            - name: MUXON_INSTANCES_EXPECTED
+              value: {{ printf "core-services=%v,orchestrator=%v,console-proxy=%v,database=%v" .Values.coreServices.replicas .Values.orchestrator.replicas .Values.consoleProxy.replicas .Values.database.copies | quote }}
             # Bearer token that a Prometheus server sends to read /metrics. Without it, nothing can.
             - name: MUXON_METRICS_TOKEN
               valueFrom:
