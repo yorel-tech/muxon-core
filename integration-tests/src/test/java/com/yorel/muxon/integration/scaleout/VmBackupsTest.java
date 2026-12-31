@@ -238,7 +238,12 @@ class VmBackupsTest extends StorageIntegrationTestBase {
         new VmBackupService.Source(UUID.randomUUID(), datacenter.providerId, "x:y", contents(8));
     assertThrows(QuotaExceededException.class, () -> restoreAsNew(large, "large", false));
     assertThrows(QuotaExceededException.class, () -> restoreOver(large, null));
-    assertEquals(0, count("SELECT count(*) FROM vms WHERE name = ?", "large"));
+    assertEquals(
+        0,
+        count(
+            "SELECT count(*) FROM vms WHERE name = ? AND tenant_datacenter_grant_id = ?",
+            "large",
+            datacenter.grantId));
   }
 
   @Test
@@ -330,8 +335,8 @@ class VmBackupsTest extends StorageIntegrationTestBase {
         worker()::log);
   }
 
-  private int count(String sql, Object argument) {
-    return db.queryForObject(sql, Integer.class, argument);
+  private int count(String sql, Object... arguments) {
+    return db.queryForObject(sql, Integer.class, arguments);
   }
 
   private JsonNode event(String type) {
