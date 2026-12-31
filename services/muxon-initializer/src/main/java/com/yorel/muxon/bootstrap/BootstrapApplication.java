@@ -177,7 +177,8 @@ public class BootstrapApplication implements CommandLineRunner {
 
   private static void printUsageAndExit() {
     System.out.println(
-        "Usage: java -jar muxon-initializer.jar --initial-config <path> --output-folder <path> --muxon-passphrase <path> --muxon-oidc-secret <path> --muxon-db-password <path> [--wait-seconds <n>] [--config-only]");
+        "Usage: java -jar muxon-initializer.jar --initial-config <path> --output-folder <path> --muxon-passphrase <path> --muxon-oidc-secret <path>"
+            + " --muxon-db-password <path> [--wait-seconds <n>] [--config-only]");
     System.out.println(
         "--config-only waits until another run has migrated the database, and then only writes the configuration files. It does not need --muxon-oidc-secret.");
     System.exit(1);
