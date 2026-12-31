@@ -4,6 +4,9 @@ httpsPort: 443
 
 # Kernel settings of the pods, name to value. See values-three-servers.yaml in muxon-enterprise.
 podSysctls: {}
+# Number of servers. If set, two copies of a service never share a server, so that a server that comes
+# back gets its copies back. 0: copies share a server when there are not enough servers.
+spreadOverServers: 0
 
 # Every Muxon image is <prefix>/<name>:<tag>.
 image:

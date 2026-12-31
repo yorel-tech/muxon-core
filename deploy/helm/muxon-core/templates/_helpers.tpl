@@ -84,6 +84,10 @@ lost does not count, so its copies start on the others after a minute.
 {{- define "muxon-core.placement" -}}
 topologySpreadConstraints:
   - maxSkew: 1
+    {{- with .root.Values.spreadOverServers }}
+    # A copy that finds no server without another one waits until there is one.
+    minDomains: {{ min . $.replicas }}
+    {{- end }}
     topologyKey: kubernetes.io/hostname
     whenUnsatisfiable: DoNotSchedule
     nodeTaintsPolicy: Honor
