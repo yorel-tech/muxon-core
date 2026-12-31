@@ -20,7 +20,11 @@ import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.TaskRouter;
+import jakarta.annotation.PostConstruct;
+import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,24 +45,45 @@ public class UnifiedTaskPoller {
 
   private static final Logger log = LoggerFactory.getLogger(UnifiedTaskPoller.class);
 
+  /** VM commands are polled apart from these, as slots become free. */
+  private static final List<EntityType> OTHER_TYPES =
+      List.of(
+          EntityType.PROVIDER,
+          EntityType.CONTENT_LIBRARY,
+          EntityType.SUBNET,
+          EntityType.VPC,
+          EntityType.PLUGIN_RESOURCE);
+
+  /** By then every living worker has renewed its claims after an outage of the database. */
+  private static final Duration CONTACT_BEFORE_RELEASE = Duration.ofSeconds(60);
+
+  private final DatabaseContact contact =
+      new DatabaseContact(Duration.ofSeconds(40), System::nanoTime);
+
   @Value("${muxon.worker.poll-batch-size:10}")
   private int pollBatchSize;
-
-  @Value("${muxon.worker.stall-threshold-minutes:10}")
-  private int stallThresholdMinutes;
 
   @Autowired private CommandQueue commandQueue;
   @Autowired private TaskRouter taskRouter;
   @Autowired private ClaimedCommands claimedCommands;
   @Autowired private VmCommandSlots vmCommands;
 
+  /** Commands of a type that nobody polls would wait for ever without a word. */
+  @PostConstruct
+  void requireAllTypesPolled() {
+    Set<EntityType> missing = new HashSet<>(taskRouter.routableTypes());
+    missing.remove(EntityType.VM);
+    OTHER_TYPES.forEach(missing::remove);
+    if (!missing.isEmpty()) {
+      throw new IllegalStateException("No poller picks up commands for " + missing);
+    }
+  }
+
   @Scheduled(fixedDelayString = "${muxon.worker.poll-delay-ms:5000}")
   public void pollAllQueues() {
     try {
       fillVmSlots();
-      for (EntityType type :
-          List.of(
-              EntityType.PROVIDER, EntityType.CONTENT_LIBRARY, EntityType.SUBNET, EntityType.VPC)) {
+      for (EntityType type : OTHER_TYPES) {
         List<CommandMessage> commands = commandQueue.pollCommands(type, pollBatchSize);
         if (commands.isEmpty()) {
           continue;
@@ -66,12 +91,12 @@ public class UnifiedTaskPoller {
         if (log.isDebugEnabled()) {
           log.debug("Worker claimed {} {} command(s)", commands.size(), type);
         }
-        commands.forEach(cmd -> claimedCommands.add(cmd.id()));
+        commands.forEach(claimedCommands::add);
         for (CommandMessage cmd : commands) {
           if (ProviderQueueCommands.isContentCopyCommand(cmd.queueType())) {
-            claimedCommands.runUpload(cmd.id(), () -> taskRouter.route(cmd));
+            claimedCommands.runUpload(cmd, () -> taskRouter.route(cmd));
           } else {
-            claimedCommands.run(cmd.id(), () -> taskRouter.route(cmd));
+            claimedCommands.run(cmd, () -> taskRouter.route(cmd));
           }
         }
       }
@@ -91,10 +116,10 @@ public class UnifiedTaskPoller {
         return;
       }
       for (CommandMessage cmd : commandQueue.pollCommands(EntityType.VM, free)) {
-        claimedCommands.add(cmd.id());
+        claimedCommands.add(cmd);
         vmCommands.run(
             cmd.entityId(),
-            () -> claimedCommands.run(cmd.id(), () -> taskRouter.route(cmd)),
+            () -> claimedCommands.run(cmd, () -> taskRouter.route(cmd)),
             this::fillVmSlots);
       }
     } catch (Exception e) {
@@ -102,15 +127,19 @@ public class UnifiedTaskPoller {
     }
   }
 
-  @Scheduled(fixedDelay = 60000)
-  public void resetStalledEntries() {
+  /** Takes over the work of workers that died: their claims are no longer renewed. */
+  @Scheduled(fixedDelay = 10000)
+  public void releaseExpiredClaims() {
     try {
-      int reset = commandQueue.resetStalledEntries(stallThresholdMinutes);
-      if (reset > 0) {
-        log.info("Reset {} stalled command queue entries for retry", reset);
+      int expired = commandQueue.countExpiredClaims();
+      contact.reached();
+      if (expired > 0 && contact.hasLasted(CONTACT_BEFORE_RELEASE)) {
+        log.info(
+            "Released {} queue entries whose worker is gone", commandQueue.releaseExpiredClaims());
       }
     } catch (Exception e) {
-      log.error("Error resetting stalled entries", e);
+      contact.lost();
+      log.error("Error releasing expired claims: {}", e.getMessage());
     }
   }
 }

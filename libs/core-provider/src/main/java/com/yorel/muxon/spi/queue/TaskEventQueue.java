@@ -42,18 +42,41 @@ public interface TaskEventQueue {
   void publishTaskEvent(UUID taskId, String eventType, Map<String, Object> payload);
 
   /**
-   * Poll for pending task events. Implementation must claim entries (mark PROCESSING) so the same
-   * event is not double-processed.
+   * Poll for pending task events. An event is claimed for one caller, and only after the earlier
+   * events of the same job have been handled.
    *
    * @param limit maximum number of events to return
    */
   List<TaskEventMessage> pollTaskEvents(int limit);
 
-  /** Mark a task event as successfully processed. */
-  void markProcessed(UUID eventId);
+  /**
+   * Marks an event as processed. Joins the caller's transaction, so that it is stored together with
+   * what the event changed.
+   *
+   * @throws ClaimLostException when another copy has taken the event over
+   */
+  default void markProcessed(TaskEventMessage event) {
+    markProcessed(event.id());
+  }
 
-  /** Mark a task event as failed with an error description. */
-  void markFailed(UUID eventId, String error);
+  /**
+   * Marks an event as failed with an error description.
+   *
+   * @throws ClaimLostException when another copy has taken the event over
+   */
+  default void markFailed(TaskEventMessage event, String error) {
+    markFailed(event.id(), error);
+  }
+
+  /** For queues whose claims do not expire. */
+  default void markProcessed(UUID eventId) {
+    throw new UnsupportedOperationException("This queue needs the claimed event");
+  }
+
+  /** For queues whose claims do not expire. */
+  default void markFailed(UUID eventId, String error) {
+    throw new UnsupportedOperationException("This queue needs the claimed event");
+  }
 
   /** Well-known task event type constants. */
   interface TaskEventTypes {

@@ -56,6 +56,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 
 /** Any failure while a VM is created is reported, so the VM does not stay in PENDING. */
@@ -75,6 +76,7 @@ class VmCreateFailureTest {
   @Mock ProviderContext context;
   @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1);
   @Spy ObjectMapper objectMapper = new ObjectMapper();
+  @Spy TransactionOperations transactions = TransactionOperations.withoutTransaction();
   @InjectMocks VmTaskExecutor executor;
   @TempDir Path seeds;
 
@@ -137,6 +139,6 @@ class VmCreateFailureTest {
             any(),
             payload.capture());
     assertEquals("CREATION_FAILED", payload.getValue().get("error_code"));
-    verify(commandQueue).markFailed(eq(command.id()), contains(message));
+    verify(commandQueue).markFailed(eq(command), contains(message));
   }
 }

@@ -45,9 +45,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.transaction.support.TransactionOperations;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -60,6 +62,7 @@ class VmDeleteNeverBuiltTest {
   @Mock JobRepository jobRepository;
   @Mock TenantAwareVmProviderRegistry providerRegistry;
   @Mock VmProvider provider;
+  @Spy TransactionOperations transactions = TransactionOperations.withoutTransaction();
   @InjectMocks VmTaskExecutor executor;
 
   private final UUID vmId = UUID.randomUUID();
@@ -96,7 +99,7 @@ class VmDeleteNeverBuiltTest {
     executor.processVmDeleteCommand(command);
 
     verifyEvent(EntityEventTypes.VM_DELETED);
-    verify(commandQueue, never()).markFailed(any(), any());
+    verify(commandQueue, never()).markFailed(any(CommandMessage.class), any());
   }
 
   @Test
@@ -115,7 +118,7 @@ class VmDeleteNeverBuiltTest {
     executor.processVmDeleteCommand(command);
 
     verifyEvent(EntityEventTypes.VM_DELETION_FAILED);
-    verify(commandQueue).markFailed(any(), eq("VM not found"));
+    verify(commandQueue).markFailed(any(CommandMessage.class), eq("VM not found"));
   }
 
   @Test

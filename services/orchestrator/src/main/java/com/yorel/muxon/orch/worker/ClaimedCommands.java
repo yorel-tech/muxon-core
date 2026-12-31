@@ -15,9 +15,13 @@
  */
 package com.yorel.muxon.orch.worker;
 
+import com.yorel.muxon.db.queue.Interruptions;
+import com.yorel.muxon.spi.queue.CommandCheckpoint;
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
+import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import jakarta.annotation.PreDestroy;
-import java.util.Set;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -39,10 +43,12 @@ import org.springframework.stereotype.Component;
 public class ClaimedCommands {
 
   private static final Logger log = LoggerFactory.getLogger(ClaimedCommands.class);
-  private static final long RENEW_SECONDS = 60;
+
+  /** Several renewals fit into the claim timeout, so that one that fails does no harm. */
+  private static final long RENEW_SECONDS = 20;
 
   private final CommandQueue commandQueue;
-  private final Set<UUID> claimed = ConcurrentHashMap.newKeySet();
+  private final Map<UUID, CommandMessage> claimed = new ConcurrentHashMap<>();
   private final ExecutorService uploads =
       Executors.newSingleThreadExecutor(r -> daemon(r, "library-upload"));
   private final ScheduledExecutorService renewals =
@@ -54,30 +60,54 @@ public class ClaimedCommands {
   }
 
   /** Records a command as in progress. {@link #run} or {@link #runUpload} must follow. */
-  void add(UUID commandId) {
-    claimed.add(commandId);
+  void add(CommandMessage command) {
+    claimed.put(command.id(), command);
   }
 
-  void run(UUID commandId, Runnable work) {
+  /**
+   * Carries out a command. One that fails without having been ended is ended here. One that was
+   * interrupted keeps its claim, which is no longer renewed, until another attempt takes it over.
+   */
+  void run(CommandMessage command, Runnable work) {
     try {
-      work.run();
+      new Checkpoint(command)
+          .during(
+              () -> {
+                work.run();
+                return null;
+              });
     } catch (Exception e) {
-      log.error("Task execution failed for command {}: {}", commandId, e.getMessage(), e);
+      fail(command, e);
     } finally {
-      claimed.remove(commandId);
+      claimed.remove(command.id());
     }
   }
 
-  void runUpload(UUID commandId, Runnable work) {
-    uploads.execute(() -> run(commandId, work));
+  private void fail(CommandMessage command, Exception failure) {
+    try {
+      Interruptions.rethrow(failure);
+      log.error("Command {} failed: {}", command.id(), failure.getMessage(), failure);
+      commandQueue.markFailed(command, failure.getMessage());
+    } catch (CommandInterruptedException e) {
+      log.warn("Command {} is left for another attempt: {}", command.id(), e.getMessage());
+    } catch (Exception e) {
+      log.error("Could not record that command {} failed: {}", command.id(), e.getMessage(), e);
+    }
+  }
+
+  void runUpload(CommandMessage command, Runnable work) {
+    uploads.execute(() -> run(command, work));
   }
 
   void renew() {
-    for (UUID commandId : claimed) {
+    for (CommandMessage command : claimed.values()) {
       try {
-        commandQueue.renewClaim(commandId);
+        if (!commandQueue.renewClaim(command) && claimed.remove(command.id()) != null) {
+          // It may also have ended a moment ago, so this is not necessarily a problem.
+          log.debug("Command {} is no longer claimed by this worker", command.id());
+        }
       } catch (Exception e) {
-        log.warn("Failed to renew the claim on command {}: {}", commandId, e.getMessage());
+        log.warn("Failed to renew the claim on command {}: {}", command.id(), e.getMessage());
       }
     }
   }
@@ -96,5 +126,33 @@ public class ClaimedCommands {
     Thread thread = new Thread(work, name);
     thread.setDaemon(true);
     return thread;
+  }
+
+  private final class Checkpoint implements CommandCheckpoint {
+
+    private final CommandMessage command;
+    private volatile Map<String, Object> state;
+
+    private Checkpoint(CommandMessage command) {
+      this.command = command;
+      this.state = command.checkpoint();
+    }
+
+    @Override
+    public Map<String, Object> state() {
+      return state;
+    }
+
+    @Override
+    public void save(Map<String, Object> newState) {
+      try {
+        commandQueue.saveCheckpoint(command, newState);
+      } catch (CommandInterruptedException e) {
+        throw e;
+      } catch (RuntimeException e) {
+        throw new CommandInterruptedException("The progress could not be stored", e);
+      }
+      state = Map.copyOf(newState);
+    }
   }
 }

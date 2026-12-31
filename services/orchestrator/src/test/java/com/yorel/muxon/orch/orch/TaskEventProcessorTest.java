@@ -161,7 +161,7 @@ class TaskEventProcessorTest {
   }
 
   private void process(TaskEventMessage... events) {
-    when(queue.pollTaskEvents(anyInt())).thenReturn(List.of(events));
+    when(queue.pollTaskEvents(anyInt())).thenReturn(List.of(events), List.of());
     processor.processTaskEvents();
   }
 

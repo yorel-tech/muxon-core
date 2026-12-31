@@ -22,12 +22,12 @@ import com.yorel.muxon.db.model.QueueEntryEntity;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,9 +41,11 @@ public class DbEntityEventQueue implements EntityEventQueue {
   private static final String TASK_ID_KEY = "_taskId";
 
   private final QueueEntryRepository repository;
+  private final QueueClaims claims;
 
-  public DbEntityEventQueue(QueueEntryRepository repository) {
+  public DbEntityEventQueue(QueueEntryRepository repository, Duration claimTimeout) {
     this.repository = repository;
+    this.claims = new QueueClaims(repository, claimTimeout);
   }
 
   @Override
@@ -59,6 +61,7 @@ public class DbEntityEventQueue implements EntityEventQueue {
     entry.setQueueCategory(QueueCategory.ENTITY_EVENT);
     entry.setEntityType(com.yorel.muxon.api.enums.EntityType.valueOf(entityType.name()));
     entry.setEntityId(entityId);
+    entry.setOrderingKey(QueueEntryMapper.entityKey(entityType, entityId));
     entry.setStatus(QueueStatus.PENDING);
 
     Map<String, Object> enriched = new HashMap<>(payload != null ? payload : Map.of());
@@ -77,31 +80,19 @@ public class DbEntityEventQueue implements EntityEventQueue {
   @Override
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<EntityEventMessage> pollEntityEvents(int limit) {
-    List<QueueEntryEntity> entries =
-        repository.findPendingByCategoryForUpdate(
-            QueueCategory.ENTITY_EVENT, PageRequest.of(0, limit));
-    Instant now = Instant.now();
-    for (QueueEntryEntity e : entries) {
-      e.setStatus(QueueStatus.PROCESSING);
-      e.setProcessedAt(now);
-      e.setUpdatedAt(now);
-    }
-    if (!entries.isEmpty()) {
-      repository.saveAll(entries);
-    }
-    return entries.stream().map(this::toMessage).toList();
+    return claims.events(QueueCategory.ENTITY_EVENT, limit).stream().map(this::toMessage).toList();
   }
 
   @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markProcessed(UUID eventId) {
-    repository.markCompleted(eventId, Instant.now());
+  @Transactional
+  public void markProcessed(EntityEventMessage event) {
+    claims.end(event.id(), event.claimId(), QueueStatus.COMPLETED, null);
   }
 
   @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markFailed(UUID eventId, String error) {
-    repository.markFailed(eventId, error, Instant.now());
+  @Transactional
+  public void markFailed(EntityEventMessage event, String error) {
+    claims.end(event.id(), event.claimId(), QueueStatus.FAILED, error);
   }
 
   private EntityEventMessage toMessage(QueueEntryEntity e) {
@@ -124,6 +115,7 @@ public class DbEntityEventQueue implements EntityEventQueue {
         .payload(payload)
         .source(e.getSource())
         .createdAt(e.getCreatedAt())
+        .claimId(e.getClaimId())
         .build();
   }
 }

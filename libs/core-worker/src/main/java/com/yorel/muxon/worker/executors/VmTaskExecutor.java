@@ -35,6 +35,7 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VmSnapshotEntity;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
@@ -77,6 +78,7 @@ import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupApplier;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator.Policy;
 import com.yorel.muxon.providers.proxmox.ProxmoxSecurityGroupTranslator.RuleIntent;
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
@@ -101,6 +103,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import org.slf4j.Logger;
@@ -111,6 +114,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -131,6 +135,9 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <p>All VM entity state changes are communicated through {@link EntityEventQueue}. Task lifecycle
  * (started / completed / failed) is communicated through {@link TaskEventQueue}.
+ *
+ * <p>The events about a VM are held back until the command ends and are stored together with its
+ * end, under the claim of this worker.
  */
 @Service
 public class VmTaskExecutor {
@@ -138,6 +145,7 @@ public class VmTaskExecutor {
   private static final Logger log = LoggerFactory.getLogger(VmTaskExecutor.class);
 
   @Autowired private CommandQueue commandQueue;
+  @Autowired private TransactionOperations transactions;
   @Autowired private TaskEventQueue taskEventQueue;
   @Autowired private EntityEventQueue entityEventQueue;
 
@@ -178,6 +186,11 @@ public class VmTaskExecutor {
 
   @Value("${muxon.customization.content-storage-path:/var/lib/muxon/content}")
   private String contentStoragePath;
+
+  private record VmEvent(String type, UUID vmId, Map<String, Object> payload) {}
+
+  /** What there is to report about each running command, by command ID. */
+  private final Map<UUID, List<VmEvent>> unreported = new ConcurrentHashMap<>();
 
   private final SeedIsoBuilder seedIsoBuilder = new SeedIsoBuilder();
   private final ScheduledExecutorService customizationScheduler =
@@ -229,8 +242,11 @@ public class VmTaskExecutor {
         }
       }
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       log.error("Error executing task {} ({}): {}", entry.id(), queueType, e.getMessage(), e);
       failTask(entry, e.getMessage());
+    } finally {
+      unreported.remove(entry.id());
     }
   }
 
@@ -314,6 +330,7 @@ public class VmTaskExecutor {
         }
       }
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       log.error("Content resolution failed for VM {}: {}", vmId, e.getMessage());
       publishEntityEvent(
           EntityEventTypes.VM_CREATION_FAILED,
@@ -359,6 +376,7 @@ public class VmTaskExecutor {
         log.info("Seed ISO built for VM {}: {}", vmId, seedPath);
       }
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       log.error("Customization seed build failed for VM {}: {}", vmId, e.getMessage(), e);
       publishEntityEvent(
           EntityEventTypes.VM_CREATION_FAILED,
@@ -436,6 +454,7 @@ public class VmTaskExecutor {
               createContext.getMetadata().get("providerId") + "/" + selectedNode(createContext),
               () -> provider.createVm(createRequest).join());
     } catch (RuntimeException e) {
+      Interruptions.rethrow(e);
       log.error("Creating VM {} failed: {}", vmId, e.getMessage(), e);
       if (customizationSeed != null) {
         deleteLocalSeed(Path.of(customizationSeed.isoPath()));
@@ -482,6 +501,8 @@ public class VmTaskExecutor {
       }
       publishEntityEvent(EntityEventTypes.VM_CREATED, vmId, entry.id(), payload);
 
+      completeTask(entry);
+
       // Launch async customization monitor if a seed was built
       if (customizationSeed != null && result.externalVmId() != null) {
         String expectedHostname =
@@ -506,8 +527,6 @@ public class VmTaskExecutor {
         }
         monitor.start();
       }
-
-      completeTask(entry);
     } else {
       String errorMsg =
           result.message() != null
@@ -839,6 +858,7 @@ public class VmTaskExecutor {
           failure = result.message() != null ? result.message() : "VM deletion failed";
         }
       } catch (RuntimeException e) {
+        Interruptions.rethrow(e);
         failure = e.getMessage() != null ? e.getMessage() : "VM deletion failed";
       }
     }
@@ -1030,6 +1050,7 @@ public class VmTaskExecutor {
     try {
       error = changeDevice(vm, kind, action, Integer.parseInt(String.valueOf(slot)));
     } catch (RuntimeException e) {
+      Interruptions.rethrow(e);
       log.warn("VM {} {} {} failed: {}", vmId, action, kind, e.getMessage(), e);
       error = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
     }
@@ -1266,6 +1287,7 @@ public class VmTaskExecutor {
         result = provider.resizeVm(resizeRequest(entry, vm)).join();
       }
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       log.error("Resize of VM {} failed: {}", vmId, e.getMessage(), e);
       result = VmResizeResult.failure(String.valueOf(e.getMessage()));
     }
@@ -1330,6 +1352,7 @@ public class VmTaskExecutor {
     try {
       result = runSnapshotAction(entry, action, snapshotId);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       log.error("Snapshot {} of VM {} failed: {}", action, vmId, e.getMessage(), e);
       result = VmOperationResult.failure(String.valueOf(e.getMessage()));
     }
@@ -1494,7 +1517,7 @@ public class VmTaskExecutor {
           info.upstreamWebSocketAuthorization());
     }
 
-    commandQueue.completeWithPayload(entry.id(), result);
+    commandQueue.completeWithPayload(entry, result);
     log.info(
         "VM console resolve succeeded: commandId={}, vmId={}, consoleType={}, host={}, port={}, tls={}",
         entry.id(),
@@ -1509,27 +1532,54 @@ public class VmTaskExecutor {
   // ── Task lifecycle helpers ─────────────────────────────────────────────────
 
   private void publishTaskStarted(CommandMessage entry) {
-    try {
-      taskEventQueue.publishTaskEvent(
-          entry.id(), TaskEventTypes.STARTED, buildTaskPayload(entry, Map.of()));
-    } catch (Exception e) {
-      log.warn("Failed to publish task.started for {}: {}", entry.id(), e.getMessage());
-    }
+    transactions.executeWithoutResult(
+        tx -> {
+          commandQueue.requireClaim(entry);
+          taskEventQueue.publishTaskEvent(
+              entry.id(), TaskEventTypes.STARTED, buildTaskPayload(entry, Map.of()));
+        });
   }
 
   private void completeTask(CommandMessage entry) {
-    commandQueue.markCompleted(entry.id());
-    taskEventQueue.publishTaskEvent(
-        entry.id(), TaskEventTypes.COMPLETED, buildTaskPayload(entry, Map.of()));
+    settle(
+        entry,
+        () -> commandQueue.markCompleted(entry),
+        TaskEventTypes.COMPLETED,
+        buildTaskPayload(entry, Map.of()));
   }
 
   private void failTask(CommandMessage entry, String errorMessage) {
-    commandQueue.markFailed(entry.id(), errorMessage);
-    taskEventQueue.publishTaskEvent(
-        entry.id(),
+    settle(
+        entry,
+        () -> commandQueue.markFailed(entry, errorMessage),
         TaskEventTypes.FAILED,
         buildTaskPayload(
             entry, Map.of("errorMessage", errorMessage != null ? errorMessage : "unknown")));
+  }
+
+  /**
+   * Ends the command and stores everything there is to report about it, or nothing. When that is
+   * not possible the command is left for the next attempt: failing it would hide what was done.
+   */
+  private void settle(
+      CommandMessage entry, Runnable end, String taskEvent, Map<String, Object> taskPayload) {
+    List<VmEvent> events = unreported.getOrDefault(entry.id(), List.of());
+    try {
+      transactions.executeWithoutResult(
+          tx -> {
+            end.run();
+            for (VmEvent event : events) {
+              entityEventQueue.publishEntityEvent(
+                  EntityType.VM, event.vmId(), event.type(), entry.id(), event.payload());
+            }
+            taskEventQueue.publishTaskEvent(entry.id(), taskEvent, taskPayload);
+          });
+    } catch (CommandInterruptedException e) {
+      throw e;
+    } catch (RuntimeException e) {
+      throw new CommandInterruptedException("The result could not be stored", e);
+    }
+    unreported.remove(entry.id());
   }
 
   private void resolveScripts(VmCustomizationSpec spec) throws Exception {
@@ -1590,14 +1640,12 @@ public class VmTaskExecutor {
     return fetcher.fetchScripts(refs);
   }
 
+  /** Holds the event back until the command ends, see {@link #settle}. */
   private void publishEntityEvent(
       String eventType, UUID entityId, UUID taskId, Map<String, Object> payload) {
-    try {
-      entityEventQueue.publishEntityEvent(EntityType.VM, entityId, eventType, taskId, payload);
-    } catch (Exception e) {
-      log.error(
-          "Failed to publish entity event {} for VM {}: {}", eventType, entityId, e.getMessage());
-    }
+    unreported
+        .computeIfAbsent(taskId, id -> new ArrayList<>())
+        .add(new VmEvent(eventType, entityId, payload));
   }
 
   private Map<String, Object> buildTaskPayload(CommandMessage entry, Map<String, Object> extra) {

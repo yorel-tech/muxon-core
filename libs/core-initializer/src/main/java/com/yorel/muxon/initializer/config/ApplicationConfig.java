@@ -882,8 +882,8 @@ public class ApplicationConfig {
       @JsonProperty("poll-batch-size")
       private Integer pollBatchSize;
 
-      @JsonProperty("stall-threshold-minutes")
-      private Integer stallThresholdMinutes;
+      @JsonProperty("claim-timeout-seconds")
+      private Integer claimTimeoutSeconds;
 
       public Integer getPollDelayMs() {
         return pollDelayMs;
@@ -901,12 +901,12 @@ public class ApplicationConfig {
         this.pollBatchSize = pollBatchSize;
       }
 
-      public Integer getStallThresholdMinutes() {
-        return stallThresholdMinutes;
+      public Integer getClaimTimeoutSeconds() {
+        return claimTimeoutSeconds;
       }
 
-      public void setStallThresholdMinutes(Integer stallThresholdMinutes) {
-        this.stallThresholdMinutes = stallThresholdMinutes;
+      public void setClaimTimeoutSeconds(Integer claimTimeoutSeconds) {
+        this.claimTimeoutSeconds = claimTimeoutSeconds;
       }
     }
 

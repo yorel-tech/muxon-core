@@ -23,6 +23,9 @@ import java.util.UUID;
 /**
  * Transport-agnostic DTO for a command enqueued for async processing. Maps to/from queue storage
  * (e.g. QueueEntry for DB, or message payload for Kafka).
+ *
+ * @param claimId the claim under which a worker received the command; null before that
+ * @param checkpoint what earlier attempts at the command saved, see {@link CommandCheckpoint}
  */
 public record CommandMessage(
     UUID id,
@@ -37,7 +40,9 @@ public record CommandMessage(
     String actorService,
     Instant createdAt,
     String requestId,
-    String correlationId) {
+    String correlationId,
+    UUID claimId,
+    Map<String, Object> checkpoint) {
   public static Builder builder() {
     return new Builder();
   }
@@ -56,6 +61,8 @@ public record CommandMessage(
     private Instant createdAt;
     private String requestId;
     private String correlationId;
+    private UUID claimId;
+    private Map<String, Object> checkpoint;
 
     public Builder id(UUID id) {
       this.id = id;
@@ -122,6 +129,16 @@ public record CommandMessage(
       return this;
     }
 
+    public Builder claimId(UUID claimId) {
+      this.claimId = claimId;
+      return this;
+    }
+
+    public Builder checkpoint(Map<String, Object> checkpoint) {
+      this.checkpoint = checkpoint;
+      return this;
+    }
+
     public CommandMessage build() {
       return new CommandMessage(
           id,
@@ -136,7 +153,9 @@ public record CommandMessage(
           actorService,
           createdAt != null ? createdAt : Instant.now(),
           requestId,
-          correlationId);
+          correlationId,
+          claimId,
+          checkpoint != null ? Map.copyOf(checkpoint) : Map.of());
     }
   }
 }

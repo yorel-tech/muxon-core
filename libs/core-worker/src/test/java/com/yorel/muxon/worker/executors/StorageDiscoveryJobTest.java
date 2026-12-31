@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 class StorageDiscoveryJobTest {
 
@@ -72,6 +73,9 @@ class StorageDiscoveryJobTest {
 
     JobEventPublisher publisher = new JobEventPublisher();
     ReflectionTestUtils.setField(publisher, "taskEventQueue", taskEvents);
+    ReflectionTestUtils.setField(publisher, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        publisher, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "jobEvents", publisher);
     ReflectionTestUtils.setField(executor, "commandQueue", commands);
     ReflectionTestUtils.setField(executor, "providerRepository", providers);
@@ -94,7 +98,7 @@ class StorageDiscoveryJobTest {
                 jobId.toString(),
                 PayloadKeys.RESULT,
                 "{\"discoveredCount\":0,\"providerId\":\"" + providerId + "\"}"));
-    verify(commands).markCompleted(commandId);
+    verify(commands).markCompleted(any(CommandMessage.class));
   }
 
   @Test
@@ -105,7 +109,7 @@ class StorageDiscoveryJobTest {
 
     verify(taskEvents).publishTaskEvent(eq(commandId), eq(TaskEventTypes.FAILED), any());
     verify(taskEvents, never()).publishTaskEvent(any(), eq(TaskEventTypes.COMPLETED), any());
-    verify(commands).markFailed(commandId, "cannot save");
+    verify(commands).markFailed(any(CommandMessage.class), eq("cannot save"));
   }
 
   private CommandMessage command() {

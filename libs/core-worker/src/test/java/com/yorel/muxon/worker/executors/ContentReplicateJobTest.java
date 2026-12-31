@@ -64,6 +64,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 class ContentReplicateJobTest {
 
@@ -108,8 +109,13 @@ class ContentReplicateJobTest {
 
     JobEventPublisher publisher = new JobEventPublisher();
     ReflectionTestUtils.setField(publisher, "taskEventQueue", taskEvents);
+    ReflectionTestUtils.setField(publisher, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        publisher, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "jobEvents", publisher);
     ReflectionTestUtils.setField(executor, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        executor, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "entityEventQueue", entityEvents);
     ReflectionTestUtils.setField(executor, "jobRepository", jobs);
     ReflectionTestUtils.setField(executor, "providerRepository", providers);
@@ -148,7 +154,7 @@ class ContentReplicateJobTest {
             commandId,
             Map.of("progressPercent", 50));
     verify(jobs, never()).save(any());
-    verify(commands).markCompleted(commandId);
+    verify(commands).markCompleted(any(CommandMessage.class));
   }
 
   @Test
@@ -185,7 +191,7 @@ class ContentReplicateJobTest {
                 jobId.toString(),
                 PayloadKeys.ERROR_MESSAGE,
                 "storage is full"));
-    verify(commands).markFailed(commandId, "storage is full");
+    verify(commands).markFailed(any(CommandMessage.class), eq("storage is full"));
     verify(jobs, never()).save(any());
   }
 
@@ -226,7 +232,7 @@ class ContentReplicateJobTest {
             eq(EntityEventTypes.CL_DISTRIBUTION_FAILED),
             eq(commandId),
             any());
-    verify(commands).markFailed(eq(commandId), anyString());
+    verify(commands).markFailed(any(CommandMessage.class), anyString());
   }
 
   private ContentItemEntity iso(String name) throws IOException {

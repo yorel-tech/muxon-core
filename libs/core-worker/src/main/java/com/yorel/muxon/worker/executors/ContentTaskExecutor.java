@@ -23,6 +23,7 @@ import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.ContentItemDistributionRepository;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
@@ -53,6 +54,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Executes content-library scoped commands claimed from {@link CommandQueue}.
@@ -74,6 +76,7 @@ public class ContentTaskExecutor {
   @Autowired private JobRepository jobRepository;
   @Autowired private NodeRepository nodeRepository;
   @Autowired private JobEventPublisher jobEvents;
+  @Autowired private TransactionOperations transactions;
 
   /**
    * Not transactional: an upload can take hours, and its progress must be visible while it runs.
@@ -92,7 +95,7 @@ public class ContentTaskExecutor {
     // This executor only knows content-library related queue types.
     logger.warn(
         "Unknown content queue type {}; marking completed. commandId={}", queueType, entry.id());
-    commandQueue.markCompleted(entry.id());
+    commandQueue.markCompleted(entry);
   }
 
   private void processContentDatacenterReplicate(CommandMessage entry) {
@@ -135,17 +138,15 @@ public class ContentTaskExecutor {
         || storagePoolIdsRaw.isBlank()) {
       String msg =
           "Content datacenter replicate missing required metadata (jobId, libraryId, datacenterId, distributionId, artifactRoot, storagePoolIds)";
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
     ProviderEntity entity = providerRepository.findById(providerId).orElse(null);
     if (entity == null) {
       String msg = "Provider not found: " + providerId;
-      jobEvents.failed(entry.id(), jobId, msg);
-      publishDistributionFailed(distributionId, entry.id(), msg, 0);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(
+          entry, jobId, msg, () -> publishDistributionFailed(distributionId, entry.id(), msg, 0));
       return;
     }
     if (!ProviderType.PROXMOX.equals(entity.getType())) {
@@ -153,19 +154,18 @@ public class ContentTaskExecutor {
           "Content datacenter replicate is only supported for Proxmox providers (got "
               + entity.getType()
               + ")";
-      jobEvents.failed(entry.id(), jobId, msg);
-      publishDistributionFailed(distributionId, entry.id(), msg, 0);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(
+          entry, jobId, msg, () -> publishDistributionFailed(distributionId, entry.id(), msg, 0));
       return;
     }
 
     if (isCancelled(jobId)) {
-      cancelReplicate(entry.id(), jobId, distributionId);
+      cancelReplicate(entry, jobId, distributionId);
       return;
     }
 
-    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry.id(), jobId)) {
-      jobEvents.started(entry.id(), jobId, "Uploading content library to Proxmox storage");
+    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry, jobId)) {
+      jobEvents.started(entry, jobId, "Uploading content library to Proxmox storage");
       Path artifactRoot = Path.of(artifactRootStr).toAbsolutePath().normalize();
       ProxmoxStorageUploader.PveAuthSession session =
           proxmoxStorageUploader.authenticate(entity.getEndpoint(), entity.getCredentials());
@@ -222,9 +222,8 @@ public class ContentTaskExecutor {
 
       int uploadCount = 0;
       if (available.isEmpty()) {
-        jobEvents.completed(entry.id(), jobId, replicateResult(libraryId, datacenterId, 0));
-        publishDistributionCompleted(distributionId, entry.id());
-        commandQueue.markCompleted(entry.id());
+        completeReplicate(
+            entry, jobId, distributionId, replicateResult(libraryId, datacenterId, 0));
         return;
       }
       Map<UUID, List<String>> nodesByPool = new HashMap<>();
@@ -240,7 +239,7 @@ public class ContentTaskExecutor {
           new UploadProgress(
               totalBytes,
               percent -> {
-                jobEvents.progress(entry.id(), jobId, percent);
+                jobEvents.progress(entry, jobId, percent);
                 publishDistributionProgress(distributionId, entry.id(), percent);
               });
       for (ContentItemEntity item : available) {
@@ -277,8 +276,9 @@ public class ContentTaskExecutor {
           String storagePoolId = ps.getExternalId().trim();
           for (String nodeName : nodesByPool.get(ps.getId())) {
             for (Path file : uploads) {
+              commandQueue.requireClaim(entry);
               if (isCancelled(jobId)) {
-                cancelReplicate(entry.id(), jobId, distributionId);
+                cancelReplicate(entry, jobId, distributionId);
                 return;
               }
               String fileName = file.getFileName().toString();
@@ -308,6 +308,7 @@ public class ContentTaskExecutor {
           }
         }
 
+        commandQueue.requireClaim(entry);
         publishDistributionItemUpdated(
             distributionId,
             entry.id(),
@@ -319,21 +320,20 @@ public class ContentTaskExecutor {
             progress.percent());
       }
 
-      jobEvents.completed(entry.id(), jobId, replicateResult(libraryId, datacenterId, uploadCount));
-      publishDistributionCompleted(distributionId, entry.id());
+      completeReplicate(
+          entry, jobId, distributionId, replicateResult(libraryId, datacenterId, uploadCount));
       logger.info(
           "Content datacenter replicate completed: commandId={}, jobId={}, uploadCount={}",
           entry.id(),
           jobId,
           uploadCount);
-      commandQueue.markCompleted(entry.id());
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       String msg = e.getMessage() != null ? e.getMessage() : "Content datacenter replicate failed";
       logger.error(
           "Content datacenter replicate failed: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      publishDistributionFailed(distributionId, entry.id(), msg, 0);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(
+          entry, jobId, msg, () -> publishDistributionFailed(distributionId, entry.id(), msg, 0));
     }
   }
 
@@ -341,12 +341,11 @@ public class ContentTaskExecutor {
   private void processContentDatacenterCleanup(CommandMessage entry) {
     UUID jobId = parseUuid(entry.metadata().get(ProviderQueueMetadataKeys.JOB_ID));
     if (isCancelled(jobId)) {
-      jobEvents.cancelled(entry.id(), jobId);
-      commandQueue.markFailed(entry.id(), "Cleanup was cancelled");
+      jobEvents.cancelled(entry, jobId, "Cleanup was cancelled", () -> {});
       return;
     }
-    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry.id(), jobId)) {
-      jobEvents.started(entry.id(), jobId, "Deleting library copies from Proxmox storage");
+    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry, jobId)) {
+      jobEvents.started(entry, jobId, "Deleting library copies from Proxmox storage");
       UUID libraryId = UUID.fromString(entry.metadata().get(ProviderQueueMetadataKeys.LIBRARY_ID));
       List<UUID> itemIds =
           ((List<?>) entry.payload().get(ProviderQueueMetadataKeys.ITEM_IDS))
@@ -370,13 +369,12 @@ public class ContentTaskExecutor {
         throw new IllegalStateException(
             "Some copies may be left on Proxmox: " + String.join("; ", result.problems()));
       }
-      jobEvents.completed(entry.id(), jobId, cleanupResult(libraryId, result));
-      commandQueue.markCompleted(entry.id());
+      jobEvents.completed(entry, jobId, cleanupResult(libraryId, result));
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       String msg = e.getMessage() != null ? e.getMessage() : "Content copy cleanup failed";
       logger.error("Content copy cleanup failed: jobId={}", jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     }
   }
 
@@ -437,38 +435,30 @@ public class ContentTaskExecutor {
   }
 
   private void publishDistributionCompleted(UUID distributionId, UUID taskId) {
-    try {
-      Map<String, Object> payload = new HashMap<>();
-      payload.put("progressPercent", 100);
-      payload.put("lastReplicatedAt", Instant.now().toString());
-      entityEventQueue.publishEntityEvent(
-          EntityType.CONTENT_LIBRARY,
-          distributionId,
-          EntityEventQueue.EntityEventTypes.CL_DISTRIBUTION_COMPLETED,
-          taskId,
-          payload);
-    } catch (Exception ex) {
-      logger.warn("Failed to publish CL_DISTRIBUTION_COMPLETED: {}", ex.getMessage());
-    }
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("progressPercent", 100);
+    payload.put("lastReplicatedAt", Instant.now().toString());
+    entityEventQueue.publishEntityEvent(
+        EntityType.CONTENT_LIBRARY,
+        distributionId,
+        EntityEventQueue.EntityEventTypes.CL_DISTRIBUTION_COMPLETED,
+        taskId,
+        payload);
   }
 
   private void publishDistributionFailed(
       UUID distributionId, UUID taskId, String errorMessage, Integer progressPercent) {
-    try {
-      Map<String, Object> payload = new HashMap<>();
-      payload.put("errorMessage", errorMessage != null ? errorMessage : "unknown");
-      if (progressPercent != null) {
-        payload.put("progressPercent", progressPercent);
-      }
-      entityEventQueue.publishEntityEvent(
-          EntityType.CONTENT_LIBRARY,
-          distributionId,
-          EntityEventQueue.EntityEventTypes.CL_DISTRIBUTION_FAILED,
-          taskId,
-          payload);
-    } catch (Exception ex) {
-      logger.warn("Failed to publish CL_DISTRIBUTION_FAILED: {}", ex.getMessage());
+    Map<String, Object> payload = new HashMap<>();
+    payload.put("errorMessage", errorMessage != null ? errorMessage : "unknown");
+    if (progressPercent != null) {
+      payload.put("progressPercent", progressPercent);
     }
+    entityEventQueue.publishEntityEvent(
+        EntityType.CONTENT_LIBRARY,
+        distributionId,
+        EntityEventQueue.EntityEventTypes.CL_DISTRIBUTION_FAILED,
+        taskId,
+        payload);
   }
 
   private static void ensureStorageAcceptsProxmoxContent(
@@ -587,12 +577,21 @@ public class ContentTaskExecutor {
         .orElse(false);
   }
 
-  private void cancelReplicate(UUID commandId, UUID jobId, UUID distributionId) {
+  private void completeReplicate(
+      CommandMessage entry, UUID jobId, UUID distributionId, String resultJson) {
+    transactions.executeWithoutResult(
+        tx -> {
+          jobEvents.completed(entry, jobId, resultJson);
+          publishDistributionCompleted(distributionId, entry.id());
+        });
+  }
+
+  private void cancelReplicate(CommandMessage entry, UUID jobId, UUID distributionId) {
     String msg = "Replication was cancelled";
-    logger.info("Content datacenter replicate cancelled: commandId={}, jobId={}", commandId, jobId);
-    jobEvents.cancelled(commandId, jobId);
-    publishDistributionFailed(distributionId, commandId, msg, null);
-    commandQueue.markFailed(commandId, msg);
+    logger.info(
+        "Content datacenter replicate cancelled: commandId={}, jobId={}", entry.id(), jobId);
+    jobEvents.cancelled(
+        entry, jobId, msg, () -> publishDistributionFailed(distributionId, entry.id(), msg, null));
   }
 
   private static String replicateResult(UUID libraryId, UUID datacenterId, int uploadCount) {

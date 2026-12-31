@@ -19,6 +19,7 @@ dependencies {
     testImplementation(libs.spring.boot.starter.security)
     testCompileOnly(libs.swagger.annotations)
     testImplementation(libs.jackson.databind)
+    testImplementation(libs.flyway.core)
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")
     testImplementation("org.junit.platform:junit-platform-suite:1.10.0")
     testImplementation("org.junit.platform:junit-platform-suite-api")

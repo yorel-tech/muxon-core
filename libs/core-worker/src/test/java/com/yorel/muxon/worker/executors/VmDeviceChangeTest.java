@@ -46,6 +46,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 
 class VmDeviceChangeTest {
@@ -61,6 +62,8 @@ class VmDeviceChangeTest {
   @BeforeEach
   void setUp() {
     ReflectionTestUtils.setField(executor, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        executor, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "taskEventQueue", mock(TaskEventQueue.class));
     ReflectionTestUtils.setField(executor, "entityEventQueue", events);
     ReflectionTestUtils.setField(executor, "vmRepository", vms);
@@ -95,7 +98,7 @@ class VmDeviceChangeTest {
     assertEquals(3, sent.getValue().slot());
     assertEquals(2048, sent.getValue().sizeMb());
     verifyEvent(EntityEventTypes.VM_DEVICE_CHANGED);
-    verify(commands).markCompleted(command.id());
+    verify(commands).markCompleted(command);
   }
 
   @Test
@@ -121,7 +124,7 @@ class VmDeviceChangeTest {
     executor.execute(command);
 
     verifyEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED);
-    verify(commands).markFailed(command.id(), "disk is busy");
+    verify(commands).markFailed(command, "disk is busy");
   }
 
   @Test
@@ -131,7 +134,7 @@ class VmDeviceChangeTest {
     executor.execute(command("disk", "remove", 3));
 
     verifyEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED);
-    verify(commands).markFailed(any(), anyString());
+    verify(commands).markFailed(any(CommandMessage.class), anyString());
   }
 
   private void verifyEvent(String type) {

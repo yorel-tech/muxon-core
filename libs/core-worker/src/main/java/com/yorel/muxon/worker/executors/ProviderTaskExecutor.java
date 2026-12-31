@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.model.ProviderStorageEntity;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
@@ -36,6 +37,7 @@ import com.yorel.muxon.providers.proxmox.ProxmoxNodeSockets;
 import com.yorel.muxon.providers.proxmox.ProxmoxProviderSdk;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProvider;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProviderRegistry;
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
@@ -122,14 +124,14 @@ public class ProviderTaskExecutor {
 
     logger.warn(
         "Unknown provider queue type {}; marking completed. commandId={}", queueType, entry.id());
-    commandQueue.markCompleted(entry.id());
+    commandQueue.markCompleted(entry);
   }
 
   private void processConnectionTest(CommandMessage entry) {
     UUID providerId = entry.entityId();
     ProviderEntity entity = providerRepository.findById(providerId).orElse(null);
     if (entity == null) {
-      commandQueue.markFailed(entry.id(), "Provider not found: " + providerId);
+      commandQueue.markFailed(entry, "Provider not found: " + providerId);
       return;
     }
 
@@ -170,11 +172,12 @@ public class ProviderTaskExecutor {
           testResult.message());
 
       if (testResult.success()) {
-        commandQueue.markCompleted(entry.id());
+        commandQueue.markCompleted(entry);
       } else {
-        commandQueue.markFailed(entry.id(), testResult.message());
+        commandQueue.markFailed(entry, testResult.message());
       }
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       logger.error(
           "Provider connection test failed unexpectedly for {}: {}", providerId, e.getMessage(), e);
 
@@ -187,7 +190,7 @@ public class ProviderTaskExecutor {
       entity.setUpdatedAt(Instant.now());
       providerRepository.save(entity);
 
-      commandQueue.markFailed(entry.id(), e.getMessage());
+      commandQueue.markFailed(entry, e.getMessage());
     }
   }
 
@@ -208,8 +211,7 @@ public class ProviderTaskExecutor {
     ProviderEntity entity = providerRepository.findById(providerId).orElse(null);
     if (entity == null) {
       String msg = "Provider not found: " + providerId;
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
@@ -217,13 +219,12 @@ public class ProviderTaskExecutor {
     if (storageDiscoveryProviderRegistry.getProvider(providerType).isEmpty()) {
       String msg = "No storage discovery provider for type: " + providerType;
       logger.warn("Storage discovery aborted: providerId={}, {}", providerId, msg);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
-    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry.id(), jobId)) {
-      jobEvents.started(entry.id(), jobId, "Discovering storage from provider");
+    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry, jobId)) {
+      jobEvents.started(entry, jobId, "Discovering storage from provider");
       logger.info(
           "Storage discovery invoking provider adapter: providerId={}, providerType={}, jobId={}, timeoutSeconds={}",
           providerId,
@@ -236,7 +237,7 @@ public class ProviderTaskExecutor {
 
       providerStorageRepository.flush();
       jobEvents.completed(
-          entry.id(),
+          entry,
           jobId,
           String.format(
               Locale.US,
@@ -249,7 +250,8 @@ public class ProviderTaskExecutor {
           providerId,
           discoveredCount,
           jobId);
-      commandQueue.markCompleted(entry.id());
+    } catch (CommandInterruptedException e) {
+      throw e;
     } catch (TimeoutException e) {
       String msg = "Storage discovery timed out after " + execTimeoutSec + "s";
       logger.error(
@@ -258,8 +260,7 @@ public class ProviderTaskExecutor {
           jobId,
           execTimeoutSec,
           e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (ExecutionException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;
       String msg = cause.getMessage() != null ? cause.getMessage() : "Storage discovery failed";
@@ -269,19 +270,17 @@ public class ProviderTaskExecutor {
           jobId,
           msg,
           cause);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       String msg = "Storage discovery interrupted";
       logger.error("Storage discovery interrupted: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       String msg = e.getMessage() != null ? e.getMessage() : "Storage discovery failed";
       logger.error("Storage discovery failed: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     }
   }
 
@@ -302,47 +301,44 @@ public class ProviderTaskExecutor {
     ProviderEntity entity = providerRepository.findById(providerId).orElse(null);
     if (entity == null) {
       String msg = "Provider not found: " + providerId;
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
     String providerType = entity.getType().toString().toLowerCase(Locale.ROOT);
     if (!"proxmox".equals(providerType) && !"libvirt".equals(providerType)) {
       String msg = "Provider inventory sync is not supported for type: " + providerType;
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
     if (storageDiscoveryProviderRegistry.getProvider(providerType).isEmpty()) {
       String msg = "No storage discovery provider for type: " + providerType;
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
       return;
     }
 
-    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry.id(), jobId)) {
-      jobEvents.started(entry.id(), jobId, "Syncing provider inventory");
+    try (JobEventPublisher.KeepAlive heartbeat = jobEvents.keepAlive(entry, jobId)) {
+      jobEvents.started(entry, jobId, "Syncing provider inventory");
       int nodeCount;
       if ("proxmox".equals(providerType)) {
-        jobEvents.step(entry.id(), jobId, "Refreshing provider capabilities");
+        jobEvents.step(entry, jobId, "Refreshing provider capabilities");
         refreshCapabilitiesFromSdk(entity);
-        jobEvents.step(entry.id(), jobId, "Syncing Proxmox nodes and cluster");
+        jobEvents.step(entry, jobId, "Syncing Proxmox nodes and cluster");
         nodeCount = syncProxmoxNodesAndCluster(providerId, entity);
       } else {
-        jobEvents.step(entry.id(), jobId, "Refreshing Libvirt node metrics");
+        jobEvents.step(entry, jobId, "Refreshing Libvirt node metrics");
         nodeCount = refreshLibvirtNodes(providerId);
       }
 
-      jobEvents.step(entry.id(), jobId, "Discovering storage from provider");
+      jobEvents.step(entry, jobId, "Discovering storage from provider");
 
       int storageCount =
           runStorageDiscoveryAndPersist(providerId, providerType, entity, execTimeoutSec);
 
       providerStorageRepository.flush();
       jobEvents.completed(
-          entry.id(),
+          entry,
           jobId,
           String.format(
               Locale.US,
@@ -357,13 +353,13 @@ public class ProviderTaskExecutor {
           nodeCount,
           storageCount,
           jobId);
-      commandQueue.markCompleted(entry.id());
+    } catch (CommandInterruptedException e) {
+      throw e;
     } catch (TimeoutException e) {
       String msg = "Provider inventory sync timed out after " + execTimeoutSec + "s";
       logger.error(
           "Provider inventory sync timed out: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (ExecutionException e) {
       Throwable cause = e.getCause() != null ? e.getCause() : e;
       String msg =
@@ -374,20 +370,18 @@ public class ProviderTaskExecutor {
           jobId,
           msg,
           cause);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       String msg = "Provider inventory sync interrupted";
       logger.error(
           "Provider inventory sync interrupted: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       String msg = e.getMessage() != null ? e.getMessage() : "Provider inventory sync failed";
       logger.error("Provider inventory sync failed: providerId={}, jobId={}", providerId, jobId, e);
-      jobEvents.failed(entry.id(), jobId, msg);
-      commandQueue.markFailed(entry.id(), msg);
+      jobEvents.failed(entry, jobId, msg);
     }
   }
 
@@ -675,6 +669,7 @@ public class ProviderTaskExecutor {
           nodeRepository.save(node);
         }
       } catch (Exception e) {
+        Interruptions.rethrow(e);
         logger.warn("Libvirt node refresh failed for node {}: {}", node.getId(), e.getMessage());
         node.setStatus(Node.StatusEnum.DOWN);
         nodeRepository.save(node);
@@ -722,7 +717,7 @@ public class ProviderTaskExecutor {
     UUID providerId = entry.entityId();
     ProviderEntity entity = providerRepository.findById(providerId).orElse(null);
     if (entity == null) {
-      commandQueue.markFailed(entry.id(), "Provider not found: " + providerId);
+      commandQueue.markFailed(entry, "Provider not found: " + providerId);
       return;
     }
 
@@ -749,10 +744,11 @@ public class ProviderTaskExecutor {
           "Provider capabilities discovery completed: providerId={}, capabilitiesKeys={}",
           providerId,
           capabilities != null ? capabilities.keySet() : Set.of());
-      commandQueue.markCompleted(entry.id());
+      commandQueue.markCompleted(entry);
     } catch (Exception e) {
+      Interruptions.rethrow(e);
       logger.warn("Capabilities discovery failed for provider {}: {}", providerId, e.getMessage());
-      commandQueue.markFailed(entry.id(), e.getMessage());
+      commandQueue.markFailed(entry, e.getMessage());
     }
   }
 

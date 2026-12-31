@@ -32,6 +32,11 @@ public class WorkerSettingsLogger {
           "muxon.enterprise.enabled is no longer used and can be removed. To stop this instance"
               + " from carrying out commands, set muxon.worker.enabled=false");
     }
+    if (environment.containsProperty("muxon.worker.stall-threshold-minutes")) {
+      log.warn(
+          "muxon.worker.stall-threshold-minutes is no longer used and can be removed. The work of"
+              + " a dead worker is taken over after muxon.worker.claim-timeout-seconds");
+    }
     if (!environment.getProperty("muxon.worker.enabled", Boolean.class, true)) {
       log.warn(
           "muxon.worker.enabled=false: this instance does not carry out commands. VM work waits"

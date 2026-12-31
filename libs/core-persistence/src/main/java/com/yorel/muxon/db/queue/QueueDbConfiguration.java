@@ -20,6 +20,8 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EventPublisher;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration;
@@ -50,20 +52,26 @@ public class QueueDbConfiguration {
 
   @Bean
   @ConditionalOnMissingBean(CommandQueue.class)
-  public CommandQueue commandQueue(QueueEntryRepository repository) {
-    return new DbCommandQueue(repository);
+  public CommandQueue commandQueue(
+      QueueEntryRepository repository,
+      @Value("${muxon.worker.claim-timeout-seconds:120}") long claimTimeoutSeconds) {
+    return new DbCommandQueue(repository, Duration.ofSeconds(claimTimeoutSeconds));
   }
 
   @Bean
   @ConditionalOnMissingBean(TaskEventQueue.class)
-  public TaskEventQueue taskEventQueue(QueueEntryRepository repository) {
-    return new DbTaskEventQueue(repository);
+  public TaskEventQueue taskEventQueue(
+      QueueEntryRepository repository,
+      @Value("${muxon.worker.claim-timeout-seconds:120}") long claimTimeoutSeconds) {
+    return new DbTaskEventQueue(repository, Duration.ofSeconds(claimTimeoutSeconds));
   }
 
   @Bean
   @ConditionalOnMissingBean(EntityEventQueue.class)
-  public EntityEventQueue entityEventQueue(QueueEntryRepository repository) {
-    return new DbEntityEventQueue(repository);
+  public EntityEventQueue entityEventQueue(
+      QueueEntryRepository repository,
+      @Value("${muxon.worker.claim-timeout-seconds:120}") long claimTimeoutSeconds) {
+    return new DbEntityEventQueue(repository, Duration.ofSeconds(claimTimeoutSeconds));
   }
 
   /**

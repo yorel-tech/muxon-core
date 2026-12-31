@@ -29,7 +29,8 @@ public record TaskEventMessage(
     String eventType, // e.g. "task.started", "task.completed", "task.failed"
     Map<String, Object> payload,
     String source,
-    Instant createdAt) {
+    Instant createdAt,
+    UUID claimId) {
   public static Builder builder() {
     return new Builder();
   }
@@ -41,6 +42,7 @@ public record TaskEventMessage(
     private Map<String, Object> payload;
     private String source;
     private Instant createdAt;
+    private UUID claimId;
 
     public Builder id(UUID id) {
       this.id = id;
@@ -72,6 +74,11 @@ public record TaskEventMessage(
       return this;
     }
 
+    public Builder claimId(UUID claimId) {
+      this.claimId = claimId;
+      return this;
+    }
+
     public TaskEventMessage build() {
       return new TaskEventMessage(
           id,
@@ -79,7 +86,8 @@ public record TaskEventMessage(
           eventType,
           payload != null ? Map.copyOf(payload) : Map.of(),
           source,
-          createdAt != null ? createdAt : Instant.now());
+          createdAt != null ? createdAt : Instant.now(),
+          claimId);
     }
   }
 }

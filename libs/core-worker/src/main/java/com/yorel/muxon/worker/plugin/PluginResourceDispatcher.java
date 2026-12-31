@@ -16,7 +16,9 @@
 package com.yorel.muxon.worker.plugin;
 
 import com.yorel.muxon.api.enums.ResourceTypeStatus;
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,6 +39,7 @@ public class PluginResourceDispatcher {
 
   @Autowired private PluginGrpcChannelFactory channelFactory;
   @Autowired private TaskEventQueue taskEventQueue;
+  @Autowired private CommandQueue commandQueue;
   @Autowired private ResourceTypeRegistry resourceTypeRegistry;
 
   public void dispatch(CommandMessage command, PluginRouteTarget target) {
@@ -69,6 +72,7 @@ public class PluginResourceDispatcher {
             kind,
             resourceId,
             target.pluginName());
+        commandQueue.markCompleted(command);
       } else {
         log.warn(
             "ReconcileResource rejected for kind={} resourceId={} plugin={}",
@@ -77,6 +81,8 @@ public class PluginResourceDispatcher {
             target.pluginName());
         emitFailure(command, "Plugin rejected reconcile request");
       }
+    } catch (CommandInterruptedException e) {
+      throw e;
     } catch (Exception e) {
       log.error(
           "ReconcileResource failed for kind={} resourceId={}: {}",
@@ -110,5 +116,6 @@ public class PluginResourceDispatcher {
 
   private void emitFailure(CommandMessage command, String reason) {
     log.error("Plugin dispatch failed for command {}: {}", command.id(), reason);
+    commandQueue.markFailed(command, reason);
   }
 }

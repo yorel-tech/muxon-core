@@ -51,7 +51,8 @@ muxon:
     # VM commands run side by side, at most this many at a time and this many creates per node.
     vm-concurrency: 12
     creates-per-node: 4
-    stall-threshold-minutes: 10
+    # The work of a worker that died is taken over after this time.
+    claim-timeout-seconds: 120
   provider:
     storage-discovery-execution-timeout-seconds: 300
 

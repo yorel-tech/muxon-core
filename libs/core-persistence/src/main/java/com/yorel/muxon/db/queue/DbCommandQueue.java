@@ -15,18 +15,17 @@
  */
 package com.yorel.muxon.db.queue;
 
-import com.yorel.muxon.api.enums.QueueCategory;
 import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.QueueEntryEntity;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
+import com.yorel.muxon.spi.queue.ClaimLostException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
-import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,18 +33,20 @@ import org.springframework.transaction.annotation.Transactional;
  * Database-backed implementation of CommandQueue. Uses the orchestrator_queue table and centralizes
  * PENDING → PROCESSING → COMPLETED/FAILED transitions.
  *
- * <p>{@link #pollCommands}, {@link #markCompleted}, and {@link #markFailed} use {@link
- * Propagation#REQUIRES_NEW} so the claim and terminal updates commit in isolated transactions. That
- * avoids leaving claimed queue rows managed in the caller's persistence context (which would flush
- * stale {@code PROCESSING} on outer commit and can roll back unrelated work such as {@code
- * provider_storage} inserts).
+ * <p>Each claim has an ID and ends after the claim timeout unless it is renewed. A command can only
+ * be changed under its current claim, so a worker that was cut off cannot overwrite the result of
+ * the one that took over. {@link #markCompleted}, {@link #markFailed} and {@link
+ * #completeWithPayload} join the caller's transaction: what the worker reports about the command is
+ * stored together with its end.
  */
 public class DbCommandQueue implements CommandQueue {
 
   private final QueueEntryRepository repository;
+  private final QueueClaims claims;
 
-  public DbCommandQueue(QueueEntryRepository repository) {
+  public DbCommandQueue(QueueEntryRepository repository, Duration claimTimeout) {
     this.repository = repository;
+    this.claims = new QueueClaims(repository, claimTimeout);
   }
 
   @Override
@@ -59,83 +60,69 @@ public class DbCommandQueue implements CommandQueue {
   @Override
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<CommandMessage> pollCommands(EntityType entityType, int limit) {
-    List<QueueEntryEntity> entries =
-        repository.findPendingByEntityTypeForUpdate(
-            com.yorel.muxon.api.enums.EntityType.valueOf(entityType.name()),
-            QueueCategory.COMMAND,
-            QueueStatus.PENDING,
-            PageRequest.of(0, limit));
-    Instant now = Instant.now();
-    for (QueueEntryEntity entry : entries) {
-      entry.setStatus(QueueStatus.PROCESSING);
-      entry.setProcessedAt(now);
-      entry.setUpdatedAt(now);
-    }
-    if (!entries.isEmpty()) {
-      repository.saveAll(entries);
-    }
-    return entries.stream().map(QueueEntryMapper::toCommandMessage).toList();
-  }
-
-  @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markCompleted(UUID commandId) {
-    repository.markCompleted(commandId, Instant.now());
-  }
-
-  @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void completeWithPayload(UUID commandId, Map<String, Object> payload) {
-    QueueEntryEntity e =
-        repository
-            .findById(commandId)
-            .orElseThrow(() -> new IllegalStateException("Queue entry not found: " + commandId));
-    Instant now = Instant.now();
-    e.setPayload(payload);
-    e.setStatus(QueueStatus.COMPLETED);
-    e.setProcessedAt(now);
-    e.setUpdatedAt(now);
-    repository.save(e);
-  }
-
-  @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markFailed(UUID commandId, String errorMessage) {
-    repository.markFailed(commandId, errorMessage, Instant.now());
-  }
-
-  @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void renewClaim(UUID commandId) {
-    repository.renewClaim(commandId, Instant.now());
-  }
-
-  @Override
-  @Transactional(readOnly = true)
-  public int getStalledCount(int staleThresholdMinutes) {
-    Instant cutoff = Instant.now().minusSeconds(staleThresholdMinutes * 60L);
-    return repository.findStaleProcessingEntries(cutoff).size();
+    return claims.commands(entityType, limit).stream()
+        .map(QueueEntryMapper::toCommandMessage)
+        .toList();
   }
 
   @Override
   @Transactional
-  public int resetStalledEntries(int staleThresholdMinutes) {
-    Instant cutoff = Instant.now().minusSeconds(staleThresholdMinutes * 60L);
-    List<QueueEntryEntity> stalled = repository.findStaleProcessingEntries(cutoff);
-    Instant now = Instant.now();
-    for (QueueEntryEntity entry : stalled) {
-      entry.setStatus(QueueStatus.PENDING);
-      entry.setProcessedAt(null);
-      entry.setErrorMessage(null);
-      entry.setUpdatedAt(now);
-    }
-    if (!stalled.isEmpty()) {
-      repository.saveAll(stalled);
-    }
-    return stalled.size();
+  public void markCompleted(CommandMessage command) {
+    claims.end(command.id(), command.claimId(), QueueStatus.COMPLETED, null);
   }
 
-  private com.yorel.muxon.api.enums.EntityType convertToEntityTypeEnum(EntityType modelType) {
-    return com.yorel.muxon.api.enums.EntityType.valueOf(modelType.name());
+  @Override
+  @Transactional
+  public void completeWithPayload(CommandMessage command, Map<String, Object> payload) {
+    claimed(command).setPayload(payload);
+    claims.end(command.id(), command.claimId(), QueueStatus.COMPLETED, null);
+  }
+
+  @Override
+  @Transactional
+  public void markFailed(CommandMessage command, String errorMessage) {
+    claims.end(command.id(), command.claimId(), QueueStatus.FAILED, errorMessage);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public boolean renewClaim(CommandMessage command) {
+    return claims.renew(command.id(), command.claimId());
+  }
+
+  @Override
+  @Transactional
+  public void requireClaim(CommandMessage command) {
+    claimed(command);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void saveCheckpoint(CommandMessage command, Map<String, Object> state) {
+    claimed(command).setCheckpoint(state);
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public void releaseClaim(CommandMessage command) {
+    repository.releaseClaim(command.id(), command.claimId());
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public int countExpiredClaims() {
+    return repository.countExpiredClaims();
+  }
+
+  @Override
+  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  public int releaseExpiredClaims() {
+    return repository.releaseExpiredClaims();
+  }
+
+  private QueueEntryEntity claimed(CommandMessage command) {
+    return repository
+        .findClaimedForUpdate(command.id(), command.claimId())
+        .orElseThrow(() -> new ClaimLostException(command.id()));
   }
 }

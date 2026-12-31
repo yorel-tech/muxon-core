@@ -17,6 +17,7 @@ package com.yorel.muxon.orch.orch;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.spi.queue.TaskEventMessage;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
@@ -51,20 +52,31 @@ public class TaskEventProcessor {
 
   @Autowired private TransactionOperations transactions;
 
+  /** Each poll returns the next event of each job, so it polls until none is left. */
   @Scheduled(fixedDelay = 2000)
   public void processTaskEvents() {
-    List<TaskEventMessage> events = taskEventQueue.pollTaskEvents(POLL_BATCH);
-    if (events.isEmpty()) {
-      return;
+    List<TaskEventMessage> events;
+    while (!(events = taskEventQueue.pollTaskEvents(POLL_BATCH)).isEmpty()) {
+      log.debug("Processing {} task event(s)", events.size());
+      events.forEach(this::process);
     }
-    log.debug("Processing {} task event(s)", events.size());
-    for (TaskEventMessage event : events) {
+  }
+
+  private void process(TaskEventMessage event) {
+    try {
+      transactions.executeWithoutResult(
+          tx -> {
+            handle(event);
+            taskEventQueue.markProcessed(event);
+          });
+    } catch (Exception ex) {
       try {
-        transactions.executeWithoutResult(tx -> handle(event));
-        taskEventQueue.markProcessed(event.id());
-      } catch (Exception ex) {
+        Interruptions.rethrow(ex);
         log.error("Failed to process task event {}: {}", event.id(), ex.getMessage(), ex);
-        taskEventQueue.markFailed(event.id(), ex.getMessage());
+        taskEventQueue.markFailed(event, ex.getMessage());
+      } catch (RuntimeException interruption) {
+        log.warn(
+            "Task event {} is left for another attempt: {}", event.id(), interruption.getMessage());
       }
     }
   }

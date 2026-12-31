@@ -22,11 +22,11 @@ import com.yorel.muxon.db.model.QueueEntryEntity;
 import com.yorel.muxon.db.repository.QueueEntryRepository;
 import com.yorel.muxon.spi.queue.TaskEventMessage;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,9 +40,11 @@ public class DbTaskEventQueue implements TaskEventQueue {
   private static final String SOURCE = "worker";
 
   private final QueueEntryRepository repository;
+  private final QueueClaims claims;
 
-  public DbTaskEventQueue(QueueEntryRepository repository) {
+  public DbTaskEventQueue(QueueEntryRepository repository, Duration claimTimeout) {
     this.repository = repository;
+    this.claims = new QueueClaims(repository, claimTimeout);
   }
 
   @Override
@@ -57,6 +59,8 @@ public class DbTaskEventQueue implements TaskEventQueue {
     entry.setEntityId(taskId);
     entry.setStatus(QueueStatus.PENDING);
     entry.setPayload(payload != null ? payload : Map.of());
+    Object jobId = entry.getPayload().get(PayloadKeys.JOB_ID);
+    entry.setOrderingKey("JOB:" + (jobId != null ? jobId : taskId));
     entry.setActorType("WORKER");
     entry.setSource(SOURCE);
     Instant now = Instant.now();
@@ -68,31 +72,19 @@ public class DbTaskEventQueue implements TaskEventQueue {
   @Override
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public List<TaskEventMessage> pollTaskEvents(int limit) {
-    List<QueueEntryEntity> entries =
-        repository.findPendingByCategoryForUpdate(
-            QueueCategory.TASK_EVENT, PageRequest.of(0, limit));
-    Instant now = Instant.now();
-    for (QueueEntryEntity e : entries) {
-      e.setStatus(QueueStatus.PROCESSING);
-      e.setProcessedAt(now);
-      e.setUpdatedAt(now);
-    }
-    if (!entries.isEmpty()) {
-      repository.saveAll(entries);
-    }
-    return entries.stream().map(this::toMessage).toList();
+    return claims.events(QueueCategory.TASK_EVENT, limit).stream().map(this::toMessage).toList();
   }
 
   @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markProcessed(UUID eventId) {
-    repository.markCompleted(eventId, Instant.now());
+  @Transactional
+  public void markProcessed(TaskEventMessage event) {
+    claims.end(event.id(), event.claimId(), QueueStatus.COMPLETED, null);
   }
 
   @Override
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public void markFailed(UUID eventId, String error) {
-    repository.markFailed(eventId, error, Instant.now());
+  @Transactional
+  public void markFailed(TaskEventMessage event, String error) {
+    claims.end(event.id(), event.claimId(), QueueStatus.FAILED, error);
   }
 
   private TaskEventMessage toMessage(QueueEntryEntity e) {
@@ -103,6 +95,7 @@ public class DbTaskEventQueue implements TaskEventQueue {
         .payload(e.getPayload() != null ? e.getPayload() : Map.of())
         .source(e.getSource())
         .createdAt(e.getCreatedAt())
+        .claimId(e.getClaimId())
         .build();
   }
 }

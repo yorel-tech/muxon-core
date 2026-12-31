@@ -49,6 +49,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 
 class ContentCleanupJobTest {
 
@@ -83,6 +84,9 @@ class ContentCleanupJobTest {
 
     JobEventPublisher publisher = new JobEventPublisher();
     ReflectionTestUtils.setField(publisher, "taskEventQueue", taskEvents);
+    ReflectionTestUtils.setField(publisher, "commandQueue", commands);
+    ReflectionTestUtils.setField(
+        publisher, "transactions", TransactionOperations.withoutTransaction());
     ReflectionTestUtils.setField(executor, "jobEvents", publisher);
     ReflectionTestUtils.setField(executor, "commandQueue", commands);
     ReflectionTestUtils.setField(executor, "jobRepository", jobs);
@@ -104,7 +108,7 @@ class ContentCleanupJobTest {
             + libraryId
             + "\",\"deletedCount\":3,\"skippedStorages\":[\"pve1/nfs\"]}",
         done.getValue().get(PayloadKeys.RESULT));
-    verify(commands).markCompleted(commandId);
+    verify(commands).markCompleted(any(CommandMessage.class));
   }
 
   @Test
@@ -123,7 +127,7 @@ class ContentCleanupJobTest {
             .get(PayloadKeys.ERROR_MESSAGE)
             .toString()
             .contains("node pve2 is not online"));
-    verify(commands).markFailed(eq(commandId), contains("node pve2 is not online"));
+    verify(commands).markFailed(any(CommandMessage.class), contains("node pve2 is not online"));
     verify(taskEvents, never()).publishTaskEvent(any(), eq(TaskEventTypes.COMPLETED), any());
   }
 

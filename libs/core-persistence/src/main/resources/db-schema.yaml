@@ -227,6 +227,11 @@ tables:
       created_by: { type: uuid, nullable: true, references: idp_users.id }
       updated_by: { type: uuid, nullable: true, references: idp_users.id }
       error_message: { type: text, nullable: true }
+      seq: { type: bigint, nullable: false }
+      ordering_key: { type: text, nullable: true }
+      claim_id: { type: uuid, nullable: true }
+      claimed_until: { type: timestamptz, nullable: true }
+      checkpoint: { type: jsonb, nullable: true }
 
   jobs:
     columns:
