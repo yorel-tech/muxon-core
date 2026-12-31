@@ -25,10 +25,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Sends a command once the current transaction has committed.
+ * Sends a command that belongs to the change in the current transaction. A queue that joins the
+ * transaction stores it with the change, so that neither is there without the other.
  *
- * <p>The send runs in a transaction of its own. During {@code afterCommit} the finished transaction
- * still looks active, so a queue that joins it writes a row that is never committed.
+ * <p>With any other queue, the command is sent once the transaction has committed, and is lost when
+ * the process dies in between. That send runs in a transaction of its own. During {@code
+ * afterCommit} the finished transaction still looks active, so a queue that joins it writes a row
+ * that is never committed.
  */
 @Component
 public class AfterCommitCommandSender {
@@ -44,7 +47,8 @@ public class AfterCommitCommandSender {
   }
 
   public void send(CommandMessage command) {
-    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+    if (commandQueue.joinsTransactions()
+        || !TransactionSynchronizationManager.isSynchronizationActive()) {
       commandQueue.sendCommand(command);
       return;
     }

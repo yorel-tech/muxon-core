@@ -21,10 +21,12 @@ import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
+import com.yorel.muxon.orch.grpc.RequestId;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +52,7 @@ public class JobService {
 
   /**
    * Create a job for the given workflow, enqueue its task(s) to the CommandQueue, and return a
-   * gRPC-ready {@link JobResponse}.
+   * gRPC-ready {@link JobResponse}. A repeated request gets the job of the first one.
    *
    * @param jobType the type of workflow (e.g. VM_CREATE)
    * @param entityType the entity this job operates on
@@ -68,12 +70,23 @@ public class JobService {
       String queueType,
       Map<String, Object> taskPayload) {
 
+    String requestId = RequestId.current();
+    if (requestId != null) {
+      jobRepository.lockRequest(requestId);
+      Optional<JobEntity> first = jobRepository.findByRequestId(requestId);
+      if (first.isPresent()) {
+        log.info("Request {} was repeated; its job is {}", requestId, first.get().getId());
+        return toResponse(first.get());
+      }
+    }
+
     JobEntity job = new JobEntity();
     job.setJobType(jobType);
     job.setStatus(JobStatus.PENDING);
     job.setTargetEntityType(entityType);
     job.setTargetEntityId(entityId);
     job.setCorrelationId(correlationId);
+    job.setRequestId(requestId);
     job.setProgressPercentage(0);
     job.setRetryCount(0);
     job.setMaxRetries(3);

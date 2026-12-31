@@ -50,6 +50,11 @@ public class DbCommandQueue implements CommandQueue {
   }
 
   @Override
+  public boolean joinsTransactions() {
+    return true;
+  }
+
+  @Override
   @Transactional
   public UUID sendCommand(CommandMessage command) {
     QueueEntryEntity entry = QueueEntryMapper.toQueueEntry(command);

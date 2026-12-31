@@ -477,12 +477,8 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
     try {
       obs.onNext(supplier.get());
       obs.onCompleted();
-    } catch (IllegalArgumentException e) {
-      obs.onError(
-          io.grpc.Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
     } catch (Exception e) {
-      log.error("gRPC error in VmWorkflowGrpcService", e);
-      obs.onError(io.grpc.Status.INTERNAL.withDescription(e.getMessage()).asRuntimeException());
+      obs.onError(FailedCall.toStatus(e));
     }
   }
 }

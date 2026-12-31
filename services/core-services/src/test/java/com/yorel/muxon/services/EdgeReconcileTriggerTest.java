@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -69,6 +70,15 @@ class EdgeReconcileTriggerTest {
     assertEquals(
         List.of("begin", "commit", "begin", "send", "commit", "begin", "send", "commit"),
         transactions.log);
+  }
+
+  @Test
+  void aQueueInTheDatabaseGetsTheCommandInTheSameTransaction() {
+    when(queue.joinsTransactions()).thenReturn(true);
+
+    transaction.executeWithoutResult(status -> trigger.afterChange(UUID.randomUUID()));
+
+    assertEquals(List.of("begin", "send", "commit"), transactions.log);
   }
 
   @Test

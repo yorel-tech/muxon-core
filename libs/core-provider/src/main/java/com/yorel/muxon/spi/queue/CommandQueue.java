@@ -35,6 +35,14 @@ public interface CommandQueue {
   UUID sendCommand(CommandMessage command);
 
   /**
+   * Whether a command sent in a transaction is stored with it, or not at all when it is rolled
+   * back.
+   */
+  default boolean joinsTransactions() {
+    return false;
+  }
+
+  /**
    * Claims pending commands of the given entity type. Commands that depend on each other, such as
    * two for one VM, are only handed out one after the other. The caller must end each one with
    * {@link #markCompleted}, {@link #completeWithPayload} or {@link #markFailed}, and call {@link

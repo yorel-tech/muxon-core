@@ -117,8 +117,14 @@ public interface JobRepository extends JpaRepository<JobEntity, UUID> {
   /** Find jobs by correlation ID */
   List<JobEntity> findByCorrelationId(String correlationId);
 
-  /** Find jobs by request ID */
-  List<JobEntity> findByRequestId(String requestId);
+  /** The job of a request to the orchestrator. */
+  Optional<JobEntity> findByRequestId(String requestId);
+
+  /** Makes a repeated request wait until the first one is stored. Ends with the transaction. */
+  @Query(
+      value = "SELECT count(pg_advisory_xact_lock(hashtextextended('job-request:' || :id, 0)))",
+      nativeQuery = true)
+  long lockRequest(@Param("id") String requestId);
 
   /** Find stalled jobs (running for too long) */
   @Query("SELECT j FROM JobEntity j WHERE j.status = 'RUNNING' AND j.startedAt < :staleThreshold")
