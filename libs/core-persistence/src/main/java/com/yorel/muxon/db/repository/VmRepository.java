@@ -38,7 +38,7 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
    */
   String WITHOUT_CREATE_JOB =
       "NOT EXISTS (SELECT 1 FROM jobs j WHERE j.target_entity_id = vms.id"
-          + " AND j.job_type::text = 'VM_CREATE')";
+          + " AND j.job_type::text IN ('VM_CREATE', 'VM_RESTORE'))";
 
   /** VMs that still have a seed or answer disk, so their first boot or install is unfinished. */
   List<VmEntity> findByCustomizationSeedPathIsNotNullAndExternalIdIsNotNull();
@@ -237,4 +237,10 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
       "SELECT COUNT(v) FROM VmEntity v WHERE v.tenantDatacenterGrantId IN "
           + "(SELECT g.id FROM TenantDatacenterGrantEntity g WHERE g.tenant.id = :tenantId)")
   long countByTenantId(@Param("tenantId") UUID tenantId);
+
+  /** Numbers that no new VM of the hypervisor may get, because backups with them exist. */
+  @Query(
+      value = "SELECT vm_number FROM held_vm_numbers WHERE provider_id = :providerId",
+      nativeQuery = true)
+  Set<Integer> findHeldNumbers(@Param("providerId") UUID providerId);
 }

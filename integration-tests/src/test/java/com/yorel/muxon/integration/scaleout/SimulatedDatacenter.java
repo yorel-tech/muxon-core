@@ -35,6 +35,7 @@ final class SimulatedDatacenter {
 
   final UUID providerId = UUID.randomUUID();
   final UUID grantId = UUID.randomUUID();
+  final UUID tenantId = UUID.randomUUID();
   private final JdbcTemplate db;
   private final CommandQueue commands;
   private final EntityEventProcessor events;
@@ -46,7 +47,6 @@ final class SimulatedDatacenter {
     ProviderRepository providers = core.getBean(ProviderRepository.class);
     UUID clusterId = UUID.randomUUID();
     UUID datacenterId = UUID.randomUUID();
-    UUID tenantId = UUID.randomUUID();
     db.update(
         "INSERT INTO providers (id, name, type, endpoint) VALUES (?, ?, 'PROXMOX', ?)",
         providerId,

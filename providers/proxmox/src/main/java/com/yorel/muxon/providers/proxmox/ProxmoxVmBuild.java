@@ -21,6 +21,7 @@ import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -74,12 +75,18 @@ final class ProxmoxVmBuild {
   }
 
   /** Creates a VM and waits until it is complete. It is not started. */
-  Built create(String cluster, String node, ProxmoxVmidClaim.NextId nextId, CreateRequest request)
+  Built create(
+      String cluster,
+      String node,
+      Set<Integer> held,
+      ProxmoxVmidClaim.NextId nextId,
+      CreateRequest request)
       throws Exception {
     CommandCheckpoint checkpoint = CommandCheckpoint.current();
     ProxmoxVmidClaim.Claimed<String> claimed =
         ProxmoxVmidClaim.claim(
             cluster,
+            held,
             nextId,
             vmid -> {
               checkpoint.put(Map.of(NODE, node, VMID, vmid, CREATE_TASK, ""));

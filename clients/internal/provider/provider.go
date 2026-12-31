@@ -133,7 +133,7 @@ func (p *muxonProvider) Resources(context.Context) []func() resource.Resource {
 
 func (p *muxonProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
-		newTenantDataSource, newDatacenterDataSource, newComputeProfileDataSource,
+		newTenantDataSource, newDatacenterDataSource, newComputeProfileDataSource, newBackupPolicyDataSource,
 	}
 }
 

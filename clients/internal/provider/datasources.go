@@ -101,6 +101,17 @@ func newDatacenterDataSource() datasource.DataSource {
 	}}
 }
 
+func newBackupPolicyDataSource() datasource.DataSource {
+	return &lookup{typeName: "backup_policy", inTenant: true,
+		find: func(ctx context.Context, c *muxon.Client, tenantID, name string) ([]string, error) {
+			options, err := c.BackupOptions(ctx, tenantID)
+			if err != nil {
+				return nil, err
+			}
+			return matching(options.Policies, name, func(p muxon.BackupPolicy) (string, string) { return p.ID, p.Name }), nil
+		}}
+}
+
 func newComputeProfileDataSource() datasource.DataSource {
 	return &lookup{typeName: "compute_profile", inTenant: true,
 		find: func(ctx context.Context, c *muxon.Client, tenantID, name string) ([]string, error) {

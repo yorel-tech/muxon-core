@@ -29,6 +29,7 @@ import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.services.VmDevices;
 import com.yorel.muxon.services.VmSpecs;
+import com.yorel.muxon.services.backup.VmBackupEvent;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -257,6 +258,83 @@ public class VmEntityEventHandler {
           vm.setReservedSpec(null);
           log.info("VM {} resized", event.entityId());
         });
+  }
+
+  /** A backup is on the hypervisor: as a new VM, or in place of what this VM was. */
+  @Transactional
+  public void onRestored(EntityEventMessage event) {
+    Map<String, Object> payload = event.payload();
+    boolean replaced = Boolean.TRUE.equals(payload.get("replaced"));
+    boolean running = Boolean.TRUE.equals(payload.get("running"));
+    updateVm(
+        event.entityId(),
+        vm -> {
+          if (replaced) {
+            vm.setSpec(payload.get("spec").toString());
+            vm.setReservedSpec(null);
+            snapshotRepository.deleteAllByVmId(vm.getId());
+          } else {
+            vm.setExternalId(payload.get("external_id").toString());
+            if (payload.get("node_id") != null) {
+              vm.setNodeId(UUID.fromString(payload.get("node_id").toString()));
+            }
+          }
+          vm.setStatus(running ? VmStatus.ACTIVE : VmStatus.STOPPED);
+          vm.setPowerState(running ? VmPowerState.ON : VmPowerState.OFF);
+          if (running) {
+            vm.setStartedAt(Instant.now());
+          } else {
+            vm.setStoppedAt(Instant.now());
+          }
+          log.info("VM {} restored from a backup", event.entityId());
+        });
+  }
+
+  /** A restore over the VM failed, possibly after its disks were removed. */
+  @Transactional
+  public void onRestoreFailed(EntityEventMessage event) {
+    Map<String, Object> payload = event.payload();
+    updateVm(
+        event.entityId(),
+        vm -> {
+          vm.setReservedSpec(null);
+          if (Boolean.TRUE.equals(payload.get("snapshots_deleted"))) {
+            snapshotRepository.deleteAllByVmId(vm.getId());
+          }
+          if (Boolean.TRUE.equals(payload.get("changed"))) {
+            vm.setStatus(VmStatus.ERROR);
+          }
+          log.warn("Restore over VM {} failed", event.entityId());
+        });
+  }
+
+  @Transactional
+  public void onBackupFinished(EntityEventMessage event) {
+    publishBackup(VmBackupEvent.Kind.MADE, event);
+  }
+
+  @Transactional
+  public void onBackupDeleted(EntityEventMessage event) {
+    publishBackup(VmBackupEvent.Kind.DELETED, event);
+  }
+
+  private void publishBackup(VmBackupEvent.Kind kind, EntityEventMessage event) {
+    Map<String, Object> payload = event.payload();
+    eventPublisher.publishEvent(
+        new VmBackupEvent(
+            kind,
+            event.entityId(),
+            UUID.fromString(payload.get("backup_id").toString()),
+            text(payload.get("volume")),
+            payload.get("size_bytes") instanceof Number size ? size.longValue() : null,
+            payload.get("made_at") == null
+                ? null
+                : Instant.parse(payload.get("made_at").toString()),
+            text(payload.get("error"))));
+  }
+
+  private static String text(Object value) {
+    return value == null ? null : value.toString();
   }
 
   @Transactional

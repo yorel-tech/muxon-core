@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Queue;
@@ -42,6 +43,7 @@ class ProxmoxVmidClaimTest {
     var claimed =
         ProxmoxVmidClaim.claim(
             "a",
+            Set.of(),
             answers(100, 101),
             vmid -> {
               if (vmid == 100) {
@@ -63,10 +65,32 @@ class ProxmoxVmidClaimTest {
         () ->
             ProxmoxVmidClaim.claim(
                 "b",
+                Set.of(),
                 answers(100, 100),
                 vmid -> {
                   requests.incrementAndGet();
                   throw new IllegalStateException("no permission");
+                }));
+    assertEquals(1, requests.get());
+  }
+
+  @Test
+  void aVmWhoseTaskCouldNotBeStoredIsNotCreatedTwice() {
+    AtomicInteger requests = new AtomicInteger();
+
+    assertThrows(
+        CommandInterruptedException.class,
+        () ->
+            ProxmoxVmidClaim.claim(
+                "e",
+                Set.of(),
+                answers(100, 101, 102),
+                vmid -> {
+                  if (requests.incrementAndGet() == 1) {
+                    throw new CommandInterruptedException(
+                        "The progress could not be stored", new IllegalStateException());
+                  }
+                  return "task";
                 }));
     assertEquals(1, requests.get());
   }
@@ -80,12 +104,20 @@ class ProxmoxVmidClaimTest {
         () ->
             ProxmoxVmidClaim.claim(
                 "c",
+                Set.of(),
                 answers(100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110),
                 vmid -> {
                   requests.incrementAndGet();
                   throw new IllegalStateException("taken");
                 }));
     assertEquals(10, requests.get());
+  }
+
+  @Test
+  void aNumberWithBackupsOfAnEarlierVmIsNotUsed() throws Exception {
+    var claimed = ProxmoxVmidClaim.claim("d", Set.of(105, 106), answers(105), vmid -> "task");
+
+    assertEquals(107, claimed.vmid());
   }
 
   /** Each key has a lock of its own, as each process has. */
@@ -115,7 +147,7 @@ class ProxmoxVmidClaimTest {
                 process ->
                     () -> {
                       for (int i = 0; i < 300; i++) {
-                        ProxmoxVmidClaim.claim(process, nextId, create);
+                        ProxmoxVmidClaim.claim(process, Set.of(), nextId, create);
                       }
                       return null;
                     })

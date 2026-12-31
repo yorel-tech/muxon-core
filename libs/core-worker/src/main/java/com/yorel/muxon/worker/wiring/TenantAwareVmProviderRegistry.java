@@ -26,7 +26,9 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.resolver.TransactionalGrantProviderResolver;
 import com.yorel.muxon.providers.MockVmProvider;
 import com.yorel.muxon.providers.VmProvider;
+import com.yorel.muxon.providers.backup.BackupProvider;
 import com.yorel.muxon.providers.libvirt.LibvirtVmProvider;
+import com.yorel.muxon.providers.proxmox.ProxmoxBackups;
 import com.yorel.muxon.providers.proxmox.ProxmoxNodeInventoryProvider;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmProvider;
 import java.util.ArrayList;
@@ -392,6 +394,14 @@ public class TenantAwareVmProviderRegistry {
                   providerUuid, providerRepository, vmRepository, nodeRepository));
       default -> Optional.empty();
     };
+  }
+
+  /** Backups of the provider's VMs. Empty when it does not exist or does not support them. */
+  public Optional<BackupProvider> backupsOf(UUID providerId) {
+    return providerRepository
+        .findById(providerId)
+        .filter(provider -> provider.getType() == ProviderType.PROXMOX)
+        .map(provider -> ProxmoxBackups.connect(provider.getEndpoint(), provider.getCredentials()));
   }
 
   public Map<String, VmProvider> getAllProviders() {

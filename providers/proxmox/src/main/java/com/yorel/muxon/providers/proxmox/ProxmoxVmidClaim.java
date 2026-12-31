@@ -15,7 +15,9 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.db.queue.Interruptions;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -44,24 +46,40 @@ final class ProxmoxVmidClaim {
 
   private ProxmoxVmidClaim() {}
 
-  static <T> Claimed<T> claim(String cluster, NextId nextId, Create<T> create) throws Exception {
+  /**
+   * @param held numbers that must not be used although they are free, because backups of an earlier
+   *     VM with that number still exist
+   */
+  static <T> Claimed<T> claim(String cluster, Set<Integer> held, NextId nextId, Create<T> create)
+      throws Exception {
     synchronized (CLUSTERS.computeIfAbsent(cluster, key -> new Object())) {
       int free = nextId.get();
-      int vmid = free;
+      int vmid = skipHeld(free, held);
       for (int attempt = 1; ; attempt++) {
         try {
           return new Claimed<>(vmid, create.request(vmid));
         } catch (Exception e) {
+          // Progress could not be stored. Proxmox may have accepted the request already, and then
+          // the free number has changed because of this very VM.
+          Interruptions.rethrow(e);
           int nowFree = nextId.get();
           boolean taken = nowFree != free || isTaken(e);
           if (attempt == ATTEMPTS || !taken) {
             throw e;
           }
           free = nowFree;
-          vmid = free + ThreadLocalRandom.current().nextInt(1, SPREAD);
+          vmid = skipHeld(free + ThreadLocalRandom.current().nextInt(1, SPREAD), held);
         }
       }
     }
+  }
+
+  private static int skipHeld(int vmid, Set<Integer> held) {
+    int next = vmid;
+    while (held.contains(next)) {
+      next++;
+    }
+    return next;
   }
 
   private static boolean isTaken(Exception e) {

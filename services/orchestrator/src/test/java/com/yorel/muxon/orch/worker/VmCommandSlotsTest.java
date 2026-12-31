@@ -88,6 +88,26 @@ class VmCommandSlotsTest {
   }
 
   @Test
+  void longTransfersTakeNoSlotButKeepTheOrderOfTheirVm() {
+    UUID restored = UUID.randomUUID();
+    CountDownLatch transfersMayEnd = new CountDownLatch(1);
+    for (int i = 0; i < 10; i++) {
+      slots.runApart(i == 0 ? restored : UUID.randomUUID(), () -> await(transfersMayEnd));
+    }
+    CountDownLatch other = new CountDownLatch(1);
+    CountDownLatch same = new CountDownLatch(1);
+
+    slots.run(restored, () -> events.add("same"), same::countDown);
+    slots.run(UUID.randomUUID(), () -> events.add("other"), other::countDown);
+    await(other);
+    assertEquals(List.of("other"), events);
+    transfersMayEnd.countDown();
+    await(same);
+
+    assertEquals(List.of("other", "same"), events);
+  }
+
+  @Test
   void lessThanOneSlotIsRefused() {
     assertThrows(IllegalArgumentException.class, () -> new VmCommandSlots(0));
     assertTrue(slots.free() > 0);

@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.stereotype.Component;
 
 /**
@@ -90,6 +91,12 @@ public class RoleRegistry {
             Permission.BLUEPRINT_READ));
     FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
+
+  /** Actions of the enterprise edition that the workload roles have where they exist. */
+  private static final Map<String, Set<String>> EDITION_ACTIONS =
+      Map.of(
+          WORKLOAD_OPERATOR, Set.of("backup:read", "backup:create"),
+          WORKLOAD_USER, Set.of("backup:read"));
 
   private final PermissionRegistry permissionRegistry;
 
@@ -161,8 +168,9 @@ public class RoleRegistry {
               .filter(permissionRegistry::isAvailable)
               .collect(Collectors.toUnmodifiableSet());
       case WORKLOAD_OPERATOR, WORKLOAD_USER ->
-          FIXED_PERMISSIONS.get(roleName).stream()
-              .map(Permission::getAction)
+          Stream.concat(
+                  FIXED_PERMISSIONS.get(roleName).stream().map(Permission::getAction),
+                  EDITION_ACTIONS.get(roleName).stream().filter(permissionRegistry::isAvailable))
               .collect(Collectors.toUnmodifiableSet());
       default ->
           customRoles.actionsOf(roleName).stream()
@@ -297,6 +305,15 @@ public class RoleRegistry {
             "manageRules", actions.contains("approval_rules:manage"),
             "decideAny", actions.contains("approval:decide_any"),
             "decide", actions.contains("approval:decide")));
+
+    out.put(
+        "backup",
+        Map.of(
+            "managePolicies", actions.contains("backup_policy:manage"),
+            "view", actions.contains("backup:read"),
+            "create", actions.contains("backup:create"),
+            "manage", actions.contains("backup:manage"),
+            "restore", actions.contains("backup:restore")));
 
     out.put(
         "orchestration",
