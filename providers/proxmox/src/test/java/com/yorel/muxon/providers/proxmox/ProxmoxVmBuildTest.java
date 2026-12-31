@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmBuild.Built;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,7 @@ class ProxmoxVmBuildTest {
                 return build.create(
                     pve.baseUrl(),
                     "pve1",
+                    Set.of(),
                     () -> 101,
                     vmid -> {
                       assertEquals(REQUESTED, saved.state());

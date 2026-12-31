@@ -188,12 +188,12 @@ public final class ProxmoxVmInventory {
   }
 
   /** The value is a number, or {@code current=2048} in newer versions. */
-  private static int memoryMb(JsonNode config) {
+  static int memoryMb(JsonNode config) {
     String memory = config.path("memory").asString("").split(",")[0].replace("current=", "");
     return memory.isBlank() ? DEFAULT_MEMORY_MB : Integer.parseInt(memory.trim());
   }
 
-  private static List<Disk> disks(JsonNode config) {
+  static List<Disk> disks(JsonNode config) {
     List<String> devices = diskDevices(config);
     Set<Integer> taken =
         devices.stream()
@@ -283,7 +283,7 @@ public final class ProxmoxVmInventory {
     return size.setScale(0, RoundingMode.CEILING).intValueExact();
   }
 
-  private static String osType(String proxmoxType) {
+  static String osType(String proxmoxType) {
     String type = proxmoxType.toLowerCase(Locale.ROOT);
     if (type.matches("l2\\d")) {
       return "linux";

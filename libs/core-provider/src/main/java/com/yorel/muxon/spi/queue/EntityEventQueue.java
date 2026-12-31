@@ -105,6 +105,10 @@ public interface EntityEventQueue {
     String VM_DEVICE_CHANGED = "vm.device.changed";
     String VM_DEVICE_CHANGE_FAILED = "vm.device.change_failed";
     String VM_RESIZED = "vm.resized";
+    String VM_BACKUP_FINISHED = "vm.backup.finished";
+    String VM_BACKUP_DELETED = "vm.backup.deleted";
+    String VM_RESTORED = "vm.restored";
+    String VM_RESTORE_FAILED = "vm.restore.failed";
     String VM_SNAPSHOT_CREATED = "vm.snapshot.created";
     String VM_SNAPSHOT_CREATE_FAILED = "vm.snapshot.create_failed";
     String VM_SNAPSHOT_DELETED = "vm.snapshot.deleted";

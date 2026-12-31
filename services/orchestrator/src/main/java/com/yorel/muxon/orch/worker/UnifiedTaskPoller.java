@@ -20,6 +20,7 @@ import com.yorel.muxon.db.claims.DatabaseContact;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
+import com.yorel.muxon.spi.queue.VmQueueCommands;
 import com.yorel.muxon.worker.TaskRouter;
 import jakarta.annotation.PostConstruct;
 import java.time.Duration;
@@ -127,10 +128,12 @@ public class UnifiedTaskPoller {
       }
       for (CommandMessage cmd : commandQueue.pollCommands(EntityType.VM, free)) {
         claimedCommands.add(cmd);
-        vmCommands.run(
-            cmd.entityId(),
-            () -> claimedCommands.run(cmd, () -> taskRouter.route(cmd)),
-            this::fillVmSlots);
+        Runnable work = () -> claimedCommands.run(cmd, () -> taskRouter.route(cmd));
+        if (VmQueueCommands.isLongTransfer(cmd.queueType())) {
+          vmCommands.runApart(cmd.entityId(), work);
+        } else {
+          vmCommands.run(cmd.entityId(), work, this::fillVmSlots);
+        }
       }
     } catch (Exception e) {
       log.error("Error polling the VM command queue", e);
