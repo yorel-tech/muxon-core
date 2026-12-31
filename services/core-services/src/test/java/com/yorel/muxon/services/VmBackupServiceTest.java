@@ -276,7 +276,7 @@ class VmBackupServiceTest {
     assertEquals(VmStatus.PENDING, saved.getValue().getStatus());
     assertNotNull(saved.getValue().getSubnetId());
     GovernedChange asked = approvals.only();
-    assertEquals(GovernedChange.Kind.VM_RESTORE, asked.kind());
+    assertEquals(GovernedChange.Kind.VM_CREATE, asked.kind());
     assertEquals(8, asked.vms().getFirst().after().getCompute().getCpus());
     assertEquals("please", asked.note());
     verify(vmsService).validatePlacement(eq(tenantId), eq(grant.getId()), any(), any());

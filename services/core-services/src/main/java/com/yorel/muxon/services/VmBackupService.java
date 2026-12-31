@@ -217,7 +217,8 @@ public class VmBackupService {
           vmsService.requireFreeNames(grant.getId(), List.of(wanted.name()));
           approvals.admit(
               new GovernedChange(
-                  GovernedChange.Kind.VM_RESTORE,
+                  // Its request says that the new VM comes from a backup.
+                  GovernedChange.Kind.VM_CREATE,
                   tenantId,
                   grant.getId(),
                   source.backupId(),
