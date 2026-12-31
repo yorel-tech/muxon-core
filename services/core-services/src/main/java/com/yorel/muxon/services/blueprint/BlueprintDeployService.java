@@ -170,20 +170,42 @@ public class BlueprintDeployService {
    */
   public List<GovernedChange.VmChange> previewChanges(
       UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
+    return previewChanges(tenantId, blueprintId, grantId, null, inputs);
+  }
+
+  /**
+   * @param stackName for the names of the VMs, or null when it is not known yet
+   */
+  public List<GovernedChange.VmChange> previewChanges(
+      UUID tenantId, UUID blueprintId, UUID grantId, String stackName, Map<String, Object> inputs) {
     requirePermissions(tenantId);
     return previewChanges(
         tenantId,
         blueprintService.require(tenantId, blueprintId).getDefinition(),
         Map.of(),
         grantId,
+        stackName,
         inputs);
   }
 
   /** The same for a blueprint that is not one of the tenant's own. */
   public List<GovernedChange.VmChange> previewChanges(
       UUID tenantId, BlueprintSource source, UUID grantId, Map<String, Object> inputs) {
+    return previewChanges(tenantId, source, grantId, null, inputs);
+  }
+
+  /**
+   * @param stackName for the names of the VMs, or null when it is not known yet
+   */
+  public List<GovernedChange.VmChange> previewChanges(
+      UUID tenantId,
+      BlueprintSource source,
+      UUID grantId,
+      String stackName,
+      Map<String, Object> inputs) {
     requirePermissions(tenantId);
-    return previewChanges(tenantId, source.definition(), source.templateIds(), grantId, inputs);
+    return previewChanges(
+        tenantId, source.definition(), source.templateIds(), grantId, stackName, inputs);
   }
 
   private List<GovernedChange.VmChange> previewChanges(
@@ -191,6 +213,7 @@ public class BlueprintDeployService {
       String yaml,
       Map<String, UUID> templateIds,
       UUID grantId,
+      String stackName,
       Map<String, Object> inputs) {
     BlueprintDefinition definition = BlueprintParser.parse(yaml);
     Map<String, JsonNode> values =
@@ -198,7 +221,7 @@ public class BlueprintDeployService {
             definition.inputs(), toJson(inputs), objectMapper.valueToTree("preview"));
     return vmsService.preview(
         tenantId,
-        render(definition, values, "preview").stream()
+        render(definition, values, stackName == null ? "preview" : stackName).stream()
             .map(vm -> toRequest(tenantId, grantId, null, templateIds, vm).customization(null))
             .toList());
   }
