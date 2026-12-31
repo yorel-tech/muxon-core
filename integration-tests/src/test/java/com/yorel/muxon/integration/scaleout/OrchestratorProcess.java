@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.springframework.core.env.Environment;
 
@@ -38,7 +39,7 @@ final class OrchestratorProcess implements AutoCloseable {
 
   /**
    * @param database the environment of the test's own Spring context, whose database it shares
-   * @param settings more settings, as {@code name=value}
+   * @param settings settings to add or replace, as {@code name=value}
    */
   OrchestratorProcess(Environment database, String... settings) {
     try {
@@ -66,7 +67,12 @@ final class OrchestratorProcess implements AutoCloseable {
                   "muxon.worker.poll-delay-ms=200",
                   "muxon.worker.claim-timeout-seconds=" + CLAIM_TIMEOUT.toSeconds()),
               Stream.of(settings))
-          .map(setting -> "--" + setting)
+          .collect(
+              Collectors.toMap(
+                  setting -> setting.substring(0, setting.indexOf('=')),
+                  setting -> "--" + setting,
+                  (ours, theirs) -> theirs))
+          .values()
           .forEach(command::add);
       process =
           new ProcessBuilder(command)

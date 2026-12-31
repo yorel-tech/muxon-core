@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.bootstrap;
 
+import com.yorel.muxon.db.ServiceDefaults;
 import com.yorel.muxon.initializer.config.BootstrapConfig;
 import com.yorel.muxon.initializer.service.CoreInitializerService;
 import java.io.IOException;
@@ -119,6 +120,9 @@ public class BootstrapApplication implements CommandLineRunner {
     System.setProperty(
         "spring.datasource.driver-class-name",
         config.getMuxon().getDatasource().getDriverClassName());
+
+    // A migration can take longer than the services may wait for an answer.
+    System.setProperty(ServiceDefaults.SOCKET_TIMEOUT, "0");
 
     // Disable web application type since we don't need a web server
     System.setProperty("spring.main.web-application-type", "none");

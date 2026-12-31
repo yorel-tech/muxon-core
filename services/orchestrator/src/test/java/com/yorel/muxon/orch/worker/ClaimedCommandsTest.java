@@ -16,6 +16,8 @@
 package com.yorel.muxon.orch.worker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -30,6 +32,8 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -37,7 +41,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 class ClaimedCommandsTest {
 
   private final CommandQueue queue = mock(CommandQueue.class);
-  private final ClaimedCommands claimed = new ClaimedCommands(queue, 120);
+  private final ClaimedCommands claimed = new ClaimedCommands(queue, 120, 5);
   private final CommandMessage command =
       CommandMessage.builder()
           .id(UUID.randomUUID())
@@ -50,7 +54,7 @@ class ClaimedCommandsTest {
 
   @AfterEach
   void stop() {
-    claimed.stop();
+    claimed.close();
   }
 
   @Test
@@ -106,6 +110,92 @@ class ClaimedCommandsTest {
     run(() -> CommandCheckpoint.current().save(Map.of("step", "start")));
 
     verifyLeftAlone();
+  }
+
+  @Test
+  void whatHasNotStartedIsGivenBackWhenTheProcessStops() {
+    AtomicBoolean ran = new AtomicBoolean();
+    claimed.start();
+    claimed.add(command);
+
+    claimed.stop();
+    claimed.run(command, () -> ran.set(true));
+
+    verify(queue).releaseClaim(command);
+    assertFalse(ran.get());
+    assertFalse(claimed.accepting());
+  }
+
+  @Test
+  void aCommandThatIsClaimedWhileTheProcessStopsIsGivenBack() {
+    claimed.stop();
+
+    claimed.add(command);
+
+    verify(queue).releaseClaim(command);
+  }
+
+  @Test
+  void theProcessWaitsForWhatIsRunning() throws Exception {
+    CountDownLatch started = new CountDownLatch(1);
+    AtomicBoolean ended = new AtomicBoolean();
+    claimed.add(command);
+    Thread worker =
+        Thread.ofPlatform()
+            .start(
+                () ->
+                    claimed.run(
+                        command,
+                        () -> {
+                          started.countDown();
+                          sleep(500);
+                          ended.set(true);
+                        }));
+    started.await();
+
+    claimed.stop();
+
+    assertTrue(ended.get());
+    verify(queue, never()).releaseClaim(any());
+    worker.join();
+  }
+
+  @Test
+  void theProcessDoesNotWaitForEver() throws Exception {
+    ClaimedCommands impatient = new ClaimedCommands(queue, 120, 0);
+    CountDownLatch started = new CountDownLatch(1);
+    CountDownLatch end = new CountDownLatch(1);
+    impatient.add(command);
+    Thread worker =
+        Thread.ofPlatform()
+            .start(
+                () ->
+                    impatient.run(
+                        command,
+                        () -> {
+                          started.countDown();
+                          try {
+                            end.await();
+                          } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                          }
+                        }));
+    started.await();
+
+    impatient.stop();
+
+    verify(queue, never()).releaseClaim(any());
+    end.countDown();
+    worker.join();
+    impatient.close();
+  }
+
+  private static void sleep(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   private void run(Runnable work) {

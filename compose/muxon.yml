@@ -132,6 +132,8 @@ services:
   core-services:
     image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/core-services:${MUXON_VERSION:-latest}
     restart: unless-stopped
+    # Lets requests end.
+    stop_grace_period: 40s
     environment:
       MUXON_SKIP_BOOTSTRAP: "1"
       # Bearer token a Prometheus server sends to read /metrics. Empty: nothing can read them.
@@ -160,6 +162,8 @@ services:
   orchestrator:
     image: ${MUXON_IMAGE_PREFIX:-ghcr.io/yorel-tech/yorel}/orchestrator:${MUXON_VERSION:-latest}
     restart: unless-stopped
+    # Lets running jobs end, for as long as muxon.worker.shutdown-grace-seconds.
+    stop_grace_period: 75s
     command:
       - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
     secrets:

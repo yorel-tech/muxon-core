@@ -91,6 +91,9 @@ public class UnifiedTaskPoller {
     try {
       fillVmSlots();
       for (EntityType type : OTHER_TYPES) {
+        if (!claimedCommands.accepting()) {
+          return;
+        }
         List<CommandMessage> commands = commandQueue.pollCommands(type, pollBatchSize);
         if (commands.isEmpty()) {
           continue;
@@ -119,7 +122,7 @@ public class UnifiedTaskPoller {
   synchronized void fillVmSlots() {
     try {
       int free = Math.min(vmCommands.free(), pollBatchSize);
-      if (free == 0) {
+      if (free == 0 || !claimedCommands.accepting()) {
         return;
       }
       for (CommandMessage cmd : commandQueue.pollCommands(EntityType.VM, free)) {

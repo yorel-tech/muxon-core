@@ -17,6 +17,7 @@ dependencies {
 
     // Spring Boot starters
     implementation(libs.bundles.spring.boot.starter)
+    implementation("io.grpc:grpc-services") // health checks
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.postgresql)
     implementation(libs.spring.boot.starter.flyway)

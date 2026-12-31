@@ -42,6 +42,15 @@ public abstract class StorageIntegrationTestBase {
     return postgres;
   }
 
+  /** The server answers nothing any more, and its connections stay open, until it goes on. */
+  protected static void pauseDatabase() {
+    DockerClientFactory.instance().client().pauseContainerCmd(postgres.getContainerId()).exec();
+  }
+
+  protected static void resumeDatabase() {
+    DockerClientFactory.instance().client().unpauseContainerCmd(postgres.getContainerId()).exec();
+  }
+
   @DynamicPropertySource
   static void datasource(DynamicPropertyRegistry registry) {
     registry.add("spring.datasource.url", () -> postgres().getJdbcUrl());

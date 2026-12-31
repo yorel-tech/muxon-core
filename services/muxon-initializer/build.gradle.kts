@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(project(":libs:core-initializer"))
+    implementation(project(":libs:core-persistence"))
     implementation(libs.spring.boot.starter.web)
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.1")

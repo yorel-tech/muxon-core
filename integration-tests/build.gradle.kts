@@ -22,6 +22,7 @@ dependencies {
     testImplementation(libs.jackson.databind)
     testImplementation(libs.flyway.core)
     testImplementation(platform(libs.spring.grpc.dependencies))
+    testImplementation("io.grpc:grpc-services")
     testImplementation(libs.spring.grpc.client.spring.boot.starter) {
         exclude(group = "io.grpc", module = "grpc-netty")
     }

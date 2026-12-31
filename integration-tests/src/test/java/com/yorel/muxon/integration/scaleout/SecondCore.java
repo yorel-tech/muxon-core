@@ -47,6 +47,10 @@ final class SecondCore implements AutoCloseable {
     return context.getBean(type);
   }
 
+  int port() {
+    return Integer.parseInt(context.getEnvironment().getProperty("local.server.port"));
+  }
+
   @Override
   public void close() {
     context.close();

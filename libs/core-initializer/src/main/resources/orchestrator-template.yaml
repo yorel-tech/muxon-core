@@ -53,6 +53,8 @@ muxon:
     creates-per-node: 4
     # The work of a worker that died is taken over after this time.
     claim-timeout-seconds: 120
+    # How long a worker that is stopped waits for the commands it is carrying out.
+    shutdown-grace-seconds: 60
   provider:
     storage-discovery-execution-timeout-seconds: 300
 
