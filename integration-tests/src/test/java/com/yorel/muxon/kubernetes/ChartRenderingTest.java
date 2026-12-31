@@ -148,7 +148,9 @@ class ChartRenderingTest {
   void theCustomersCertificateReplacesTheAuthorityOfTheChart() throws Exception {
     String chart = render(HOST, "--set=gateway.tls.existingSecret=my-certificate");
 
-    assertFalse(chart.contains("muxon-ca"));
+    // The name on its own line, because muxon-cache starts the same way.
+    assertTrue(render(HOST).contains("ame: muxon-ca\n"));
+    assertFalse(chart.contains("ame: muxon-ca\n"));
     assertTrue(chart.contains("secretName: my-certificate"));
     assertTrue(chart.contains("/certs/tls.crt /certs/tls.key"));
   }
