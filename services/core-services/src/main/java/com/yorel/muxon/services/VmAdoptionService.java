@@ -224,7 +224,7 @@ public class VmAdoptionService {
 
   /** Overridden in tests. */
   ProxmoxVmInventory connect(ProviderEntity provider) {
-    return ProxmoxVmInventory.connect(provider.getEndpoint(), provider.getCredentials());
+    return ProxmoxVmInventory.connect(provider.getEndpoint(), provider.getConnectionCredentials());
   }
 
   private <T> T fromProxmox(ProviderEntity provider, Function<ProxmoxVmInventory, T> read) {

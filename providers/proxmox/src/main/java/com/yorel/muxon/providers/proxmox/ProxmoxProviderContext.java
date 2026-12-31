@@ -76,7 +76,7 @@ public class ProxmoxProviderContext implements ProviderContext {
   public ProviderConnectionInfo getConnectionInfo() {
     return ProviderConnectionInfo.builder()
         .endpoint(providerEntity.getEndpoint()) // Proxmox cluster URL
-        .credentials(providerEntity.getCredentials()) // API token or username/password
+        .credentials(providerEntity.getConnectionCredentials()) // API token or username/password
         .connectionConfig(
             Map.of(
                 "clusterEndpoint",
@@ -136,7 +136,7 @@ public class ProxmoxProviderContext implements ProviderContext {
   }
 
   public Map<String, String> getCredentials() {
-    return providerEntity.getCredentials();
+    return providerEntity.getConnectionCredentials();
   }
 
   public String getTargetNodeId() {

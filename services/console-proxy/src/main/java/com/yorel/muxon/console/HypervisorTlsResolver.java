@@ -19,6 +19,7 @@ import com.yorel.muxon.common.tls.HypervisorTls;
 import com.yorel.muxon.db.model.ConsoleSessionEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import java.net.URI;
 import java.util.Map;
 import org.springframework.stereotype.Component;
 
@@ -44,8 +45,14 @@ public class HypervisorTlsResolver {
             ? null
             : providerRepository
                 .findById(session.getProviderId())
-                .map(ProviderEntity::getCredentials)
+                .map(provider -> credentials(provider, session.getUpstreamWsUrl()))
                 .orElse(null);
     return HypervisorTls.fromCredentials(credentials);
+  }
+
+  private static Map<String, String> credentials(ProviderEntity provider, String url) {
+    return url == null || url.isBlank()
+        ? provider.getCredentials()
+        : provider.credentialsFor(URI.create(url.trim()));
   }
 }

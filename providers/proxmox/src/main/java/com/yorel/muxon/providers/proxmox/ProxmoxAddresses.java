@@ -16,6 +16,7 @@
 package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.common.tls.HypervisorTls;
+import com.yorel.muxon.db.model.ProviderEntity;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -37,7 +38,7 @@ public final class ProxmoxAddresses {
    * {@code endpoint} and an optional {@code tlsFingerprint}. It is put there for a connection and
    * is not stored with the credentials.
    */
-  public static final String ADDITIONAL_KEY = "additionalEndpoints";
+  public static final String ADDITIONAL_KEY = ProviderEntity.ADDITIONAL_ENDPOINTS_KEY;
 
   private static final int DEFAULT_PORT = 8006;
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -96,6 +97,10 @@ public final class ProxmoxAddresses {
   public Address current() {
     String inUse = IN_USE.get(key);
     return all.stream().filter(a -> a.endpoint().equals(inUse)).findFirst().orElse(all.getFirst());
+  }
+
+  List<Address> inConfiguredOrder() {
+    return all;
   }
 
   /** All addresses, starting with the one in use. */

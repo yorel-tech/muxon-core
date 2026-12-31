@@ -16,6 +16,7 @@
 package com.yorel.muxon.services;
 
 import com.yorel.muxon.api.enums.QueueStatus;
+import com.yorel.muxon.api.model.AdditionalEndpoint;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.Provider;
 import com.yorel.muxon.api.model.ProviderCapabilities;
@@ -59,6 +60,8 @@ public class ProvidersService {
 
   @Autowired private ProviderRepository providerRepository;
 
+  @Autowired private ProxmoxClusterCheck clusterCheck;
+
   @Autowired private DatacenterRepository datacenterRepository;
 
   @Autowired private FabricNetworkRepository fabricNetworkRepository;
@@ -97,6 +100,7 @@ public class ProvidersService {
     entity.setType(request.getType());
     entity.setEndpoint(request.getEndpoint());
     entity.setCredentials(request.getCredentials());
+    setAdditionalEndpoints(entity, request.getAdditionalEndpoints());
     entity.setMetadata(
         request.getMetadata() != null ? new HashMap<>(request.getMetadata()) : new HashMap<>());
     entity.setStatus(ProviderStatus.CONNECTING.name());
@@ -256,6 +260,7 @@ public class ProvidersService {
     if (request.getCredentials() != null) {
       entity.setCredentials(request.getCredentials());
     }
+    setAdditionalEndpoints(entity, request.getAdditionalEndpoints());
     if (request.getMetadata() != null) {
       entity.setMetadata(request.getMetadata());
     }
@@ -307,6 +312,7 @@ public class ProvidersService {
     if (credentials != null) {
       entity.setCredentials(credentials);
     }
+    setAdditionalEndpoints(entity, request.getAdditionalEndpoints());
     if (request.getMetadata() != null) {
       entity.setMetadata(request.getMetadata());
     }
@@ -567,6 +573,39 @@ public class ProvidersService {
     return savedEntity.getMetadata();
   }
 
+  /** Checks the list only when it changes, so that a node that is down blocks no other change. */
+  private void setAdditionalEndpoints(ProviderEntity entity, List<AdditionalEndpoint> requested) {
+    if (requested == null) {
+      return;
+    }
+    List<ProviderEntity.AdditionalEndpoint> endpoints =
+        requested.stream()
+            .map(
+                e ->
+                    new ProviderEntity.AdditionalEndpoint(
+                        e.getEndpoint(),
+                        e.getTlsFingerprint() == null || e.getTlsFingerprint().isBlank()
+                            ? null
+                            : e.getTlsFingerprint()))
+            .toList();
+    if (endpoints.equals(entity.getAdditionalEndpoints())) {
+      return;
+    }
+    if (!endpoints.isEmpty() && entity.getType() != ProviderType.PROXMOX) {
+      throw new IllegalArgumentException("Only Proxmox providers can have additional endpoints");
+    }
+    for (ProviderEntity.AdditionalEndpoint endpoint : endpoints) {
+      validateEndpointFormat(entity.getType(), endpoint.endpoint());
+      if (endpoint.tlsFingerprint() != null) {
+        HypervisorTls.validate(Map.of(HypervisorTls.FINGERPRINT_KEY, endpoint.tlsFingerprint()));
+      }
+    }
+    entity.setAdditionalEndpoints(endpoints);
+    if (!endpoints.isEmpty()) {
+      clusterCheck.verify(entity.getEndpoint(), entity.getConnectionCredentials());
+    }
+  }
+
   /** Validate endpoint format based on provider type */
   private void validateEndpointFormat(ProviderType type, String endpoint) {
     switch (type) {
@@ -635,6 +674,14 @@ public class ProvidersService {
     api.setName(entity.getName());
     api.setType(entity.getType());
     api.setEndpoint(entity.getEndpoint());
+    api.setAdditionalEndpoints(
+        entity.getAdditionalEndpoints().stream()
+            .map(
+                e ->
+                    new AdditionalEndpoint()
+                        .endpoint(e.endpoint())
+                        .tlsFingerprint(e.tlsFingerprint()))
+            .toList());
     if (entity.getType() == ProviderType.PROXMOX) {
       api.setTlsMode(
           Provider.TlsModeEnum.valueOf(HypervisorTls.modeOf(entity.getCredentials()).name()));

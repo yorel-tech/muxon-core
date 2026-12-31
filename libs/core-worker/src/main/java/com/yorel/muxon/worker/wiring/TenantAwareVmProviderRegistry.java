@@ -227,7 +227,7 @@ public class TenantAwareVmProviderRegistry {
     try {
       Map<String, Object> connectionInfo = new HashMap<>();
       connectionInfo.put("endpoint", providerEntity.getEndpoint());
-      connectionInfo.put("credentials", providerEntity.getCredentials());
+      connectionInfo.put("credentials", providerEntity.getConnectionCredentials());
       ProxmoxNodeInventoryProvider inventoryProvider = new ProxmoxNodeInventoryProvider();
       List<ProxmoxNodeInventoryProvider.DiscoveredNode> discovered =
           inventoryProvider.discoverNodes(connectionInfo);

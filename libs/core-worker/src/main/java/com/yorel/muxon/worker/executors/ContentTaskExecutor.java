@@ -168,7 +168,8 @@ public class ContentTaskExecutor {
       jobEvents.started(entry, jobId, "Uploading content library to Proxmox storage");
       Path artifactRoot = Path.of(artifactRootStr).toAbsolutePath().normalize();
       ProxmoxStorageUploader.PveAuthSession session =
-          proxmoxStorageUploader.authenticate(entity.getEndpoint(), entity.getCredentials());
+          proxmoxStorageUploader.authenticate(
+              entity.getEndpoint(), entity.getConnectionCredentials());
 
       List<ContentItemEntity> items = contentItemRepository.findByLibraryId(libraryId);
       List<ContentItemEntity> available =
@@ -357,7 +358,8 @@ public class ContentTaskExecutor {
                   () -> new IllegalStateException("Provider not found: " + entry.entityId()));
 
       ProxmoxLibraryCopies.Result result =
-          copiesOn(provider.getEndpoint(), provider.getCredentials()).delete(libraryId, itemIds);
+          copiesOn(provider.getEndpoint(), provider.getConnectionCredentials())
+              .delete(libraryId, itemIds);
       logger.info(
           "Content copy cleanup: jobId={}, libraryId={}, deleted={}, skippedStorages={}, problems={}",
           jobId,

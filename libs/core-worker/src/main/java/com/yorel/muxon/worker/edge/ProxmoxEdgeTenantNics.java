@@ -113,6 +113,6 @@ public class ProxmoxEdgeTenantNics implements EdgeTenantNics {
   }
 
   private static ProxmoxApiClient client(ProviderEntity provider) {
-    return new ProxmoxApiClient(provider.getEndpoint(), provider.getCredentials());
+    return new ProxmoxApiClient(provider.getEndpoint(), provider.getConnectionCredentials());
   }
 }

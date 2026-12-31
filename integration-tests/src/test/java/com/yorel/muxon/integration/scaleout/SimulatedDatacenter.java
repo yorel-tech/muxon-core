@@ -86,6 +86,17 @@ final class SimulatedDatacenter {
         datacenterId);
   }
 
+  /** Tells Muxon about another address of the cluster. */
+  void addAddress(ApplicationContext core, FakePveCluster proxmox, int port) {
+    ProviderRepository providers = core.getBean(ProviderRepository.class);
+    ProviderEntity provider = providers.findById(providerId).orElseThrow();
+    provider.setAdditionalEndpoints(
+        List.of(
+            new ProviderEntity.AdditionalEndpoint(
+                "https://127.0.0.1:" + port, proxmox.fingerprint())));
+    providers.save(provider);
+  }
+
   /** Stores a VM and the command that creates it. */
   UUID requestVm(String name) {
     UUID vmId = UUID.randomUUID();

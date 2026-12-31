@@ -140,7 +140,7 @@ public class ProviderTaskExecutor {
       ProviderConnectionInfo connectionInfo =
           ProviderConnectionInfo.builder()
               .endpoint(entity.getEndpoint())
-              .credentials(entity.getCredentials())
+              .credentials(entity.getConnectionCredentials())
               .connectionConfig(Map.of())
               .build();
 
@@ -413,7 +413,7 @@ public class ProviderTaskExecutor {
       ProviderEntity entity, String providerType) {
     Map<String, Object> connectionInfo = new HashMap<>();
     connectionInfo.put("endpoint", entity.getEndpoint());
-    connectionInfo.put("credentials", entity.getCredentials());
+    connectionInfo.put("credentials", entity.getConnectionCredentials());
     if ("libvirt".equals(providerType)) {
       connectionInfo.put("uri", entity.getEndpoint());
     }
@@ -470,7 +470,7 @@ public class ProviderTaskExecutor {
     ProviderConnectionInfo connectionInfo =
         ProviderConnectionInfo.builder()
             .endpoint(entity.getEndpoint())
-            .credentials(entity.getCredentials())
+            .credentials(entity.getConnectionCredentials())
             .connectionConfig(Map.of())
             .build();
 
@@ -498,7 +498,7 @@ public class ProviderTaskExecutor {
     List<ProxmoxNodeInventoryProvider.DiscoveredNode> discovered = snapshot.nodes();
     NodeClusterEntity cluster = resolveProxmoxInventoryCluster(entity, snapshot.clusterName());
     ProxmoxNodeSockets sockets =
-        ProxmoxNodeSockets.connect(entity.getEndpoint(), entity.getCredentials());
+        ProxmoxNodeSockets.connect(entity.getEndpoint(), entity.getConnectionCredentials());
     Set<String> seen = new HashSet<>();
     Instant now = Instant.now();
 
@@ -726,7 +726,7 @@ public class ProviderTaskExecutor {
       ProviderConnectionInfo connectionInfo =
           ProviderConnectionInfo.builder()
               .endpoint(entity.getEndpoint())
-              .credentials(entity.getCredentials())
+              .credentials(entity.getConnectionCredentials())
               .connectionConfig(Map.of())
               .build();
 

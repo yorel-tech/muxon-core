@@ -135,7 +135,8 @@ public class ProviderUsageRefresher {
 
   private Map<UUID, NodeUsage> readProxmox(ProviderEntity provider, List<NodeEntity> nodes) {
     Map<String, NodeUsage> byName =
-        ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getCredentials()).read();
+        ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getConnectionCredentials())
+            .read();
     Map<UUID, NodeUsage> usage = new HashMap<>();
     ProxmoxNodeSockets sockets = null;
     for (NodeEntity node : nodes) {
@@ -146,7 +147,9 @@ public class ProviderUsageRefresher {
       // One more request per node, so only until the count is known. Inventory sync renews it.
       if (reading.online() && node.getCpuSockets() == null) {
         if (sockets == null) {
-          sockets = ProxmoxNodeSockets.connect(provider.getEndpoint(), provider.getCredentials());
+          sockets =
+              ProxmoxNodeSockets.connect(
+                  provider.getEndpoint(), provider.getConnectionCredentials());
         }
         reading = reading.withCpuSockets(sockets.read(node.getExternalId()).orElse(0));
       }

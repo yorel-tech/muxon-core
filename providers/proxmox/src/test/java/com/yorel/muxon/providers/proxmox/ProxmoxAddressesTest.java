@@ -115,4 +115,42 @@ class ProxmoxAddressesTest {
     assertNull(all.get(1).credentials().get(HypervisorTls.FINGERPRINT_KEY));
     assertEquals("CC", all.get(2).credentials().get(HypervisorTls.FINGERPRINT_KEY));
   }
+
+  private static final String CLUSTER =
+      "[{\"type\":\"cluster\",\"name\":\"c\"},"
+          + "{\"type\":\"node\",\"name\":\"pve1\",\"ip\":\"10.0.0.1\",\"local\":%d},"
+          + "{\"type\":\"node\",\"name\":\"pve2\",\"ip\":\"%s\"}]";
+
+  @Test
+  void anAddressOfAnotherClusterIsRefused() {
+    try (MockPveServer first = new MockPveServer()) {
+      Map<String, String> credentials = with(second.baseUrl());
+      for (int i = 0; i < 2; i++) {
+        first.enqueueGet("/api2/json/cluster/status", CLUSTER.formatted(1, "10.0.0.2"));
+      }
+      second.enqueueGet("/api2/json/cluster/status", CLUSTER.formatted(0, "10.0.0.2"));
+      second.enqueueGet("/api2/json/cluster/status", CLUSTER.formatted(0, "10.9.9.9"));
+
+      ProxmoxClusterMembership.verify(first.baseUrl(), credentials);
+      var refused =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> ProxmoxClusterMembership.verify(first.baseUrl(), credentials));
+
+      assertEquals(
+          second.baseUrl() + " does not belong to the Proxmox cluster of " + first.baseUrl(),
+          refused.getMessage());
+    }
+  }
+
+  @Test
+  void anAddressThatIsDownOrListedTwiceIsRefused() {
+    second.enqueueGet("/api2/json/cluster/status", CLUSTER.formatted(1, "10.0.0.2"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ProxmoxClusterMembership.verify(second.baseUrl(), with(down)));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ProxmoxClusterMembership.verify(second.baseUrl(), with(second.baseUrl())));
+  }
 }

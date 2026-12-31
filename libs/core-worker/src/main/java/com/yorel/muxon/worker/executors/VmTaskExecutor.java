@@ -1896,7 +1896,7 @@ public class VmTaskExecutor {
             provider.getId(),
             () ->
                 new ProxmoxNetworkProvider(
-                    provider.getEndpoint(), provider.getCredentials(), exclusiveWork));
+                    provider.getEndpoint(), provider.getConnectionCredentials(), exclusiveWork));
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     NicAttachmentRef ref =
         new NicAttachmentRef(

@@ -352,7 +352,7 @@ public class ProxmoxVmProvider implements VmProvider {
             }
             ProxmoxVmPowerControl power =
                 ProxmoxVmPowerControl.connect(
-                    provider.get().getEndpoint(), provider.get().getCredentials());
+                    provider.get().getEndpoint(), provider.get().getConnectionCredentials());
             VmInfo vmInfo = action.apply(power, Integer.parseInt(externalId.trim()));
             logger.info(
                 "VM {} {} finished on Proxmox provider {}", request.vmId(), operation, providerId);
@@ -462,7 +462,7 @@ public class ProxmoxVmProvider implements VmProvider {
         providerRepository
             .findById(providerId)
             .orElseThrow(() -> new IllegalStateException("Provider not found"));
-    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getCredentials());
+    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getConnectionCredentials());
   }
 
   private static int vmid(String externalId) {
