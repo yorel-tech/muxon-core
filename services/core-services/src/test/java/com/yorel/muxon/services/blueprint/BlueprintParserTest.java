@@ -20,8 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.InputType;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -214,5 +216,40 @@ class BlueprintParserTest {
         vm(
             "customization: {windows: {adminPassword: \"${input.secret}\","
                 + " joinDomain: {domain: d, password: \"${input.secret}\"}}}"));
+  }
+
+  private static final String GROUPED =
+      """
+      formatVersion: 1
+      placementGroups:
+        db: {rule: apart, required: true}
+        near: {rule: together}
+      resources:
+        db: {type: vm, count: 3, template: t, placementGroup: %s, cpuType: x86-64-v3,
+             devices: [{type: gpu}]}
+      """;
+
+  @Test
+  void readsPlacementGroupsAndHardware() {
+    BlueprintDefinition blueprint = BlueprintParser.parse(GROUPED.formatted("db"));
+
+    assertEquals(
+        Map.of(
+            "db", new BlueprintDefinition.PlacementGroup(GroupRule.Kind.APART, true),
+            "near", new BlueprintDefinition.PlacementGroup(GroupRule.Kind.TOGETHER, false)),
+        blueprint.placementGroups());
+    assertTrue(blueprint.hasPlacementRules());
+    assertFalse(BlueprintParser.parse(WEB_AND_DB).hasPlacementRules());
+  }
+
+  @Test
+  void aGroupMustBeDeclaredWithAKnownRule() {
+    assertTrue(error(GROUPED.formatted("cache")).contains("resources.db.placementGroup: cache"));
+    assertTrue(
+        error(GROUPED.formatted("db").replace("rule: together", "rule: near"))
+            .contains("placementGroups.near.rule must be apart or together"));
+    assertTrue(
+        error(GROUPED.formatted("db").replace("rule: together", "rule: apart, strict: true"))
+            .contains("placementGroups.near.strict is not a known field"));
   }
 }

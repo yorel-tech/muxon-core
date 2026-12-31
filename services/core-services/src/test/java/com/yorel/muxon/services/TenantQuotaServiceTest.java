@@ -24,6 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.VmSpec;
@@ -172,5 +173,25 @@ class TenantQuotaServiceTest {
     disk.setSizeMb(sizeMb);
     disk.setStorageClass(storageClass);
     return disk;
+  }
+
+  @Test
+  void devicesNeedALimitOfTheirOwn() {
+    existing(vm(1, 512).devices(List.of(new DeviceRequest().type("gpu").count(1))));
+    VmSpec two = vm(1, 512).devices(List.of(new DeviceRequest().type("gpu").count(2)));
+
+    grant.setLimits(null);
+    assertThrows(QuotaExceededException.class, () -> service.checkVmFits(grantId, two));
+    grant.setLimits(Map.of("maxVms", 10));
+    assertThrows(QuotaExceededException.class, () -> service.checkVmFits(grantId, two));
+    grant.setLimits(Map.of("devices", Map.of("gpu", 2)));
+    QuotaExceededException ex =
+        assertThrows(QuotaExceededException.class, () -> service.checkVmFits(grantId, two));
+    assertEquals(
+        Map.of("devices.gpu", "devices of the type gpu: 2 requested, 1 of 2 in use"),
+        ex.getViolations());
+    grant.setLimits(Map.of("devices", Map.of("gpu", 3)));
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, two));
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, vm(1, 512)));
   }
 }

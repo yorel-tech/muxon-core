@@ -16,7 +16,6 @@
 package com.yorel.muxon.db.claims;
 
 import java.util.Collection;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -79,15 +78,6 @@ public class VmPlacements {
             UUID.class)
         .stream()
         .findFirst();
-  }
-
-  /** What is being built on these nodes, without the given VM. */
-  public List<Placement> on(Collection<UUID> nodeIds, UUID exceptVmId) {
-    return db.query(
-        "SELECT node_id, memory_mb FROM vm_placements"
-            + " WHERE node_id IN (:nodes) AND vm_id <> :vm",
-        new MapSqlParameterSource("nodes", nodeIds).addValue("vm", exceptVmId),
-        (row, i) -> new Placement(row.getObject("node_id", UUID.class), row.getLong("memory_mb")));
   }
 
   public void save(UUID vmId, Placement placement) {

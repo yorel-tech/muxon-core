@@ -29,6 +29,9 @@ final class LibvirtDeviceXml {
   private static final Pattern INTERFACE = Pattern.compile("(?s)<interface\\b.*?</interface>");
   private static final Pattern SOURCE_FILE = Pattern.compile("<source[^>]*\\bfile=['\"]([^'\"]+)");
 
+  private static final Pattern PCI_ADDRESS =
+      Pattern.compile("([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\\.([0-7])");
+
   private LibvirtDeviceXml() {}
 
   static String disk(String path, String target) {
@@ -56,6 +59,25 @@ final class LibvirtDeviceXml {
     }
     xml.append("      <model type='virtio'/>\n    </interface>");
     return xml.toString();
+  }
+
+  /**
+   * @param address such as {@code 0000:01:00.0}
+   */
+  static String hostDevice(String address) {
+    Matcher parts = PCI_ADDRESS.matcher(address == null ? "" : address);
+    if (!parts.matches()) {
+      throw new IllegalArgumentException("Not a PCI address: " + address);
+    }
+    return "<hostdev mode='subsystem' type='pci' managed='yes'><source><address domain='0x"
+        + parts.group(1)
+        + "' bus='0x"
+        + parts.group(2)
+        + "' slot='0x"
+        + parts.group(3)
+        + "' function='0x"
+        + parts.group(4)
+        + "'/></source></hostdev>";
   }
 
   /** The domain's disk with this target name, such as {@code vdb}. */

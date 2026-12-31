@@ -112,6 +112,8 @@ components:
           $ref: "#/components/schemas/ApprovalCapabilities"
         backup:
           $ref: "#/components/schemas/BackupCapabilities"
+        placement:
+          $ref: "#/components/schemas/PlacementCapabilities"
 
     BackupCapabilities:
       type: object
@@ -122,6 +124,17 @@ components:
         create: { type: boolean, description: "Back up a VM now (backup:create)." }
         manage: { type: boolean, description: "Choose the policy of a VM and delete manual backups (backup:manage)." }
         restore: { type: boolean, description: "Restore backups (backup:restore)." }
+
+    PlacementCapabilities:
+      type: object
+      description: Rules for where VMs run, in the enterprise edition. Always false in Core.
+      properties:
+        viewGroups: { type: boolean, description: "See placement groups (placement_group:read)." }
+        manageGroups: { type: boolean, description: "Change placement groups (placement_group:manage)." }
+        viewPolicies: { type: boolean, description: "See placement policies and host groups (placement_policy:read)." }
+        managePolicies: { type: boolean, description: "Change placement policies and host groups (placement_policy:manage)." }
+        viewHardware: { type: boolean, description: "See CPU types and device types with their servers (hardware_type:read)." }
+        manageHardware: { type: boolean, description: "Change CPU types and device types (hardware_type:manage)." }
 
     ShowbackCapabilities:
       type: object

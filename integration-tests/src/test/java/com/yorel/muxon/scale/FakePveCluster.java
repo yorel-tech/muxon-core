@@ -97,6 +97,15 @@ public final class FakePveCluster implements AutoCloseable {
   /** The setting and the volume of a second disk, by VM number. */
   private final Map<Integer, Map<String, String>> addedDisks = new ConcurrentHashMap<>();
 
+  /** What each VM was created with, by VM number. */
+  private final Map<Integer, Map<String, String>> created = new ConcurrentHashMap<>();
+
+  /** The CPU flags of the nodes that have others than usual. */
+  private final Map<String, String> cpuFlags = new ConcurrentHashMap<>();
+
+  /** The entries of each PCI mapping. */
+  private final Map<String, List<String>> pciMappings = new ConcurrentHashMap<>();
+
   private final Set<Integer> beingBackedUp = ConcurrentHashMap.newKeySet();
   private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
   private final AtomicLong nextTask = new AtomicLong();
@@ -183,6 +192,33 @@ public final class FakePveCluster implements AutoCloseable {
   /** The second disk of the VM, attached or not. */
   public Map<String, String> addedDisk(int vmid) {
     return addedDisks.getOrDefault(vmid, Map.of());
+  }
+
+  /** What the VM with this name was created with. */
+  public Map<String, String> createdWith(String name) {
+    return vms.values().stream()
+        .filter(vm -> vm.name().equals(name) || vm.name().startsWith(name + "-"))
+        .findFirst()
+        .map(vm -> created.getOrDefault(vm.vmid(), Map.of()))
+        .orElseThrow();
+  }
+
+  public void setCpuFlags(String node, String flags) {
+    cpuFlags.put(node, flags);
+  }
+
+  /** Adds a device of this node to a PCI resource mapping. */
+  public void mapPciDevice(String mapping, String node, String address) {
+    pciMappings
+        .computeIfAbsent(mapping, key -> new java.util.concurrent.CopyOnWriteArrayList<>())
+        .add("id=10de:26b9,node=" + node + ",path=" + address);
+  }
+
+  /** Moves a VM as an administrator of Proxmox can. */
+  public void move(String externalId, String node) {
+    vms.computeIfPresent(
+        Integer.parseInt(externalId),
+        (vmid, vm) -> new Vm(vmid, node, vm.name(), vm.notes(), vm.createdBy(), vm.running()));
   }
 
   /** VMs on each node. */
@@ -350,6 +386,11 @@ public final class FakePveCluster implements AutoCloseable {
       }
       String task = task(parts[2], "qmcreate", vmid);
       Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, notes, task, false));
+      if (previous == null) {
+        Map<String, String> options = new HashMap<>(query);
+        options.putAll(form);
+        created.put(vmid, options);
+      }
       return previous == null
           ? ok(task)
           : new Answer(
@@ -408,7 +449,19 @@ public final class FakePveCluster implements AutoCloseable {
                 .toList());
       }
       if (path.matches("/nodes/[^/]+/status")) {
-        return ok(Map.of("cpuinfo", Map.of("sockets", 2)));
+        return ok(
+            Map.of(
+                "cpuinfo",
+                Map.of(
+                    "sockets",
+                    2,
+                    "model",
+                    "AMD EPYC 9354 32-Core Processor",
+                    "flags",
+                    cpuFlags.getOrDefault(parts[2], "fpu sse4_2 avx2"))));
+      }
+      if (path.matches("/nodes/[^/]+/capabilities/qemu/cpu")) {
+        return ok(List.of(Map.of("name", "host"), Map.of("name", "x86-64-v3")));
       }
       if (path.matches("/nodes/[^/]+/storage")) {
         return ok(
@@ -417,6 +470,11 @@ public final class FakePveCluster implements AutoCloseable {
                 : storages());
       }
       switch (path) {
+        case "/cluster/mapping/pci":
+          return ok(
+              pciMappings.entrySet().stream()
+                  .map(entry -> Map.of("id", entry.getKey(), "map", entry.getValue()))
+                  .toList());
         case "/cluster/nextid":
           return ok(String.valueOf(lowestFreeVmid()));
         case "/cluster/status":
@@ -531,9 +589,17 @@ public final class FakePveCluster implements AutoCloseable {
 
   private Map<String, String> settings(Vm vm) {
     Map<String, String> settings = new HashMap<>(addedDisks.getOrDefault(vm.vmid(), Map.of()));
+    created.getOrDefault(vm.vmid(), Map.of()).entrySet().stream()
+        .filter(option -> option.getKey().startsWith("hostpci"))
+        .forEach(option -> settings.put(option.getKey(), option.getValue()));
     settings.put("name", vm.name());
     settings.put("description", vm.notes());
     return settings;
+  }
+
+  private long number(Vm vm, String option, long otherwise) {
+    String value = created.getOrDefault(vm.vmid(), Map.of()).get(option);
+    return value == null ? otherwise : Long.parseLong(value);
   }
 
   private static Answer ok(Object data) {
@@ -634,6 +700,24 @@ public final class FakePveCluster implements AutoCloseable {
     if (!"vm".equals(type)) {
       resources.addAll(nodes());
     }
+    if (type == null) {
+      for (String node : NODES) {
+        for (String storage : List.of("local", "local-lvm")) {
+          resources.add(
+              Map.of(
+                  "type",
+                  "storage",
+                  "node",
+                  node,
+                  "storage",
+                  storage,
+                  "maxdisk",
+                  20000 * GIB,
+                  "disk",
+                  0));
+        }
+      }
+    }
     if (type == null || "vm".equals(type)) {
       vms.values()
           .forEach(
@@ -651,7 +735,11 @@ public final class FakePveCluster implements AutoCloseable {
                           "name",
                           vm.name(),
                           "status",
-                          vm.running() ? "running" : "stopped")));
+                          vm.running() ? "running" : "stopped",
+                          "maxcpu",
+                          number(vm, "cores", 1),
+                          "maxmem",
+                          number(vm, "memory", 512) * 1024 * 1024)));
     }
     return resources;
   }

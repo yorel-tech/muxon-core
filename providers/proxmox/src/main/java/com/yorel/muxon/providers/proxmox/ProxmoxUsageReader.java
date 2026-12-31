@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.providers.usage.Guest;
 import com.yorel.muxon.providers.usage.NodeUsage;
 import com.yorel.muxon.providers.usage.StorageUsage;
 import java.util.ArrayList;
@@ -24,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
-/** Reads node and storage usage for a whole Proxmox cluster from {@code /cluster/resources}. */
+/** Reads nodes, storage and guests of a whole Proxmox cluster from {@code /cluster/resources}. */
 public final class ProxmoxUsageReader {
 
   private final ProxmoxApiClient client;
@@ -43,9 +44,22 @@ public final class ProxmoxUsageReader {
   public Map<String, NodeUsage> read() {
     JsonNode resources = client.get("/cluster/resources");
     Map<String, List<StorageUsage>> storageByNode = new HashMap<>();
+    Map<String, List<String>> storageNames = new HashMap<>();
+    Map<String, List<Guest>> guests = new HashMap<>();
     for (JsonNode row : resources) {
+      String type = row.path("type").asString("");
+      if ("storage".equals(type)) {
+        storageNames
+            .computeIfAbsent(row.path("node").asString(""), key -> new ArrayList<>())
+            .add(row.path("storage").asString(""));
+      }
+      if (("qemu".equals(type) || "lxc".equals(type)) && row.path("template").asInt(0) != 1) {
+        guests
+            .computeIfAbsent(row.path("node").asString(""), key -> new ArrayList<>())
+            .add(guest(row, type));
+      }
       long total = row.path("maxdisk").asLong(0);
-      if ("storage".equals(row.path("type").asString("")) && total > 0) {
+      if ("storage".equals(type) && total > 0) {
         String node = row.path("node").asString("");
         String storage = row.path("storage").asString("");
         boolean shared = row.path("shared").asInt(0) == 1;
@@ -76,14 +90,27 @@ public final class ProxmoxUsageReader {
           new NodeUsage(
               true,
               cpus,
-              0, // Only the node's own status has them; see ProxmoxNodeSockets.
               // Proxmox reports the load of a node as a fraction of all its CPUs.
               row.path("cpu").asDouble(0) * cpus,
               row.path("maxmem").asLong(0),
               row.path("mem").asLong(0),
-              storageByNode.get(name)));
+              storageByNode.get(name),
+              storageNames.get(name),
+              guests.getOrDefault(name, List.of()),
+              null, // ProxmoxHardwareReader reads the rest.
+              null));
     }
     return usage;
+  }
+
+  private static Guest guest(JsonNode row, String type) {
+    return new Guest(
+        row.path("vmid").asString(""),
+        row.path("name").asString(""),
+        row.path("maxcpu").asInt(0),
+        row.path("maxmem").asLong(0) / (1024 * 1024),
+        // Containers cannot have any. Those of a VM are in its configuration.
+        "lxc".equals(type) ? List.of() : null);
   }
 
   /** The ticket endpoint needs a realm; inventory sync defaults it to {@code pam} as well. */

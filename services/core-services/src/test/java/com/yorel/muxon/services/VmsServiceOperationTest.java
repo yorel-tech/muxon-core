@@ -254,4 +254,15 @@ class VmsServiceOperationTest {
   private String installFrom(UUID isoId) {
     return objectMapper.writeValueAsString(new InstallSpec(isoId, null));
   }
+
+  @Test
+  void aVmWithDevicesIsNotSuspended() {
+    vm.setSpec("{\"devices\":[{\"type\":\"gpu\",\"count\":1}]}");
+
+    IllegalStateException refused =
+        assertThrows(IllegalStateException.class, () -> service.suspendVm(tenantId, vm.getId()));
+
+    assertEquals(true, refused.getMessage().contains("such as a GPU"));
+    verifyNoInteractions(workflow);
+  }
 }

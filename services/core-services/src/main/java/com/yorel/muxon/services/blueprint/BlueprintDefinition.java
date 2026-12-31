@@ -16,6 +16,7 @@
 package com.yorel.muxon.services.blueprint;
 
 import com.google.re2j.Pattern;
+import com.yorel.muxon.db.placement.GroupRule;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -26,8 +27,24 @@ import tools.jackson.databind.JsonNode;
  *
  * @param inputs by name, in the order they are declared
  * @param resources properties of each VM resource by name, with expressions not replaced yet
+ * @param placementGroups by name. Each deployment gets its own.
  */
-record BlueprintDefinition(Map<String, Input> inputs, Map<String, JsonNode> resources) {
+record BlueprintDefinition(
+    Map<String, Input> inputs,
+    Map<String, JsonNode> resources,
+    Map<String, PlacementGroup> placementGroups) {
+
+  /**
+   * @param required whether a VM that would break the rule is refused
+   */
+  record PlacementGroup(GroupRule.Kind rule, boolean required) {}
+
+  /** Whether it has something that only the enterprise edition can do. */
+  boolean hasPlacementRules() {
+    return !placementGroups.isEmpty()
+        || resources.values().stream()
+            .anyMatch(vm -> vm.hasNonNull("cpuType") || !vm.path("devices").isEmpty());
+  }
 
   enum InputType {
     STRING,

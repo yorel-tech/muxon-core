@@ -17,6 +17,7 @@ package com.yorel.muxon.db.model;
 
 import com.yorel.muxon.api.model.Node;
 import com.yorel.muxon.api.model.Resources;
+import com.yorel.muxon.providers.usage.NodeDevices;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
@@ -85,6 +86,39 @@ public class NodeEntity extends BaseEntity {
   @JdbcTypeCode(SqlTypes.JSON)
   @Column(columnDefinition = "jsonb")
   private Resources resources;
+
+  /** INTEL or AMD, or null until the hypervisor has reported it. */
+  @Column(name = "cpu_vendor")
+  private String cpuVendor;
+
+  @JdbcTypeCode(SqlTypes.ARRAY)
+  @Column(name = "cpu_flags", columnDefinition = "text[]")
+  private List<String> cpuFlags;
+
+  /** The CPU models that the hypervisor can give to a VM on this node. */
+  @JdbcTypeCode(SqlTypes.ARRAY)
+  @Column(name = "cpu_models", columnDefinition = "text[]")
+  private List<String> cpuModels;
+
+  /** The storages that this node can use, or null until they are known. */
+  @JdbcTypeCode(SqlTypes.ARRAY)
+  @Column(name = "storages", columnDefinition = "text[]")
+  private List<String> storages;
+
+  /** What can be passed through to VMs, or null until it is known. */
+  @JdbcTypeCode(SqlTypes.JSON)
+  @Column(columnDefinition = "jsonb")
+  private List<NodeDevices> devices;
+
+  /** Guests that Muxon does not manage. */
+  @Column(name = "other_guests", nullable = false)
+  private int otherGuests;
+
+  @Column(name = "other_vcpus", nullable = false)
+  private int otherVcpus;
+
+  @Column(name = "other_memory_mb", nullable = false)
+  private long otherMemoryMb;
 
   // Constructors
   public NodeEntity() {}
@@ -201,5 +235,69 @@ public class NodeEntity extends BaseEntity {
   // Helper methods
   public boolean isActive() {
     return status == Node.StatusEnum.READY;
+  }
+
+  public String getCpuVendor() {
+    return cpuVendor;
+  }
+
+  public void setCpuVendor(String cpuVendor) {
+    this.cpuVendor = cpuVendor;
+  }
+
+  public List<String> getCpuFlags() {
+    return cpuFlags;
+  }
+
+  public void setCpuFlags(List<String> cpuFlags) {
+    this.cpuFlags = cpuFlags;
+  }
+
+  public List<String> getCpuModels() {
+    return cpuModels;
+  }
+
+  public void setCpuModels(List<String> cpuModels) {
+    this.cpuModels = cpuModels;
+  }
+
+  public List<String> getStorages() {
+    return storages;
+  }
+
+  public void setStorages(List<String> storages) {
+    this.storages = storages;
+  }
+
+  public List<NodeDevices> getDevices() {
+    return devices;
+  }
+
+  public void setDevices(List<NodeDevices> devices) {
+    this.devices = devices;
+  }
+
+  public int getOtherGuests() {
+    return otherGuests;
+  }
+
+  public void setOtherGuests(int otherGuests) {
+    this.otherGuests = otherGuests;
+  }
+
+  public int getOtherVcpus() {
+    return otherVcpus;
+  }
+
+  public void setOtherVcpus(int otherVcpus) {
+    this.otherVcpus = otherVcpus;
+  }
+
+  public long getOtherMemoryMb() {
+    return otherMemoryMb;
+  }
+
+  public void setOtherMemoryMb(long otherMemoryMb) {
+    this.otherMemoryMb = otherMemoryMb;
   }
 }

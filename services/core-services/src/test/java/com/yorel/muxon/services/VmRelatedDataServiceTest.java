@@ -25,6 +25,7 @@ import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
+import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
@@ -36,6 +37,7 @@ import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatace
 import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.actions.VmActionPolicy;
 import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.placement.VmPlacement;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -135,5 +137,19 @@ class VmRelatedDataServiceTest {
     when(item.getId()).thenReturn(UUID.randomUUID());
     when(item.getName()).thenReturn(name);
     return item;
+  }
+
+  @Test
+  void showsThePlacementGroup() {
+    VmPlacementGroup group = new VmPlacementGroup().id(UUID.randomUUID()).name("db");
+    VmPlacement placement = mock(VmPlacement.class);
+    when(placement.groupsOf(List.of(busy.getId(), idle.getId())))
+        .thenReturn(Map.of(busy.getId(), group));
+    service.setPlacement(placement);
+
+    service.addTo(List.of(busy, idle));
+
+    assertEquals(group, busy.getPlacementGroup());
+    assertNull(idle.getPlacementGroup());
   }
 }

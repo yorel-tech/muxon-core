@@ -17,7 +17,6 @@ package com.yorel.muxon.worker.executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -26,6 +25,9 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.Refusal;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
@@ -41,6 +43,7 @@ import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -73,6 +76,7 @@ class VmCreateFailureTest {
   @Mock StorageOverrideRepository storageOverrideRepository;
   @Mock SubnetRepository subnetRepository;
   @Mock TenantAwareVmProviderRegistry providerRegistry;
+  @Mock PlacementStore placementStore;
   @Mock VmProvider provider;
   @Mock ProviderContext context;
   @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1, ExclusiveWork.withinProcess());
@@ -101,7 +105,7 @@ class VmCreateFailureTest {
     when(context.getMetadata()).thenReturn(Map.of("targetNode", "pve1"));
     when(vmRepository.findById(vmId)).thenReturn(Optional.of(vm));
     when(provider.id()).thenReturn("proxmox");
-    when(providerRegistry.createContextForNewVm(eq(grantId), eq(vmId), anyLong()))
+    when(providerRegistry.createContextForNewVm(eq(grantId), eq(vmId)))
         .thenReturn(Optional.of(context));
     when(providerRegistry.resolveProviderForTenantDatacenter(grantId))
         .thenReturn(Optional.of(provider));
@@ -129,8 +133,12 @@ class VmCreateFailureTest {
     verifyFailed("no free VM id");
   }
 
-  @SuppressWarnings("unchecked")
   private void verifyFailed(String message) {
+    verifyFailed("CREATION_FAILED", message);
+  }
+
+  @SuppressWarnings("unchecked")
+  private void verifyFailed(String code, String message) {
     ArgumentCaptor<Map<String, Object>> payload = ArgumentCaptor.forClass(Map.class);
     verify(entityEventQueue)
         .publishEntityEvent(
@@ -139,7 +147,21 @@ class VmCreateFailureTest {
             eq(EntityEventTypes.VM_CREATION_FAILED),
             any(),
             payload.capture());
-    assertEquals("CREATION_FAILED", payload.getValue().get("error_code"));
+    assertEquals(code, payload.getValue().get("error_code"));
     verify(commandQueue).markFailed(eq(command), contains(message));
+  }
+
+  @Test
+  void aVmThatNoNodeCanTakeFailsWithTheReason() {
+    when(providerRegistry.createContextForNewVm(eq(grantId), eq(vmId)))
+        .thenThrow(
+            new NoNodeFitsException(
+                new Refusal(
+                    "web",
+                    Map.of("pve1", List.of(new Refusal.Broken(Refusal.Rule.CPU_TYPE, "v3"))))));
+
+    executor.execute(command);
+
+    verifyFailed("PLACEMENT_IMPOSSIBLE", "pve1 (does not fit CPU type v3)");
   }
 }

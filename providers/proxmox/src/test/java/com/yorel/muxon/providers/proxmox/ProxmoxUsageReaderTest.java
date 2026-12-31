@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.providers.usage.Guest;
 import com.yorel.muxon.providers.usage.NodeUsage;
 import com.yorel.muxon.providers.usage.StorageUsage;
 import java.util.List;
@@ -76,5 +77,28 @@ class ProxmoxUsageReaderTest {
     assertFalse(
         ProxmoxUsageReader.withRealm(Map.of("username", "root@pam", "realm", "pam"))
             .containsKey("realm"));
+  }
+
+  @Test
+  void readsTheGuestsAndEveryStorageOfANode() {
+    server.enqueueGet(
+        "/api2/json/cluster/resources",
+        """
+        [{"type":"node","node":"pve1","status":"online","maxcpu":16},
+         {"type":"storage","node":"pve1","storage":"local"},
+         {"type":"storage","node":"pve1","storage":"pbs"},
+         {"type":"qemu","node":"pve1","vmid":100,"name":"web","maxcpu":4,"maxmem":8589934592,
+          "status":"stopped"},
+         {"type":"qemu","node":"pve1","vmid":900,"name":"golden","template":1,"maxcpu":4},
+         {"type":"lxc","node":"pve1","vmid":101,"name":"dns","maxcpu":1,"maxmem":536870912}]
+        """);
+
+    NodeUsage pve1 =
+        ProxmoxUsageReader.connect(server.baseUrl(), Map.of("apiToken", "t")).read().get("pve1");
+
+    assertEquals(List.of("local", "pbs"), pve1.storageNames());
+    assertEquals(
+        List.of(new Guest("100", "web", 4, 8192, null), new Guest("101", "dns", 1, 512, List.of())),
+        pve1.guests());
   }
 }

@@ -240,6 +240,11 @@ public class VmDayTwoService {
               if (memory && vm.getStatus() != VmStatus.ACTIVE) {
                 throw new IllegalStateException("Only a running VM has memory to include");
               }
+              if (memory && VmSpecs.hasDevices(objectMapper.readTree(vm.getSpec()))) {
+                throw new IllegalStateException(
+                    "This VM has devices of its server, such as a GPU, so its memory cannot be"
+                        + " included in a snapshot");
+              }
               // The seed disk is deleted after the first boot, and a revert would ask for it.
               if (vm.getCustomizationSeedPath() != null) {
                 throw new IllegalStateException(

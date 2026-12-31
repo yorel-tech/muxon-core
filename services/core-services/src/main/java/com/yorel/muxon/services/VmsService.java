@@ -96,6 +96,7 @@ import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.leases.LeaseTarget;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -215,6 +216,13 @@ public class VmsService {
     this.backups = backups;
   }
 
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
   private VmActions actions = VmActions.NONE;
 
   @Autowired
@@ -239,7 +247,8 @@ public class VmsService {
   }
 
   /** A checked VM that is not saved yet, or saved and not dispatched yet. */
-  public record NewVm(VmEntity entity, VmSpec spec, VmCreateRequest request, Instant expiresAt) {
+  public record NewVm(
+      VmEntity entity, VmSpec spec, VmCreateRequest request, Instant expiresAt, UUID datacenterId) {
 
     public GovernedChange.VmChange change() {
       return new GovernedChange.VmChange(entity.getName(), null, spec, request.getContentItemId());
@@ -270,6 +279,7 @@ public class VmsService {
                       original,
                       request.getApprovalNote()));
               save(tenantId, vm);
+              placement.check(grantId, List.of(vm.entity().getId()), true);
             });
     return dispatchCreate(tenantId, vm);
   }
@@ -285,8 +295,7 @@ public class VmsService {
     tenantQuotaService.checkVmsFit(grantId, vms.stream().map(NewVm::spec).toList());
     requireFreeNames(grantId, vms.stream().map(vm -> vm.entity().getName()).toList());
     vms.forEach(vm -> save(tenantId, vm));
-    // An edition can point to the rows in the same transaction.
-    vmRepository.flush();
+    placement.check(grantId, vms.stream().map(vm -> vm.entity().getId()).toList(), true);
     return vms;
   }
 
@@ -301,6 +310,7 @@ public class VmsService {
     leaseService.created(LeaseTarget.vm(vm.entity().getId(), tenantId), vm.expiresAt());
     // The edition can point to the row in the same transaction.
     vmRepository.flush();
+    placement.created(vm.datacenterId(), vm.entity().getId(), vm.spec());
     backups.created(tenantId, vm.entity().getId(), vm.request().getBackupPolicyId());
   }
 
@@ -395,6 +405,10 @@ public class VmsService {
       finalSpec.setCompute(
           computeProfileService.applyProfile(
               request.getComputeProfileId(), grant.getId(), finalSpec.getCompute()));
+      if (finalSpec.getDevices() == null || finalSpec.getDevices().isEmpty()) {
+        finalSpec.setDevices(
+            computeProfileService.devicesOf(request.getComputeProfileId(), grant.getId()));
+      }
     }
     if (tpl != null) {
       finalSpec = mergeTemplateIntoVmSpec(tpl, finalSpec);
@@ -402,6 +416,13 @@ public class VmsService {
     requireComputeSize(finalSpec);
     requireDiskCount(finalSpec);
     requireAllowedStorageClasses(tenantId, grant, finalSpec);
+    placement.prepare(
+        tenantId,
+        grant.getId(),
+        grant.getDatacenter().getId(),
+        request.getPlacementGroupId(),
+        finalSpec,
+        vm);
     vm.setSpec(vmSpecToJson(finalSpec));
     vm.setStatus(com.yorel.muxon.api.enums.VmStatus.PENDING);
     vm.setPowerState(com.yorel.muxon.api.enums.VmPowerState.UNKNOWN);
@@ -459,7 +480,7 @@ public class VmsService {
       }
     }
 
-    return new NewVm(vm, finalSpec, request, expiresAt);
+    return new NewVm(vm, finalSpec, request, expiresAt, grant.getDatacenter().getId());
   }
 
   /** Starts the creation of a saved VM. Marks the VM as failed if that is not possible. */
@@ -757,6 +778,11 @@ public class VmsService {
     requireNoTransfer(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be running to suspend");
+    }
+    if (VmSpecs.hasDevices(objectMapper.readTree(vm.getSpec()))) {
+      throw new IllegalStateException(
+          "This VM has devices of its server, such as a GPU, so it cannot be suspended. Stop it"
+              + " instead.");
     }
     JobResponse job =
         vmWorkflowStub.suspendVM(
@@ -1510,6 +1536,7 @@ public class VmsService {
     compute.setMemorySizeMb(reqMem);
     if (requestSpec != null && requestSpec.getCompute() != null) {
       compute.setNestedVirtualization(requestSpec.getCompute().getNestedVirtualization());
+      compute.setCpuType(requestSpec.getCompute().getCpuType());
     }
     out.setCompute(compute);
 
@@ -1553,6 +1580,7 @@ public class VmsService {
     if (requestSpec != null) {
       out.setNetwork(requestSpec.getNetwork());
       out.setOs(requestSpec.getOs());
+      out.setDevices(requestSpec.getDevices());
     }
     return out;
   }

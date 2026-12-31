@@ -32,6 +32,9 @@ record BlueprintVmProperties(
     String storageClass,
     List<Disk> disks,
     List<Network> networks,
+    String placementGroup,
+    String cpuType,
+    List<Device> devices,
     OsSpec os,
     VmCustomizationSpec customization,
     List<String> tags) {
@@ -39,7 +42,13 @@ record BlueprintVmProperties(
   BlueprintVmProperties {
     disks = disks == null ? List.of() : disks;
     networks = networks == null ? List.of() : networks;
+    devices = devices == null ? List.of() : devices;
   }
+
+  /**
+   * @param count 1 when null
+   */
+  record Device(String type, Integer count) {}
 
   record Disk(Integer sizeGb, String storageClass) {}
 

@@ -60,6 +60,11 @@ public final class VmSpecs {
     return false;
   }
 
+  /** Whether devices of the server are passed through to the VM. */
+  static boolean hasDevices(JsonNode spec) {
+    return !spec.path("devices").isEmpty();
+  }
+
   /** Records what a resize applied. */
   public static void applyResize(
       ObjectNode spec, Integer cpus, Integer memoryMb, java.util.Map<Integer, Long> diskSizesMb) {

@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.VmCreationRequest;
 import java.util.Collections;
 import java.util.HashMap;
@@ -121,23 +122,62 @@ class ProxmoxVmSizeTest {
 
   private static Map<String, Object> createParams(
       String compute, String disks, List<String> storage, String image, String... extraImages) {
-    ProviderEntity provider = new ProviderEntity();
-    provider.setId(UUID.randomUUID());
-    provider.setEndpoint("https://pve.example.com:8006");
-    ProxmoxProviderContext context = new ProxmoxProviderContext(provider, "pve", "1", "local-lvm");
-    VmCreationRequest request =
+    return params(
         VmCreationRequest.builder()
             .vmId(UUID.randomUUID())
             .spec("{\"compute\":" + compute + ",\"storage\":{\"disks\":" + disks + "}}")
             .sourceImagePath(image)
             .extraDiskImagePaths(List.of(extraImages))
-            .diskStorageNames(storage)
-            .providerContext(context)
-            .build();
+            .diskStorageNames(storage));
+  }
 
+  @Test
+  void theCpuTypeAndDevicesArePassedToProxmox() {
+    AttachedDevice gpu = new AttachedDevice("gpu", "l40s", null);
+    Map<String, Object> params = paramsWith("{}", "x86-64-v3", List.of(gpu, gpu));
+
+    assertEquals("x86-64-v3", params.get("cpu"));
+    assertEquals("q35", params.get("machine"));
+    assertEquals("mapping=l40s,pcie=1", params.get("hostpci0"));
+    assertEquals("mapping=l40s,pcie=1", params.get("hostpci1"));
+    assertFalse(params.containsKey("hostpci2"));
+    assertEquals(
+        "host", paramsWith("{\"nestedVirtualization\":true}", "x86-64-v3", List.of()).get("cpu"));
+    assertFalse(paramsWith("{}", null, List.of()).containsKey("machine"));
+  }
+
+  @Test
+  void aFailureWithDevicesSaysWhichPrivilegeIsMissing() {
+    List<AttachedDevice> gpu = List.of(new AttachedDevice("gpu", "l40s", null));
+
+    assertEquals(
+        "403 Permission check failed (/mapping/pci/l40s, Mapping.Use) The VM asks for devices of"
+            + " the type gpu. The Proxmox account needs the privilege Mapping.Use on the resource"
+            + " mapping.",
+        ProxmoxVmProvider.reason(
+            new RuntimeException("403 Permission check failed (/mapping/pci/l40s, Mapping.Use)"),
+            gpu));
+    assertEquals("x", ProxmoxVmProvider.reason(new RuntimeException("x"), List.of()));
+  }
+
+  private static Map<String, Object> paramsWith(
+      String compute, String cpuModel, List<AttachedDevice> devices) {
+    return params(
+        VmCreationRequest.builder()
+            .vmId(UUID.randomUUID())
+            .spec("{\"compute\":" + compute + "}")
+            .cpuModel(cpuModel)
+            .devices(devices));
+  }
+
+  private static Map<String, Object> params(VmCreationRequest.VmCreationRequestBuilder builder) {
+    ProviderEntity provider = new ProviderEntity();
+    provider.setId(UUID.randomUUID());
+    provider.setEndpoint("https://pve.example.com:8006");
+    ProxmoxProviderContext context = new ProxmoxProviderContext(provider, "pve", "1", "local-lvm");
     Map<String, Object> params = new HashMap<>();
     new ProxmoxVmProvider(provider.getId(), null, null, null)
-        .buildQemuCreateOptions(request, context)
+        .buildQemuCreateOptions(builder.providerContext(context).build(), context)
         .populateParams(params);
     return params;
   }

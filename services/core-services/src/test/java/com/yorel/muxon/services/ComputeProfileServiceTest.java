@@ -30,14 +30,20 @@ import com.yorel.muxon.api.model.ComputeProfile;
 import com.yorel.muxon.api.model.ComputeProfileCreate;
 import com.yorel.muxon.api.model.ComputeProfileUpdate;
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.CpuSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.Spec;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.ComputeProfileEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.TenantEntity;
+import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.repository.ComputeProfileRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.services.placement.PlacementPolicy;
+import com.yorel.muxon.services.placement.VmPlacementsForTests;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,6 +55,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 class ComputeProfileServiceTest {
@@ -207,5 +214,39 @@ class ComputeProfileServiceTest {
     grant.setId(id);
     grant.setTenant(tenant);
     return grant;
+  }
+
+  @Test
+  void profileGivesTheCpuTypeAndDevices() {
+    UUID id =
+        profile(
+            ownGrant,
+            "{\"cpu\":{\"cores\":2},\"memory\":{\"sizeMb\":4096},\"cpuType\":\"x86-64-v3\","
+                + "\"devices\":[{\"type\":\"gpu\",\"count\":2}]}");
+
+    assertEquals("x86-64-v3", service.applyProfile(id, ownGrant, null).getCpuType());
+    assertEquals(
+        "v4", service.applyProfile(id, ownGrant, new ComputeSpec().cpuType("v4")).getCpuType());
+    assertEquals(
+        List.of(new DeviceRequest().type("gpu").count(2)), service.devicesOf(id, ownGrant));
+    assertNull(service.devicesOf(profile(ownGrant, TWO_BY_FOUR), ownGrant));
+    assertThrows(RuntimeException.class, () -> service.devicesOf(id, UUID.randomUUID()));
+  }
+
+  @Test
+  void aProfileWithHardwareNeedsTheEnterpriseEdition() {
+    ComputeProfileCreate create =
+        new ComputeProfileCreate()
+            .name("gpu")
+            .tenantDatacenterGrantId(ownGrant)
+            .spec(new Spec().cpu(new CpuSpec().cores(2)).cpuType("x86-64-v3"));
+    ResponseStatusException refused =
+        assertThrows(ResponseStatusException.class, () -> service.createProfile(create));
+    assertEquals(422, refused.getStatusCode().value());
+
+    service.setPlacement(
+        VmPlacementsForTests.with(mock(PlacementPolicy.class), mock(PlacementStore.class)));
+    create.getSpec().getCpu().setType(CpuSpec.TypeEnum.HOST_PASSTHROUGH);
+    assertThrows(IllegalArgumentException.class, () -> service.createProfile(create));
   }
 }

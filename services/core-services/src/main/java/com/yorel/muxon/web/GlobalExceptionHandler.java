@@ -16,7 +16,10 @@
 package com.yorel.muxon.web;
 
 import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.Refusal;
 import com.yorel.muxon.services.AuditService;
+import com.yorel.muxon.services.InfrastructureAccess;
 import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
@@ -25,6 +28,7 @@ import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import com.yorel.muxon.web.exceptions.ResourceNotFoundException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,9 +53,12 @@ public class GlobalExceptionHandler {
   private static final Logger logger = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
   private final AuditService auditService;
+  private final InfrastructureAccess infrastructureAccess;
 
-  public GlobalExceptionHandler(AuditService auditService) {
+  public GlobalExceptionHandler(
+      AuditService auditService, InfrastructureAccess infrastructureAccess) {
     this.auditService = auditService;
+    this.infrastructureAccess = infrastructureAccess;
   }
 
   /** Handle permission denied exceptions. Returns HTTP 403 Forbidden. */
@@ -240,6 +247,38 @@ public class GlobalExceptionHandler {
             "QUOTA_EXCEEDED", ex.getMessage(), System.currentTimeMillis(), ex.getViolations());
 
     return ResponseEntity.unprocessableEntity().body(error);
+  }
+
+  /**
+   * No server can take a VM. The details have the rules by their kind, and the reasons of each
+   * server only for callers who may see the servers.
+   */
+  @ExceptionHandler(NoNodeFitsException.class)
+  public ResponseEntity<ErrorResponse> handleNoNodeFits(
+      NoNodeFitsException ex, WebRequest request) {
+
+    logError("No server fits", ex, request);
+
+    Refusal refusal = ex.refusal();
+    Map<String, String> details = new LinkedHashMap<>();
+    refusal
+        .rules()
+        .forEach(
+            broken ->
+                details.merge(
+                    broken.key(), broken.shownName(), (one, other) -> one + ", " + other));
+    if (infrastructureAccess.isAllowed()) {
+      refusal
+          .details()
+          .forEach((node, reasons) -> details.put("server " + node, String.join(", ", reasons)));
+    }
+    return ResponseEntity.unprocessableEntity()
+        .body(
+            new ErrorResponse(
+                NoNodeFitsException.CODE,
+                refusal.textForTenant(),
+                System.currentTimeMillis(),
+                details));
   }
 
   /** Handle illegal argument / business validation exceptions. Returns HTTP 400 Bad Request. */

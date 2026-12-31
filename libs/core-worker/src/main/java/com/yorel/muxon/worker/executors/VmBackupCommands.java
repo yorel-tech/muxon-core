@@ -16,11 +16,11 @@
 package com.yorel.muxon.worker.executors;
 
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.DiskStorageNames;
 import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.providers.ProviderContext;
-import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.backup.Backup;
@@ -211,8 +211,7 @@ class VmBackupCommands {
       UUID grantId = vm.getTenantDatacenterGrantId();
       ProviderContext context =
           providers
-              .createContextForNewVm(
-                  grantId, vm.getId(), VmComputeSize.fromSpec(vm.getSpec()).memoryMb())
+              .createContextForNewVm(grantId, vm.getId())
               .orElseThrow(() -> new IllegalStateException("Failed to create provider context"));
       var vmProvider =
           providers

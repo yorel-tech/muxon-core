@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.yorel.muxon.worker.executors;
+package com.yorel.muxon.db.placement;
 
 import com.yorel.muxon.db.model.StorageOverrideEntity;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
@@ -23,7 +23,7 @@ import java.util.Locale;
 import tools.jackson.databind.JsonNode;
 
 /** Picks the hypervisor storage for each of a new VM's disks from the disk's storage class. */
-final class DiskStorageNames {
+public final class DiskStorageNames {
 
   private DiskStorageNames() {}
 
@@ -35,7 +35,7 @@ final class DiskStorageNames {
    * @param spec the VM spec; may be null
    * @param providerId the VM provider's id, such as {@code proxmox-<uuid>}
    */
-  static List<String> resolve(
+  public static List<String> resolve(
       JsonNode spec, String providerId, StorageOverrideRepository overrides) {
     if (spec == null) {
       return List.of();

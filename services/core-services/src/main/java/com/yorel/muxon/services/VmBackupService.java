@@ -42,6 +42,7 @@ import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.backup.VmBackups;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.leases.LeaseTarget;
+import com.yorel.muxon.services.placement.VmPlacement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -104,6 +105,13 @@ public class VmBackupService {
   @Autowired
   void setActions(VmActions actions) {
     this.actions = actions;
+  }
+
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
   }
 
   private VmBackups backups = VmBackups.NONE;
@@ -232,6 +240,8 @@ public class VmBackupService {
           // The edition can point to the row in the same transaction.
           vmRepository.flush();
           backups.created(tenantId, vm.getId(), wanted.backupPolicyId());
+          // The operating system is what the backup says, so there is nobody to ask.
+          placement.check(grant.getId(), List.of(vm.getId()), false);
         });
     UUID jobId =
         dispatch(

@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.Link;
 import com.yorel.muxon.api.model.NetworkSpec;
@@ -58,6 +59,7 @@ import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -69,7 +71,9 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
@@ -552,5 +556,48 @@ class VmsServiceCreateQuotaTest {
     service.createVm(tenantId, request);
 
     assertEquals(sent, gate.only().request());
+  }
+
+  @Test
+  void theVmIsCheckedForPlacementBeforeItIsBuilt() {
+    VmPlacement placement = mock(VmPlacement.class);
+    service.setPlacement(placement);
+    UUID group = UUID.randomUUID();
+    request.setPlacementGroupId(group);
+    doThrow(new ResponseStatusException(HttpStatusCode.valueOf(422), "no server"))
+        .when(placement)
+        .check(grantId, List.of(vmId), true);
+
+    assertThrows(ResponseStatusException.class, () -> service.createVm(tenantId, request));
+
+    InOrder order = inOrder(placement, vms, transactions);
+    order
+        .verify(placement)
+        .prepare(eq(tenantId), eq(grantId), eq(datacenterId), eq(group), any(), any());
+    order.verify(vms).save(any());
+    order.verify(vms).flush();
+    order.verify(placement).created(eq(datacenterId), eq(vmId), any());
+    order.verify(transactions).rollback(any());
+    verify(workflow, never()).createVM(any());
+  }
+
+  @Test
+  void theSizeOfATemplateDoesNotHideTheHardwareThatWasAskedFor() {
+    when(workflow.createVM(any())).thenReturn(job);
+    VmPlacement placement = mock(VmPlacement.class);
+    service.setPlacement(placement);
+    UUID profile = UUID.randomUUID();
+    List<DeviceRequest> devices = List.of(new DeviceRequest().type("gpu").count(1));
+    when(profiles.applyProfile(eq(profile), eq(grantId), any()))
+        .thenReturn(new ComputeSpec().cpus(2).memorySizeMb(2048).cpuType("v3"));
+    when(profiles.devicesOf(profile, grantId)).thenReturn(devices);
+    request.setComputeProfileId(profile);
+
+    service.createVm(tenantId, request);
+
+    ArgumentCaptor<VmSpec> spec = ArgumentCaptor.forClass(VmSpec.class);
+    verify(placement).prepare(any(), any(), any(), any(), spec.capture(), any());
+    assertEquals("v3", spec.getValue().getCompute().getCpuType());
+    assertEquals(devices, spec.getValue().getDevices());
   }
 }

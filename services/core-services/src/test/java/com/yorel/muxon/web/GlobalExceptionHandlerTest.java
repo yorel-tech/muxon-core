@@ -20,7 +20,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.Refusal;
 import com.yorel.muxon.services.AuditService;
+import com.yorel.muxon.services.InfrastructureAccess;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -35,10 +38,12 @@ import org.springframework.web.method.annotation.ExceptionHandlerMethodResolver;
 /** Verifies fabric config validation failures surface as actionable HTTP 422 responses. */
 class GlobalExceptionHandlerTest {
 
+  private final InfrastructureAccess infrastructure = mock(InfrastructureAccess.class);
+
   private GlobalExceptionHandler handler() {
     AuditService audit = mock(AuditService.class);
     Mockito.doNothing().when(audit).logAction(anyString(), any(), any());
-    return new GlobalExceptionHandler(audit);
+    return new GlobalExceptionHandler(audit, infrastructure);
   }
 
   @Test
@@ -107,5 +112,27 @@ class GlobalExceptionHandlerTest {
         response.getBody().getMessage());
     assertEquals(
         "vCPUs: 4 requested, 14 of 16 in use", response.getBody().getDetails().get("maxCpus"));
+  }
+
+  @Test
+  void onlySystemAdministratorsReadWhyEachServerIsOut() {
+    NoNodeFitsException failure =
+        new NoNodeFitsException(
+            new Refusal(
+                "web",
+                Map.of(
+                    "pve1", java.util.List.of(new Refusal.Broken(Refusal.Rule.CPU_TYPE, "v3")))));
+
+    ResponseEntity<ErrorResponse> forTenant =
+        handler().handleNoNodeFits(failure, mock(WebRequest.class));
+    assertEquals(422, forTenant.getStatusCode().value());
+    assertEquals("PLACEMENT_IMPOSSIBLE", forTenant.getBody().getCode());
+    assertEquals(Map.of("cpuType", "v3"), forTenant.getBody().getDetails());
+    org.junit.jupiter.api.Assertions.assertFalse(forTenant.getBody().getMessage().contains("pve1"));
+
+    Mockito.when(infrastructure.isAllowed()).thenReturn(true);
+    assertEquals(
+        Map.of("cpuType", "v3", "server pve1", "does not fit CPU type v3"),
+        handler().handleNoNodeFits(failure, mock(WebRequest.class)).getBody().getDetails());
   }
 }

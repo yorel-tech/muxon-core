@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.VmComputeSize;
@@ -124,6 +125,33 @@ public class LibvirtXmlBuilder {
       CustomizationSeed customizationSeed,
       boolean enableGuestAgent,
       List<ResolvedNicAttachment> nics) {
+    return buildDomainXml(
+        vmId,
+        spec,
+        diskPaths,
+        isoAttachments,
+        customizationSeed,
+        enableGuestAgent,
+        nics,
+        null,
+        List.of());
+  }
+
+  /**
+   * As above, with the hardware that the VM asks for.
+   *
+   * @param cpuModel null for the CPU of the host
+   */
+  public static String buildDomainXml(
+      UUID vmId,
+      String spec,
+      List<String> diskPaths,
+      List<IsoAttachment> isoAttachments,
+      CustomizationSeed customizationSeed,
+      boolean enableGuestAgent,
+      List<ResolvedNicAttachment> nics,
+      String cpuModel,
+      List<AttachedDevice> devices) {
     List<IsoAttachment> isos = isoAttachments == null ? List.of() : isoAttachments;
     boolean anyBootableIso = isos.stream().anyMatch(IsoAttachment::bootable);
 
@@ -135,7 +163,9 @@ public class LibvirtXmlBuilder {
     xml.append("  <memory unit='MiB'>").append(size.memoryMb()).append("</memory>\n");
     xml.append("  <vcpu>").append(size.cpus()).append("</vcpu>\n");
     xml.append("  <os>\n");
-    xml.append("    <type arch='x86_64' machine='pc'>hvm</type>\n");
+    // Passing a device through as PCI Express needs q35.
+    String machine = devices.isEmpty() ? "pc" : "q35";
+    xml.append("    <type arch='x86_64' machine='").append(machine).append("'>hvm</type>\n");
     boolean installs = isos.stream().anyMatch(i -> INSTALL_ISO_DEVICE.equals(i.deviceName()));
     if (installs) {
       // Disk first, so the installer does not run again after it has installed.
@@ -152,9 +182,17 @@ public class LibvirtXmlBuilder {
     xml.append("    <acpi/>\n");
     xml.append("    <apic/>\n");
     xml.append("  </features>\n");
-    // Always the host's CPU, so nested virtualization needs no extra setting here.
-    xml.append("  <cpu mode='host-passthrough'>\n");
-    xml.append("  </cpu>\n");
+    if (cpuModel == null || size.nestedVirtualization()) {
+      // The host's CPU, so nested virtualization needs no extra setting here.
+      xml.append("  <cpu mode='host-passthrough'>\n");
+      xml.append("  </cpu>\n");
+    } else {
+      xml.append("  <cpu mode='custom' match='exact' check='partial'>\n");
+      xml.append("    <model fallback='forbid'>")
+          .append(escapeXmlText(cpuModel))
+          .append("</model>\n");
+      xml.append("  </cpu>\n");
+    }
     xml.append("  <clock offset='utc'>\n");
     xml.append("  </clock>\n");
     xml.append("  <on_poweroff>destroy</on_poweroff>\n");
@@ -209,6 +247,10 @@ public class LibvirtXmlBuilder {
     for (ResolvedNicAttachment nic :
         nics.isEmpty() ? Arrays.asList(new ResolvedNicAttachment[1]) : nics) {
       xml.append("    ").append(LibvirtDeviceXml.nic(nic)).append("\n");
+    }
+
+    for (AttachedDevice device : devices) {
+      xml.append("    ").append(LibvirtDeviceXml.hostDevice(device.address())).append("\n");
     }
 
     xml.append("    <console type='pty'>\n");
