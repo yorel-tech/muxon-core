@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services.blueprint;
 
+import com.google.re2j.Pattern;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,6 +48,7 @@ record BlueprintDefinition(Map<String, Input> inputs, Map<String, JsonNode> reso
   /**
    * @param defaultValue null when a value is required
    * @param options the only values allowed; empty when not limited
+   * @param pattern what a whole text must match, or null
    */
   record Input(
       String name,
@@ -57,5 +59,8 @@ record BlueprintDefinition(Map<String, Input> inputs, Map<String, JsonNode> reso
       List<JsonNode> options,
       Integer minimum,
       Integer maximum,
+      Integer minLength,
+      Integer maxLength,
+      Pattern pattern,
       boolean secret) {}
 }

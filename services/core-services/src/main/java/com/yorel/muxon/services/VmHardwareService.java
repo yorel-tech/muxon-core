@@ -21,6 +21,7 @@ import com.yorel.muxon.api.model.DeviceState;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.StorageSpec;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmDiskAddRequest;
 import com.yorel.muxon.api.model.VmNicAddRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
@@ -34,6 +35,7 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
@@ -80,6 +82,13 @@ public class VmHardwareService {
   @Autowired
   void setApprovals(Approvals approvals) {
     this.approvals = approvals;
+  }
+
+  private VmActions actions = VmActions.NONE;
+
+  @Autowired
+  void setActions(VmActions actions) {
+    this.actions = actions;
   }
 
   public VmOperationResponse addDisk(UUID tenantId, UUID vmId, VmDiskAddRequest request) {
@@ -226,6 +235,8 @@ public class VmHardwareService {
                   vmRepository
                       .findByIdAndTenantId(vmId, tenantId)
                       .orElseThrow(() -> new EntityNotFoundException("VM not found"));
+              actions.check(
+                  vm, VmDevices.DISK.equals(kind) ? VmAction.DISKS : VmAction.NETWORK_CARDS);
               // Two changes at once would pick the same slot.
               entityManager.refresh(vm, LockModeType.PESSIMISTIC_WRITE);
               requireChangeable(vm);

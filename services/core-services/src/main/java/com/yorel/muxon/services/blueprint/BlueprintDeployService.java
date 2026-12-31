@@ -40,7 +40,6 @@ import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
-import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintRenderer.RenderedVm;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Disk;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Network;
@@ -119,11 +118,32 @@ public class BlueprintDeployService {
       UUID tenantId, UUID blueprintId, BlueprintDeployRequest request) {
     requirePermissions(tenantId);
     BlueprintEntity blueprint = blueprintService.require(tenantId, blueprintId);
-    BlueprintDefinition definition = BlueprintParser.parse(blueprint.getDefinition());
-    List<RenderedVm> rendered =
-        render(definition, toJson(request.getInputs()), request.getStackName());
+    return deploy(
+        tenantId,
+        blueprint.getId(),
+        new BlueprintSource(
+            blueprint.getId(), blueprint.getDefinition(), Map.of(), request, (stack, vms) -> {}),
+        request);
+  }
 
-    Saved saved = transaction.execute(status -> save(tenantId, blueprint, request, rendered));
+  /** Deploys a blueprint that is not one of the tenant's own, with the same checks. */
+  public BlueprintDeployment deploy(
+      UUID tenantId, BlueprintSource source, BlueprintDeployRequest request) {
+    requirePermissions(tenantId);
+    return deploy(tenantId, null, source, request);
+  }
+
+  private BlueprintDeployment deploy(
+      UUID tenantId, UUID blueprintId, BlueprintSource source, BlueprintDeployRequest request) {
+    BlueprintDefinition definition = BlueprintParser.parse(source.definition());
+    List<RenderedVm> rendered =
+        render(
+            definition,
+            BlueprintInputs.resolve(definition.inputs(), toJson(request.getInputs())),
+            request.getStackName());
+
+    Saved saved =
+        transaction.execute(status -> save(tenantId, blueprintId, source, request, rendered));
 
     List<BlueprintVm> vms = new ArrayList<>();
     for (int i = 0; i < rendered.size(); i++) {
@@ -151,16 +171,35 @@ public class BlueprintDeployService {
   public List<GovernedChange.VmChange> previewChanges(
       UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
     requirePermissions(tenantId);
-    BlueprintDefinition definition =
-        BlueprintParser.parse(blueprintService.require(tenantId, blueprintId).getDefinition());
-    Map<String, JsonNode> given = toJson(inputs);
-    definition.inputs().values().stream()
-        .filter(Input::secret)
-        .forEach(input -> given.put(input.name(), objectMapper.valueToTree("preview")));
+    return previewChanges(
+        tenantId,
+        blueprintService.require(tenantId, blueprintId).getDefinition(),
+        Map.of(),
+        grantId,
+        inputs);
+  }
+
+  /** The same for a blueprint that is not one of the tenant's own. */
+  public List<GovernedChange.VmChange> previewChanges(
+      UUID tenantId, BlueprintSource source, UUID grantId, Map<String, Object> inputs) {
+    requirePermissions(tenantId);
+    return previewChanges(tenantId, source.definition(), source.templateIds(), grantId, inputs);
+  }
+
+  private List<GovernedChange.VmChange> previewChanges(
+      UUID tenantId,
+      String yaml,
+      Map<String, UUID> templateIds,
+      UUID grantId,
+      Map<String, Object> inputs) {
+    BlueprintDefinition definition = BlueprintParser.parse(yaml);
+    Map<String, JsonNode> values =
+        BlueprintInputs.resolve(
+            definition.inputs(), toJson(inputs), objectMapper.valueToTree("preview"));
     return vmsService.preview(
         tenantId,
-        render(definition, given, "preview").stream()
-            .map(vm -> toRequest(tenantId, grantId, null, vm).customization(null))
+        render(definition, values, "preview").stream()
+            .map(vm -> toRequest(tenantId, grantId, null, templateIds, vm).customization(null))
             .toList());
   }
 
@@ -173,10 +212,8 @@ public class BlueprintDeployService {
   }
 
   private static List<RenderedVm> render(
-      BlueprintDefinition definition, Map<String, JsonNode> given, String stackName) {
-    List<RenderedVm> rendered =
-        BlueprintRenderer.render(
-            definition, BlueprintInputs.resolve(definition.inputs(), given), stackName);
+      BlueprintDefinition definition, Map<String, JsonNode> values, String stackName) {
+    List<RenderedVm> rendered = BlueprintRenderer.render(definition, values, stackName);
     if (rendered.isEmpty()) {
       throw new IllegalArgumentException("With these inputs the blueprint creates no VM");
     }
@@ -185,7 +222,8 @@ public class BlueprintDeployService {
 
   private Saved save(
       UUID tenantId,
-      BlueprintEntity blueprint,
+      UUID blueprintId,
+      BlueprintSource source,
       BlueprintDeployRequest request,
       List<RenderedVm> rendered) {
     TenantDatacenterGrantEntity grant =
@@ -201,20 +239,23 @@ public class BlueprintDeployService {
             request.getDescription(),
             null,
             request.getExpiresAt() == null ? null : request.getExpiresAt().toInstant());
-    stack.setBlueprintId(blueprint.getId());
+    stack.setBlueprintId(blueprintId);
     List<VmCreateRequest> vms =
-        rendered.stream().map(vm -> toRequest(tenantId, grant.getId(), stack.getId(), vm)).toList();
+        rendered.stream()
+            .map(vm -> toRequest(tenantId, grant.getId(), stack.getId(), source.templateIds(), vm))
+            .toList();
     List<NewVm> saved = vmsService.saveVms(tenantId, grant.getId(), vms);
+    source.onSaved().saved(stack.getId(), saved.stream().map(vm -> vm.entity().getId()).toList());
     approvals.admit(
         new GovernedChange(
             GovernedChange.Kind.BLUEPRINT_DEPLOY,
             tenantId,
             grant.getId(),
-            blueprint.getId(),
+            source.id(),
             request.getStackName(),
             saved.stream().map(NewVm::change).toList(),
             null,
-            request,
+            source.request(),
             request.getApprovalNote()));
     return new Saved(stack.getId(), datacenterId, saved);
   }
@@ -233,7 +274,8 @@ public class BlueprintDeployService {
     }
   }
 
-  private VmCreateRequest toRequest(UUID tenantId, UUID grantId, UUID stackId, RenderedVm vm) {
+  private VmCreateRequest toRequest(
+      UUID tenantId, UUID grantId, UUID stackId, Map<String, UUID> templateIds, RenderedVm vm) {
     BlueprintVmProperties properties = vm.properties();
     String path = "resources." + vm.resource();
     if (properties.template() == null && properties.disks().isEmpty()) {
@@ -272,7 +314,11 @@ public class BlueprintDeployService {
             .customization(properties.customization())
             .spec(spec);
     if (properties.template() != null) {
-      request.setContentItemId(references.template(tenantId, properties.template()));
+      UUID fixed = templateIds.get(properties.template());
+      request.setContentItemId(
+          fixed != null
+              ? references.fixedTemplate(fixed, properties.template())
+              : references.template(tenantId, properties.template()));
     }
     if (properties.profile() != null) {
       request.setComputeProfileId(references.profile(tenantId, grantId, properties.profile()));

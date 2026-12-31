@@ -136,6 +136,15 @@ class BlueprintParserTest {
           {type: string, options: []}                   | inputs.x.options must be a list
           {type: integer, secret: true}                 | secret needs type string
           {type: string, secret: true, default: hunter2} | cannot have a default
+          {type: integer, minLength: 1}                 | need type string
+          {type: integer, pattern: a}                   | need type string
+          {type: string, minLength: -1}                 | minLength must be 0 or more
+          {type: string, maxLength: 0}                  | maxLength 1 or more
+          {type: string, minLength: 3, maxLength: 2}    | minLength is greater than maxLength
+          {type: string, pattern: '['}                  | inputs.x.pattern is not a valid RE2 expression
+          {type: string, pattern: '(a)\\1'}             | inputs.x.pattern is not a valid RE2 expression
+          {type: string, pattern: '[a-z]+', default: A1} | inputs.x.default must match the pattern [a-z]+
+          {type: string, maxLength: 2, default: abc}    | inputs.x.default must have at most 2 characters
           """)
   void rejectsWrongInputs(String input, String message) {
     String error =

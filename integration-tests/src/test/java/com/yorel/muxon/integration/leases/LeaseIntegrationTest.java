@@ -176,6 +176,24 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
   }
 
   @Test
+  void anOperatorCanChooseADatacenterForAVm() throws Exception {
+    String datacenters = "/api/v1/tenants/" + tenantId + "/datacenters";
+    JsonNode grants = ok(call("GET", datacenters + "?perPage=100", null, operator)).get("items");
+    assertEquals(1, grants.size());
+    assertEquals(grantId.toString(), grants.get(0).get("id").asString());
+
+    // Reading is all, only in the own tenant, and only for those who can create VMs.
+    assertEquals(
+        403, call("DELETE", datacenters + "/" + datacenterId, null, operator).statusCode());
+    assertEquals(
+        403,
+        call("GET", "/api/v1/tenants/" + UUID.randomUUID() + "/datacenters", null, operator)
+            .statusCode());
+    String user = signIn("workload:user", tenantId, "user@example.com");
+    assertEquals(403, call("GET", datacenters, null, user).statusCode());
+  }
+
+  @Test
   void aVmIsCreatedWithAnExpiryDate() throws Exception {
     Instant end = now.plus(3, ChronoUnit.DAYS);
     String request =

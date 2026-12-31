@@ -17,6 +17,7 @@ package com.yorel.muxon.services;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmDiskResize;
 import com.yorel.muxon.api.model.VmOperationResponse;
 import com.yorel.muxon.api.model.VmResizeRequest;
@@ -35,6 +36,7 @@ import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
@@ -101,10 +103,18 @@ public class VmDayTwoService {
     this.approvals = approvals;
   }
 
+  private VmActions actions = VmActions.NONE;
+
+  @Autowired
+  void setActions(VmActions actions) {
+    this.actions = actions;
+  }
+
   // ── Resize ────────────────────────────────────────────────────────────────
 
   public VmOperationResponse resize(UUID tenantId, UUID vmId, VmResizeRequest request) {
     VmEntity vm = requireVm(tenantId, vmId);
+    actions.check(vm, VmAction.RESIZE);
     ResizeVMRequest.Builder grpc =
         ResizeVMRequest.newBuilder()
             .setVmId(vm.getId().toString())
@@ -213,6 +223,7 @@ public class VmDayTwoService {
   public VmOperationResponse createSnapshot(
       UUID tenantId, UUID vmId, VmSnapshotCreateRequest request) {
     VmEntity vm = requireVm(tenantId, vmId);
+    actions.check(vm, VmAction.SNAPSHOTS);
     String name = request.getName().trim();
     if (name.isEmpty()) {
       throw new IllegalArgumentException("Give the snapshot a name");
@@ -265,6 +276,7 @@ public class VmDayTwoService {
 
   public VmOperationResponse deleteSnapshot(UUID tenantId, UUID vmId, UUID snapshotId) {
     VmEntity vm = requireVm(tenantId, vmId);
+    actions.check(vm, VmAction.SNAPSHOTS);
     VmSnapshotStatus[] before = new VmSnapshotStatus[1];
     VmSnapshotEntity snapshot =
         transaction.execute(
@@ -286,6 +298,7 @@ public class VmDayTwoService {
 
   public VmOperationResponse revertSnapshot(UUID tenantId, UUID vmId, UUID snapshotId) {
     VmEntity vm = requireVm(tenantId, vmId);
+    actions.check(vm, VmAction.SNAPSHOTS);
     VmSnapshotEntity snapshot =
         transaction.execute(
             status -> {

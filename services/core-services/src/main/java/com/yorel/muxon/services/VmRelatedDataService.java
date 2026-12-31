@@ -17,6 +17,7 @@ package com.yorel.muxon.services;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
@@ -24,6 +25,7 @@ import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.leases.Lease;
 import com.yorel.muxon.services.leases.LeaseModels;
 import com.yorel.muxon.services.leases.LeaseService;
@@ -39,11 +41,13 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
  * Adds to VMs what other tables know about them: the job in progress, and the names of the
- * datacenter, image and ISOs, and the expiry date. One query per table, however many VMs there are.
+ * datacenter, image and ISOs, the expiry date, and the actions that are closed. One query per
+ * table, however many VMs there are.
  */
 @Service
 public class VmRelatedDataService {
@@ -66,6 +70,13 @@ public class VmRelatedDataService {
     this.leaseService = leaseService;
   }
 
+  private VmActions actions = VmActions.NONE;
+
+  @Autowired
+  void setActions(VmActions actions) {
+    this.actions = actions;
+  }
+
   public void addTo(List<Vm> vms) {
     if (vms.isEmpty()) {
       return;
@@ -74,6 +85,7 @@ public class VmRelatedDataService {
     Map<UUID, String> datacenters = findDatacenterNames(vms);
     Map<UUID, String> contentItems = findContentItemNames(vms);
     Map<UUID, Lease> leases = findLeases(vms);
+    Map<UUID, Set<VmAction>> closed = actions.closedActions(vms.stream().map(Vm::getId).toList());
 
     for (Vm vm : vms) {
       JobEntity task = tasks.get(vm.getId());
@@ -83,9 +95,18 @@ public class VmRelatedDataService {
       vm.setInstallIsoName(nameOf(vm.getInstallIsoContentItemId(), contentItems));
       vm.setAttachedIsoNames(
           attachedIsoIds(vm).map(contentItems::get).filter(Objects::nonNull).toList());
+      vm.setRestrictedActions(
+          closed.getOrDefault(vm.getId(), Set.of()).stream()
+              .filter(action -> action != VmAction.DELETE || !VmActions.failed(status(vm)))
+              .sorted()
+              .toList());
       Lease lease = leases.get(vm.getId());
       vm.setLease(lease == null ? null : LeaseModels.toModel(leaseService.view(lease)));
     }
+  }
+
+  private static com.yorel.muxon.api.enums.VmStatus status(Vm vm) {
+    return com.yorel.muxon.api.enums.VmStatus.valueOf(vm.getStatus().name());
   }
 
   private Map<UUID, Lease> findLeases(List<Vm> vms) {

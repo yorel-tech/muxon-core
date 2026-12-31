@@ -52,6 +52,15 @@ components:
           type: integer
         maximum:
           type: integer
+        minLength:
+          type: integer
+          description: The fewest characters of a string.
+        maxLength:
+          type: integer
+          description: The most characters of a string.
+        pattern:
+          type: string
+          description: An expression in RE2 syntax that a whole string must match.
 
     Blueprint:
       type: object

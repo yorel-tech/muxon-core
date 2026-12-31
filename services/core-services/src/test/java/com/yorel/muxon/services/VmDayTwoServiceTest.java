@@ -23,9 +23,11 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmDiskResize;
 import com.yorel.muxon.api.model.VmResizeRequest;
 import com.yorel.muxon.api.model.VmSnapshotCreateRequest;
@@ -41,6 +43,8 @@ import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.actions.VmActionClosedException;
+import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -51,6 +55,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
@@ -125,6 +130,23 @@ class VmDayTwoServiceTest {
     assertEquals(30720, reserved.path("storage").path("disks").path(1).path("sizeMb").asInt());
     // The stored size only changes once the hypervisor reports it.
     assertEquals(SPEC, vm.getSpec());
+  }
+
+  @Test
+  void refusesWhatTheBlueprintOfTheVmClosed() {
+    service.setActions(
+        VmActionPoliciesForTests.closing(vm.getId(), VmAction.RESIZE, VmAction.SNAPSHOTS));
+    UUID snapshotId = UUID.randomUUID();
+
+    for (Executable change :
+        List.<Executable>of(
+            () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(4)),
+            () -> service.createSnapshot(tenantId, vm.getId(), named("a")),
+            () -> service.deleteSnapshot(tenantId, vm.getId(), snapshotId),
+            () -> service.revertSnapshot(tenantId, vm.getId(), snapshotId))) {
+      assertThrows(VmActionClosedException.class, change);
+    }
+    verifyNoInteractions(workflow);
   }
 
   @Test

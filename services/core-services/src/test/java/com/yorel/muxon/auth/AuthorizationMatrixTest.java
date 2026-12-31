@@ -141,6 +141,10 @@ class AuthorizationMatrixTest {
     {"PATCH", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels/{vpnTunnelId}", ADMINS},
     {"DELETE", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/vpn-tunnels/{vpnTunnelId}", ADMINS},
     {"POST", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/internet-gateway", ADMINS},
+    // The forms for VMs and blueprints offer the datacenters of the tenant.
+    {"GET", "/api/v1/tenants/{tenantId}/datacenters", NOT_USER},
+    {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/storage-classes", NOT_USER},
+    {"PUT", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}", SYSTEM_ONLY},
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/floating-ips", ADMINS},
     {"GET", "/api/v1/tenants/{tenantId}/vpcs/{vpcId}/load-balancers", EVERYONE},

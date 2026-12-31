@@ -28,6 +28,15 @@ final class BlueprintInputs {
 
   /** The value of every input. */
   static Map<String, JsonNode> resolve(Map<String, Input> inputs, Map<String, JsonNode> given) {
+    return resolve(inputs, given, null);
+  }
+
+  /**
+   * The same, but every secret input gets the placeholder, whatever was given. The placeholder is
+   * not checked, because no fixed text can follow the length and pattern of every input.
+   */
+  static Map<String, JsonNode> resolve(
+      Map<String, Input> inputs, Map<String, JsonNode> given, JsonNode secretPlaceholder) {
     for (String name : given.keySet()) {
       if (!inputs.containsKey(name)) {
         throw new IllegalArgumentException("The blueprint has no input named " + name);
@@ -36,6 +45,10 @@ final class BlueprintInputs {
     Map<String, JsonNode> values = new LinkedHashMap<>();
     inputs.forEach(
         (name, input) -> {
+          if (input.secret() && secretPlaceholder != null) {
+            values.put(name, secretPlaceholder);
+            return;
+          }
           JsonNode value = given.get(name);
           if (isMissing(value)) {
             value = input.defaultValue();
@@ -75,11 +88,30 @@ final class BlueprintInputs {
     if (input.maximum() != null && value.intValue() > input.maximum()) {
       throw new IllegalArgumentException(path + " must be at most " + input.maximum());
     }
+    if (input.type() == BlueprintDefinition.InputType.STRING) {
+      checkText(input, value.stringValue(), path);
+    }
     if (!input.options().isEmpty() && !input.options().contains(value)) {
       throw new IllegalArgumentException(
           path
               + " must be one of "
               + input.options().stream().map(JsonNode::asString).collect(Collectors.joining(", ")));
+    }
+  }
+
+  private static void checkText(Input input, String text, String path) {
+    int length = text.codePointCount(0, text.length());
+    if (input.minLength() != null && length < input.minLength()) {
+      throw new IllegalArgumentException(
+          path + " must have at least " + input.minLength() + " characters");
+    }
+    if (input.maxLength() != null && length > input.maxLength()) {
+      throw new IllegalArgumentException(
+          path + " must have at most " + input.maxLength() + " characters");
+    }
+    if (input.pattern() != null && !input.pattern().matcher(text).matches()) {
+      throw new IllegalArgumentException(
+          path + " must match the pattern " + input.pattern().pattern());
     }
   }
 
