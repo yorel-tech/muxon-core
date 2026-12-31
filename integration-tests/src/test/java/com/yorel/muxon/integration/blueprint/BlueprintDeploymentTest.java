@@ -185,6 +185,8 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
 
     BlueprintDeployment deployment = deploy(blueprint, "shop", Map.of());
 
+    // Only Enterprise has rules that hold a deployment for approval.
+    assertNull(deployment.getApproval());
     assertEquals(
         List.of("shop-db", "shop-web-1", "shop-web-2"),
         db.queryForList(
