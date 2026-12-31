@@ -47,5 +47,8 @@ public abstract class StorageIntegrationTestBase {
     registry.add("spring.datasource.url", () -> postgres().getJdbcUrl());
     registry.add("spring.datasource.username", () -> postgres().getUsername());
     registry.add("spring.datasource.password", () -> postgres().getPassword());
+    registry.add(
+        "muxon.content-libraries.upload-staging-path",
+        () -> System.getProperty("java.io.tmpdir") + "/muxon-test-uploads");
   }
 }

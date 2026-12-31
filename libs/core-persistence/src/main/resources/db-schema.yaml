@@ -210,6 +210,20 @@ tables:
       claim_id: { type: uuid, nullable: false }
       claimed_until: { type: timestamptz, nullable: false }
 
+  content_uploads:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      library_id: { type: uuid, nullable: false }
+      item_id: { type: uuid, nullable: false, references: content_items.id }
+      tenant_id: { type: uuid, nullable: true }
+      total_size: { type: bigint, nullable: false }
+      uploaded_bytes: { type: bigint, nullable: false }
+      chunk_size: { type: bigint, nullable: false }
+      expected_checksum: { type: text, nullable: false }
+      disk_index: { type: int, nullable: true }
+      completed: { type: boolean, nullable: false }
+      expires_at: { type: timestamptz, nullable: false }
+
   vm_placements:
     columns:
       vm_id: { type: uuid, nullable: false, primary_key: true, references: vms.id }

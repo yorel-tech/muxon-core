@@ -25,15 +25,16 @@ import com.yorel.muxon.db.model.ContentStorageEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.ContentStorageRepository;
+import com.yorel.muxon.services.content.ContentUploads.Upload;
+import com.yorel.muxon.spi.work.ExclusiveWork;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.RandomAccessFile;
 import java.net.URI;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -41,8 +42,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.springframework.core.io.Resource;
@@ -53,6 +54,7 @@ public class ContentItemUploadService {
 
   private static final long MAX_UPLOAD_BYTES = 50L * 1024 * 1024 * 1024;
   private static final int SESSION_TTL_HOURS = 24;
+  private static final Duration OTHER_DISK_WAIT = Duration.ofMinutes(10);
   private static final Pattern CONTENT_RANGE =
       Pattern.compile("^bytes\\s+(\\d+)-(\\d+)/(\\d+)\\s*$", Pattern.CASE_INSENSITIVE);
 
@@ -65,7 +67,9 @@ public class ContentItemUploadService {
   private final ContentStorageRepository contentStorageRepository;
   private final ContentStorageS3Uploader contentStorageS3Uploader;
   private final ContentItemUploadCompletionHandler completionHandler;
-  private final ConcurrentHashMap<UUID, UploadSession> sessions = new ConcurrentHashMap<>();
+  private final ContentUploads uploads;
+  private final UploadStaging staging;
+  private final ExclusiveWork work;
 
   public ContentItemUploadService(
       ContentLibraryService contentLibraryService,
@@ -76,7 +80,10 @@ public class ContentItemUploadService {
       ContentLibraryRepository contentLibraryRepository,
       ContentStorageRepository contentStorageRepository,
       ContentStorageS3Uploader contentStorageS3Uploader,
-      ContentItemUploadCompletionHandler completionHandler) {
+      ContentItemUploadCompletionHandler completionHandler,
+      ContentUploads uploads,
+      UploadStaging staging,
+      ExclusiveWork work) {
     this.contentLibraryService = contentLibraryService;
     this.contentItemService = contentItemService;
     this.contentItemRepository = contentItemRepository;
@@ -86,6 +93,9 @@ public class ContentItemUploadService {
     this.contentStorageRepository = contentStorageRepository;
     this.contentStorageS3Uploader = contentStorageS3Uploader;
     this.completionHandler = completionHandler;
+    this.uploads = uploads;
+    this.staging = staging;
+    this.work = work;
   }
 
   /** Returns a file URI to the stored artifact (client may use as download hint). */
@@ -157,33 +167,26 @@ public class ContentItemUploadService {
   private ContentItemUploadSession initiate(
       UUID libraryId, UUID itemId, UUID tenantId, ContentItemUploadInitiate body) {
     validateInitiate(body);
-    evictIfExpired();
-    UUID uploadId = UUID.randomUUID();
-    Path tempFile;
-    try {
-      tempFile = Files.createTempFile("muxon-upload-" + uploadId + "-", ".part");
-    } catch (Exception e) {
-      throw new IllegalStateException("Cannot create temp file for upload", e);
-    }
     long chunkSize =
         body.getChunkSizeHint() != null && body.getChunkSizeHint() > 0
             ? body.getChunkSizeHint()
             : 64L * 1024 * 1024;
-    Instant expiresAt = Instant.now().plus(SESSION_TTL_HOURS, ChronoUnit.HOURS);
-    UploadSession session =
-        new UploadSession(
-            uploadId,
+    Upload upload =
+        new Upload(
+            UUID.randomUUID(),
             libraryId,
             itemId,
             tenantId,
             body.getTotalSize(),
-            body.getExpectedChecksum(),
-            body.getChecksumAlgorithm().trim().toLowerCase(),
+            0,
             chunkSize,
-            tempFile,
-            expiresAt);
-    sessions.put(uploadId, session);
-    return toDto(session);
+            body.getExpectedChecksum().trim().toLowerCase(Locale.ROOT),
+            null,
+            false,
+            Instant.now().plus(SESSION_TTL_HOURS, ChronoUnit.HOURS));
+    staging.create(upload.id());
+    uploads.add(upload);
+    return toDto(upload);
   }
 
   private void validateInitiate(ContentItemUploadInitiate body) {
@@ -219,13 +222,28 @@ public class ContentItemUploadService {
 
   private ContentItemUploadSession getSession(
       UUID libraryId, UUID itemId, UUID tenantId, UUID uploadId) {
-    evictIfExpired();
-    UploadSession s = sessions.get(uploadId);
-    if (s == null) {
-      throw new EntityNotFoundException("Upload session not found: " + uploadId);
+    return toDto(openUpload(libraryId, itemId, tenantId, uploadId));
+  }
+
+  private Upload openUpload(UUID libraryId, UUID itemId, UUID tenantId, UUID uploadId) {
+    Upload upload = upload(libraryId, itemId, tenantId, uploadId);
+    if (upload.completed()) {
+      throw notFound(uploadId);
     }
-    assertSessionPath(s, libraryId, itemId, tenantId);
-    return toDto(s);
+    return upload;
+  }
+
+  private Upload upload(UUID libraryId, UUID itemId, UUID tenantId, UUID uploadId) {
+    return uploads
+        .find(uploadId)
+        .filter(upload -> upload.libraryId().equals(libraryId))
+        .filter(upload -> upload.itemId().equals(itemId))
+        .filter(upload -> Objects.equals(upload.tenantId(), tenantId))
+        .orElseThrow(() -> notFound(uploadId));
+  }
+
+  private static EntityNotFoundException notFound(UUID uploadId) {
+    return new EntityNotFoundException("Upload session not found: " + uploadId);
   }
 
   /**
@@ -253,12 +271,7 @@ public class ContentItemUploadService {
       UUID uploadId,
       String contentRange,
       Resource body) {
-    evictIfExpired();
-    UploadSession s = sessions.get(uploadId);
-    if (s == null) {
-      throw new EntityNotFoundException("Upload session not found: " + uploadId);
-    }
-    assertSessionPath(s, libraryId, itemId, tenantId);
+    Upload seen = openUpload(libraryId, itemId, tenantId, uploadId);
     if (contentRange == null || contentRange.isBlank()) {
       throw new IllegalArgumentException("Content-Range header is required");
     }
@@ -269,45 +282,36 @@ public class ContentItemUploadService {
     long start = Long.parseLong(m.group(1));
     long end = Long.parseLong(m.group(2));
     long total = Long.parseLong(m.group(3));
-    if (total != s.totalSize) {
+    if (total != seen.totalSize()) {
       throw new IllegalArgumentException("Content-Range total does not match session totalSize");
     }
-    if (start > end || end >= s.totalSize) {
+    if (start > end || end >= seen.totalSize()) {
       throw new IllegalArgumentException("Invalid Content-Range byte interval");
     }
     long chunkLen = end - start + 1;
 
-    synchronized (s) {
-      if (start < s.uploadedBytes) {
-        if (end < s.uploadedBytes) {
+    Optional<ExclusiveWork.Claim> free = work.tryClaim("upload:" + uploadId);
+    if (free.isEmpty()) {
+      return 308;
+    }
+    try (ExclusiveWork.Claim claim = free.get()) {
+      long received = openUpload(libraryId, itemId, tenantId, uploadId).uploadedBytes();
+      if (start < received) {
+        if (end < received) {
           return 200;
         }
         throw new IllegalArgumentException(
-            "Content-Range overlaps already uploaded data; resume from " + s.uploadedBytes);
+            "Content-Range overlaps already uploaded data; resume from " + received);
       }
-      if (start > s.uploadedBytes) {
+      if (start > received) {
         return 308;
       }
-      try (InputStream in = body.getInputStream();
-          RandomAccessFile raf = new RandomAccessFile(s.tempFile.toFile(), "rw")) {
-        raf.seek(start);
-        byte[] buf = new byte[8192];
-        long remaining = chunkLen;
-        while (remaining > 0) {
-          int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
-          if (n < 0) {
-            throw new IllegalArgumentException("Unexpected end of chunk body");
-          }
-          raf.write(buf, 0, n);
-          remaining -= n;
-        }
-      } catch (IllegalArgumentException e) {
-        throw e;
-      } catch (Exception e) {
+      try (InputStream in = body.getInputStream()) {
+        staging.write(uploadId, start, chunkLen, in);
+      } catch (IOException e) {
         throw new IllegalStateException("Failed to store upload chunk", e);
       }
-      s.uploadedBytes = end + 1;
-      return 200;
+      return uploads.advance(uploadId, received, end + 1) ? 200 : 308;
     }
   }
 
@@ -322,32 +326,39 @@ public class ContentItemUploadService {
   /**
    * Not transactional: hashing and storing a large file takes minutes, and no database connection
    * may be held for that long. The item is updated once the file is in place.
+   *
+   * <p>Core can die at any point of this. The client then asks again, and another copy goes on.
    */
   private void complete(UUID libraryId, UUID itemId, UUID tenantId, UUID uploadId) {
-    evictIfExpired();
-    UploadSession s = sessions.get(uploadId);
-    if (s == null) {
-      throw new EntityNotFoundException("Upload session not found: " + uploadId);
+    if (upload(libraryId, itemId, tenantId, uploadId).completed()) {
+      return;
     }
-    assertSessionPath(s, libraryId, itemId, tenantId);
-    synchronized (s) {
-      if (s.uploadedBytes != s.totalSize) {
-        throw new IllegalArgumentException(
-            "Upload incomplete: received " + s.uploadedBytes + " of " + s.totalSize + " bytes");
+    Optional<ExclusiveWork.Claim> free = work.tryClaim("upload:" + uploadId);
+    if (free.isEmpty()) {
+      throw new IllegalStateException("This upload is being written or completed by a request");
+    }
+    try (ExclusiveWork.Claim claim = free.get()) {
+      Upload upload = upload(libraryId, itemId, tenantId, uploadId);
+      if (upload.completed()) {
+        return;
       }
+      if (upload.uploadedBytes() != upload.totalSize()) {
+        throw new IllegalArgumentException(
+            "Upload incomplete: received "
+                + upload.uploadedBytes()
+                + " of "
+                + upload.totalSize()
+                + " bytes");
+      }
+      store(upload);
+      uploads.complete(uploadId);
+      staging.delete(uploadId);
     }
+  }
 
-    String actualHex;
-    try {
-      actualHex = sha256Hex(s.tempFile);
-    } catch (Exception e) {
-      throw new IllegalStateException("Failed to verify checksum", e);
-    }
-    if (!actualHex.equalsIgnoreCase(s.expectedChecksum)) {
-      abandonSession(s);
-      throw new IllegalArgumentException("Checksum mismatch after upload");
-    }
-
+  private void store(Upload upload) {
+    UUID libraryId = upload.libraryId();
+    UUID itemId = upload.itemId();
     ContentItemEntity item =
         contentItemRepository
             .findById(itemId)
@@ -375,30 +386,16 @@ public class ContentItemUploadService {
                     new EntityNotFoundException(
                         "Content storage not found for library: " + libraryId));
 
+    Path staged = staging.file(upload.id());
     if ("vm_template".equalsIgnoreCase(item.getContentType())) {
-      try {
-        completionHandler.finalizeVmTemplateDiskUpload(
-            library, storage, item, s.tempFile, s.totalSize, actualHex.toLowerCase(Locale.ROOT));
-        sessions.remove(uploadId);
-      } finally {
-        cleanupTemp(s.tempFile);
-      }
+      storeTemplateDisk(library, storage, upload);
       return;
     }
 
     if (contentStorageS3Uploader.isS3(storage)) {
-      try {
-        contentStorageS3Uploader.uploadObject(storage, s.tempFile, relative);
-        markAvailable(item, s);
-        sessions.remove(uploadId);
-      } catch (Exception e) {
-        if (e instanceof RuntimeException re) {
-          throw re;
-        }
-        throw new IllegalStateException("Failed to finalize content item upload to S3", e);
-      } finally {
-        cleanupTemp(s.tempFile);
-      }
+      requireChecksum(upload, staged);
+      contentStorageS3Uploader.uploadObject(storage, staged, relative);
+      markAvailable(item, upload);
       return;
     }
 
@@ -408,28 +405,66 @@ public class ContentItemUploadService {
     if (!dest.startsWith(root)) {
       throw new IllegalStateException("Refusing to write outside artifact root");
     }
+    // An earlier attempt may have moved the file already.
+    boolean moved = !Files.exists(staged) && Files.exists(dest);
+    requireChecksum(upload, moved ? dest : staged);
+    if (!moved) {
+      try {
+        UploadStaging.move(staged, dest);
+      } catch (IOException e) {
+        throw new IllegalStateException("Failed to finalize content item upload", e);
+      }
+    }
+    markAvailable(item, upload);
+  }
+
+  /** One disk at a time, because the disks of a template share its item. */
+  private void storeTemplateDisk(
+      ContentLibraryEntity library, ContentStorageEntity storage, Upload upload) {
+    Path staged = staging.file(upload.id());
+    try (ExclusiveWork.Claim claim =
+        work.claim("template-disks:" + upload.itemId(), OTHER_DISK_WAIT)) {
+      ContentItemEntity item = contentItemRepository.findById(upload.itemId()).orElseThrow();
+      pathBuilder.applyProviderPaths(item);
+      int index;
+      if (upload.diskIndex() != null) {
+        index = upload.diskIndex();
+      } else {
+        index = completionHandler.nextDiskIndex(library, storage, item);
+        uploads.setDiskIndex(upload.id(), index);
+      }
+      Path dest = completionHandler.localDiskPath(library, storage, item, index);
+      boolean moved = dest != null && !Files.exists(staged) && Files.exists(dest);
+      requireChecksum(upload, moved ? dest : staged);
+      completionHandler.finalizeVmTemplateDiskUpload(
+          library,
+          storage,
+          item,
+          index,
+          moved ? null : staged,
+          upload.totalSize(),
+          upload.expectedChecksum());
+    } catch (IllegalArgumentException e) {
+      abandon(upload);
+      throw e;
+    }
+  }
+
+  private void requireChecksum(Upload upload, Path file) {
+    String actual;
     try {
-      Files.createDirectories(dest.getParent());
-      moveUploadToDest(s.tempFile, dest);
-      markAvailable(item, s);
-      sessions.remove(uploadId);
+      actual = sha256Hex(file);
     } catch (Exception e) {
-      if (Files.exists(dest)) {
-        try {
-          moveUploadToDest(dest, s.tempFile);
-        } catch (Exception restoreEx) {
-          e.addSuppressed(restoreEx);
-        }
-      }
-      if (e instanceof RuntimeException re) {
-        throw re;
-      }
-      throw new IllegalStateException("Failed to finalize content item upload", e);
+      throw new IllegalStateException("Failed to verify checksum", e);
+    }
+    if (!actual.equalsIgnoreCase(upload.expectedChecksum())) {
+      abandon(upload);
+      throw new IllegalArgumentException("Checksum mismatch after upload");
     }
   }
 
   /** Updates a fresh copy of the item, which may have been edited while its file was stored. */
-  private void markAvailable(ContentItemEntity stored, UploadSession s) {
+  private void markAvailable(ContentItemEntity stored, Upload upload) {
     ContentItemEntity item =
         contentItemRepository
             .findById(stored.getId())
@@ -437,66 +472,32 @@ public class ContentItemUploadService {
                 () -> new EntityNotFoundException("Content item not found: " + stored.getId()));
     item.setMuxonInstanceSegment(stored.getMuxonInstanceSegment());
     item.setProviderRelativePath(stored.getProviderRelativePath());
-    item.setSizeBytes(s.totalSize);
-    item.setChecksum(s.expectedChecksum.toLowerCase(Locale.ROOT));
+    item.setSizeBytes(upload.totalSize());
+    item.setChecksum(upload.expectedChecksum());
     item.setChecksumAlgorithm("sha256");
     item.setContentStatus("available");
     item.setLastReplicatedAt(Instant.now());
     contentItemRepository.save(item);
   }
 
-  private static void moveUploadToDest(Path from, Path to) throws Exception {
-    try {
-      Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-    } catch (AtomicMoveNotSupportedException e) {
-      Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
-    }
+  private void abandon(Upload upload) {
+    uploads.remove(upload.id());
+    staging.delete(upload.id());
   }
 
-  private void abandonSession(UploadSession s) {
-    sessions.remove(s.id);
-    cleanupTemp(s.tempFile);
-  }
-
-  private static void assertSessionPath(
-      UploadSession s, UUID libraryId, UUID itemId, UUID tenantId) {
-    if (!s.libraryId.equals(libraryId) || !s.itemId.equals(itemId)) {
-      throw new EntityNotFoundException("Upload session not found: " + s.id);
-    }
-    if (!Objects.equals(s.tenantId, tenantId)) {
-      throw new EntityNotFoundException("Upload session not found: " + s.id);
-    }
-  }
-
-  private static ContentItemUploadSession toDto(UploadSession s) {
+  private static ContentItemUploadSession toDto(Upload upload) {
     ContentItemUploadSession dto =
         new ContentItemUploadSession(
-            s.id, "active", s.totalSize, s.uploadedBytes, s.checksumAlgorithm, s.expectedChecksum);
-    dto.setItemId(s.itemId);
-    dto.setChunkSize(s.chunkSize);
-    dto.setExpiresAt(OffsetDateTime.ofInstant(s.expiresAt, ZoneOffset.UTC));
+            upload.id(),
+            "active",
+            upload.totalSize(),
+            upload.uploadedBytes(),
+            "sha256",
+            upload.expectedChecksum());
+    dto.setItemId(upload.itemId());
+    dto.setChunkSize(upload.chunkSize());
+    dto.setExpiresAt(OffsetDateTime.ofInstant(upload.expiresAt(), ZoneOffset.UTC));
     return dto;
-  }
-
-  private void evictIfExpired() {
-    Instant now = Instant.now();
-    for (UUID id : sessions.keySet()) {
-      UploadSession s = sessions.get(id);
-      if (s != null && s.expiresAt.isBefore(now)) {
-        UploadSession removed = sessions.remove(id);
-        if (removed != null) {
-          cleanupTemp(removed.tempFile);
-        }
-      }
-    }
-  }
-
-  private static void cleanupTemp(Path tempFile) {
-    try {
-      Files.deleteIfExists(tempFile);
-    } catch (Exception ignored) {
-      // best effort
-    }
   }
 
   private static String sha256Hex(Path file) throws Exception {
@@ -509,43 +510,5 @@ public class ContentItemUploadService {
       }
     }
     return HexFormat.of().formatHex(md.digest());
-  }
-
-  private static final class UploadSession {
-    final UUID id;
-    final UUID libraryId;
-    final UUID itemId;
-    final UUID tenantId;
-    final long totalSize;
-    final String expectedChecksum;
-    final String checksumAlgorithm;
-    final long chunkSize;
-    final Path tempFile;
-    final Instant expiresAt;
-    long uploadedBytes;
-
-    UploadSession(
-        UUID id,
-        UUID libraryId,
-        UUID itemId,
-        UUID tenantId,
-        long totalSize,
-        String expectedChecksum,
-        String checksumAlgorithm,
-        long chunkSize,
-        Path tempFile,
-        Instant expiresAt) {
-      this.id = id;
-      this.libraryId = libraryId;
-      this.itemId = itemId;
-      this.tenantId = tenantId;
-      this.totalSize = totalSize;
-      this.expectedChecksum = expectedChecksum.trim().toLowerCase();
-      this.checksumAlgorithm = checksumAlgorithm;
-      this.chunkSize = chunkSize;
-      this.tempFile = tempFile;
-      this.expiresAt = expiresAt;
-      this.uploadedBytes = 0;
-    }
   }
 }

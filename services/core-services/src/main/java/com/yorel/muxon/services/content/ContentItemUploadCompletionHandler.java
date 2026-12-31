@@ -22,6 +22,7 @@ import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.ContentLibraryEntity;
 import com.yorel.muxon.db.model.ContentStorageEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -59,11 +60,15 @@ public class ContentItemUploadCompletionHandler {
    *
    * <p>The upload API is item-scoped; each completed upload session is treated as one disk file,
    * assigned in the order uploads are completed: disk-0, disk-1, ...
+   *
+   * @param diskIndex the disk, from {@link #nextDiskIndex}
+   * @param uploadedFile the file, or null when it is in its place already
    */
   public void finalizeVmTemplateDiskUpload(
       ContentLibraryEntity library,
       ContentStorageEntity storage,
       ContentItemEntity item,
+      int diskIndex,
       Path uploadedFile,
       long sizeBytes,
       String sha256HexLowercase) {
@@ -81,50 +86,34 @@ public class ContentItemUploadCompletionHandler {
       throw new IllegalArgumentException("templateSpec.spec.disks must have at least 1 disk");
     }
 
-    String baseRelative = item.getProviderRelativePath();
-    if (baseRelative == null || baseRelative.isBlank()) {
-      throw new IllegalStateException(
-          "providerRelativePath is required to place uploaded artifacts");
-    }
-    String baseDirRelative = Path.of(baseRelative).getParent().toString().replace('\\', '/');
-    if (baseDirRelative.isBlank()) {
-      throw new IllegalStateException("Invalid providerRelativePath for vm_template");
-    }
-
-    int diskIndex = nextDiskIndex(storage, library.getId(), baseDirRelative, item.getId());
+    String baseDirRelative = baseDir(item);
     if (diskIndex >= disks.size()) {
       throw new IllegalArgumentException(
           "Too many disk uploads for template: expected " + disks.size() + " disks");
     }
-
-    String diskRelPath = baseDirRelative + "/disks/disk-" + diskIndex + ".qcow2";
+    VmTemplateDiskSpec diskSpec = disks.get(diskIndex);
+    String diskPath = "disks/disk-" + diskIndex + ".qcow2";
+    String checksum = "sha256:" + sha256HexLowercase;
+    if (diskPath.equals(diskSpec.getPath()) && checksum.equals(diskSpec.getChecksum())) {
+      return; // An earlier attempt got this far.
+    }
+    String diskRelPath = baseDirRelative + "/" + diskPath;
 
     if (contentStorageS3Uploader.isS3(storage)) {
       // Upload disk object
       contentStorageS3Uploader.uploadObject(storage, uploadedFile, diskRelPath);
       // Best-effort cleanup of local temp file is done by caller.
-    } else {
-      Path root =
-          contentStoragePathResolver
-              .artifactRootForLibrary(library.getId())
-              .toAbsolutePath()
-              .normalize();
-      Path diskDest = root.resolve(diskRelPath).normalize();
-      if (!diskDest.startsWith(root)) {
-        throw new IllegalStateException("Refusing to write outside artifact root");
-      }
+    } else if (uploadedFile != null) {
       try {
-        Files.createDirectories(diskDest.getParent());
-        Files.move(uploadedFile, diskDest, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-      } catch (Exception e) {
+        UploadStaging.move(uploadedFile, localPath(library.getId(), diskRelPath));
+      } catch (IOException e) {
         throw new IllegalStateException("Failed to move uploaded disk into content store", e);
       }
     }
 
     // Enrich templateSpec entry for this disk
-    VmTemplateDiskSpec diskSpec = disks.get(diskIndex);
-    diskSpec.setPath("disks/disk-" + diskIndex + ".qcow2");
-    diskSpec.setChecksum("sha256:" + sha256HexLowercase);
+    diskSpec.setPath(diskPath);
+    diskSpec.setChecksum(checksum);
     // Keep user-provided sizeBytes if present; otherwise set from upload
     if (diskSpec.getSizeBytes() == null || diskSpec.getSizeBytes() < 1) {
       diskSpec.setSizeBytes(sizeBytes);
@@ -154,11 +143,46 @@ public class ContentItemUploadCompletionHandler {
     contentItemRepository.save(item);
   }
 
-  private int nextDiskIndex(
+  private static String baseDir(ContentItemEntity item) {
+    String baseRelative = item.getProviderRelativePath();
+    if (baseRelative == null || baseRelative.isBlank()) {
+      throw new IllegalStateException(
+          "providerRelativePath is required to place uploaded artifacts");
+    }
+    String folder = Path.of(baseRelative).getParent().toString().replace('\\', '/');
+    if (folder.isBlank()) {
+      throw new IllegalStateException("Invalid providerRelativePath for vm_template");
+    }
+    return folder;
+  }
+
+  private Path localPath(java.util.UUID libraryId, String relative) {
+    Path root =
+        contentStoragePathResolver.artifactRootForLibrary(libraryId).toAbsolutePath().normalize();
+    Path path = root.resolve(relative).normalize();
+    if (!path.startsWith(root)) {
+      throw new IllegalStateException("Refusing to write outside artifact root");
+    }
+    return path;
+  }
+
+  /** Where a disk is stored, or null when the storage is not a folder. */
+  Path localDiskPath(
+      ContentLibraryEntity library,
       ContentStorageEntity storage,
-      java.util.UUID libraryId,
-      String baseDirRelative,
-      java.util.UUID itemId) {
+      ContentItemEntity item,
+      int index) {
+    return contentStorageS3Uploader.isS3(storage)
+        ? null
+        : localPath(library.getId(), baseDir(item) + "/disks/disk-" + index + ".qcow2");
+  }
+
+  /** The disk that the next completed upload becomes. */
+  int nextDiskIndex(
+      ContentLibraryEntity library, ContentStorageEntity storage, ContentItemEntity item) {
+    java.util.UUID libraryId = library.getId();
+    java.util.UUID itemId = item.getId();
+    String baseDirRelative = baseDir(item);
     if (contentStorageS3Uploader.isS3(storage)) {
       // For S3 we don't have a cheap list in current uploader; rely on count stored in DB via
       // templateSpec.path.
