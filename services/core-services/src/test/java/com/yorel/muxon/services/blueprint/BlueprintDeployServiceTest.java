@@ -17,6 +17,7 @@ package com.yorel.muxon.services.blueprint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -24,6 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -61,6 +63,7 @@ import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import jakarta.validation.Validation;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -105,6 +108,7 @@ class BlueprintDeployServiceTest {
   private final UUID datacenterId = UUID.randomUUID();
   private final UUID stackId = UUID.randomUUID();
   private final UUID profileId = UUID.randomUUID();
+  private final UUID publishedId = UUID.randomUUID();
 
   private final BlueprintRepository blueprints = mock(BlueprintRepository.class);
   private final TenantDatacenterGrantRepository grants =
@@ -120,7 +124,7 @@ class BlueprintDeployServiceTest {
 
   private final BlueprintDeployService service =
       new BlueprintDeployService(
-          new BlueprintService(blueprints, new ObjectMapper()),
+          new BlueprintService(blueprints),
           new BlueprintReferences(subnets, groups, items, profiles),
           grants,
           stacks,
@@ -372,6 +376,27 @@ class BlueprintDeployServiceTest {
   }
 
   @Test
+  void previewIgnoresTheRulesOfPasswords() {
+    String yaml =
+        YAML.replace("secret: true}", "secret: true, minLength: 12, pattern: '[a-z]+-[0-9]+'}");
+    BlueprintSource source = new BlueprintSource(publishedId, yaml, Map.of(), null, (s, v) -> {});
+
+    service.previewChanges(tenantId, source, grantId, Map.of("network", "app"));
+    service.previewChanges(
+        tenantId, source, grantId, Map.of("network", "app", "password", "too short"));
+    verify(vms, times(2)).preview(eq(tenantId), any());
+
+    // A deployment still checks the password.
+    BlueprintDeployRequest request =
+        new BlueprintDeployRequest()
+            .stackName("shop")
+            .tenantDatacenterGrantId(grantId)
+            .inputs(Map.of("network", "app", "password", "too short"));
+    assertThrows(IllegalArgumentException.class, () -> service.deploy(tenantId, source, request));
+    verify(vms, never()).saveVms(any(), any(), any());
+  }
+
+  @Test
   void previewChecksInputsAndPermissions() {
     assertThrows(
         IllegalArgumentException.class,
@@ -380,6 +405,86 @@ class BlueprintDeployServiceTest {
     assertThrows(
         PermissionDeniedException.class,
         () -> service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+  }
+
+  private BlueprintSource published(Map<String, UUID> templates, BlueprintSource.OnSaved onSaved) {
+    return new BlueprintSource(publishedId, YAML, templates, "the original request", onSaved);
+  }
+
+  @Test
+  void deploysAPublishedDefinitionWithTheTemplatesItWasPublishedWith() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    UUID pinned = UUID.randomUUID();
+    when(items.existsById(pinned)).thenReturn(true);
+    List<UUID> saved = new ArrayList<>();
+
+    BlueprintDeployment deployment =
+        service.deploy(
+            tenantId,
+            published(
+                Map.of("ubuntu", pinned),
+                (stackId, vmIds) -> {
+                  saved.add(stackId);
+                  saved.addAll(vmIds);
+                }),
+            request);
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
+    verify(vms).saveVms(eq(tenantId), eq(grantId), captor.capture());
+    assertEquals(pinned, captor.getValue().get(0).getContentItemId());
+    verify(items, never()).findTemplatesByName(any(), any());
+    // The stack does not point to a blueprint of the tenant.
+    assertNull(stack.getBlueprintId());
+    List<UUID> expected = new ArrayList<>(List.of(stackId));
+    deployment.getVms().forEach(vm -> expected.add(vm.getId()));
+    assertEquals(expected, saved);
+    GovernedChange change = gate.only();
+    assertEquals(publishedId, change.targetId());
+    assertEquals("the original request", change.request());
+  }
+
+  @Test
+  void namesAPublishedTemplateThatWasDeleted() {
+    BlueprintSource source = published(Map.of("ubuntu", UUID.randomUUID()), (stackId, vmIds) -> {});
+
+    ResponseStatusException refused =
+        assertThrows(
+            ResponseStatusException.class, () -> service.deploy(tenantId, source, request));
+
+    assertEquals(422, refused.getStatusCode().value());
+    assertTrue(refused.getReason().contains("ubuntu"), refused.getReason());
+  }
+
+  @Test
+  void aFailureWhileSavingAPublishedDeploymentUndoesItAndStartsNoVm() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    BlueprintSource source =
+        published(
+            Map.of(),
+            (stackId, vmIds) -> {
+              throw new IllegalStateException("retired meanwhile");
+            });
+
+    assertThrows(IllegalStateException.class, () -> service.deploy(tenantId, source, request));
+
+    verify(transactions).rollback(any());
+    verify(vms, never()).dispatchCreate(any(), any());
+    assertEquals(List.of(), gate.changes());
+  }
+
+  @Test
+  void aPublishedBlueprintNeedsTheSamePermissions() {
+    when(authorization.isAllowedForTenant(any(), eq("vm:manage"), any())).thenReturn(false);
+    BlueprintSource source = published(Map.of(), (stackId, vmIds) -> {});
+
+    assertThrows(PermissionDeniedException.class, () -> service.deploy(tenantId, source, request));
+    assertThrows(
+        PermissionDeniedException.class,
+        () -> service.previewChanges(tenantId, source, grantId, Map.of("network", "app")));
+    verifyNoInteractions(stacks, vms);
   }
 
   @Test

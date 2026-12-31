@@ -32,6 +32,7 @@ import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.DeviceState;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.NicSpec;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmDiskAddRequest;
 import com.yorel.muxon.api.model.VmNicAddRequest;
 import com.yorel.muxon.api.model.VmSpec;
@@ -45,6 +46,8 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.actions.VmActionClosedException;
+import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
@@ -117,6 +120,23 @@ class VmHardwareServiceTest {
     assertEquals("disk", sent.getValue().getDeviceKind());
     assertEquals("add", sent.getValue().getAction());
     assertEquals(2, sent.getValue().getSlot());
+  }
+
+  @Test
+  void refusesWhatTheBlueprintOfTheVmClosed() {
+    service.setActions(VmActionPoliciesForTests.closing(vm.getId(), VmAction.DISKS));
+    String before = vm.getSpec();
+
+    assertThrows(
+        VmActionClosedException.class, () -> service.addDisk(tenantId, vm.getId(), disk(4096)));
+    assertThrows(VmActionClosedException.class, () -> service.removeDisk(tenantId, vm.getId(), 1));
+    assertEquals(before, vm.getSpec());
+    verifyNoInteractions(workflow);
+
+    // Only what is closed.
+    service.setActions(VmActionPoliciesForTests.closing(vm.getId(), VmAction.NETWORK_CARDS));
+    service.addDisk(tenantId, vm.getId(), disk(4096));
+    assertThrows(VmActionClosedException.class, () -> service.removeNic(tenantId, vm.getId(), 1));
   }
 
   @Test

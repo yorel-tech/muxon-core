@@ -108,7 +108,8 @@ class RoleRegistryTest {
             "stack:read",
             "stack:edit",
             "stack:manage",
-            "blueprint:read"),
+            "blueprint:read",
+            "tenant:datacenter:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
   }
 
@@ -146,7 +147,17 @@ class RoleRegistryTest {
             .get("blueprint")
             .get("deploy"));
     assertEquals(
-        Map.of("view", true, "manage", false, "deploy", false),
+        Map.of(
+            "view",
+            true,
+            "manage",
+            false,
+            "deploy",
+            false,
+            "managePublished",
+            false,
+            "publish",
+            false),
         RoleRegistry.capabilitiesFromActions(Set.of("blueprint:read", "stack:manage"))
             .get("blueprint"));
   }
@@ -264,6 +275,26 @@ class RoleRegistryTest {
         new RoleRegistry()
             .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
             .get("showback"));
+  }
+
+  @Test
+  void publishingBlueprintsFollowsTheEnterpriseActions() {
+    var platform =
+        RoleRegistry.capabilitiesFromActions(Set.of("published_blueprint:manage")).get("blueprint");
+    assertEquals(true, platform.get("managePublished"));
+    assertEquals(false, platform.get("publish"));
+    assertEquals(
+        true,
+        RoleRegistry.capabilitiesFromActions(Set.of("blueprint:publish"))
+            .get("blueprint")
+            .get("publish"));
+    // Core has none of these actions, not even for its administrator.
+    var core =
+        new RoleRegistry()
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("blueprint");
+    assertEquals(false, core.get("managePublished"));
+    assertEquals(false, core.get("publish"));
   }
 
   @Test

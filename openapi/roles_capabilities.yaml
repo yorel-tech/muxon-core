@@ -106,6 +106,8 @@ components:
           $ref: "#/components/schemas/OrchestrationCapabilities"
         showback:
           $ref: "#/components/schemas/ShowbackCapabilities"
+        blueprint:
+          $ref: "#/components/schemas/BlueprintCapabilities"
         approval:
           $ref: "#/components/schemas/ApprovalCapabilities"
 
@@ -125,6 +127,15 @@ components:
         manageRules: { type: boolean, description: "Set approval rules (approval_rules:manage)." }
         decideAny: { type: boolean, description: "Decide what waits for the platform team (approval:decide_any)." }
         decide: { type: boolean, description: "Decide what waits for the approvers of a tenant (approval:decide)." }
+
+    BlueprintCapabilities:
+      type: object
+      properties:
+        view: { type: boolean, description: "Read blueprints (blueprint:read)." }
+        manage: { type: boolean, description: "Change the blueprints of a tenant (blueprint:manage)." }
+        deploy: { type: boolean, description: "Deploy a blueprint." }
+        managePublished: { type: boolean, description: "Publish blueprints for all tenants (published_blueprint:manage). Always false in Core." }
+        publish: { type: boolean, description: "Publish blueprints in a tenant (blueprint:publish). Always false in Core." }
 
     InfraCapabilities:
       type: object

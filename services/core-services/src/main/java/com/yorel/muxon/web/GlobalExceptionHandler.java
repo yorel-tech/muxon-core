@@ -17,6 +17,7 @@ package com.yorel.muxon.web;
 
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.services.AuditService;
+import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
@@ -65,6 +66,19 @@ public class GlobalExceptionHandler {
         new ErrorResponse("PERMISSION_DENIED", ex.getMessage(), System.currentTimeMillis());
 
     return ResponseEntity.status(HttpStatus.FORBIDDEN).body(error);
+  }
+
+  /** An action that the blueprint of a VM does not allow. */
+  @ExceptionHandler(VmActionClosedException.class)
+  public ResponseEntity<ErrorResponse> handleVmActionClosed(
+      VmActionClosedException ex, WebRequest request) {
+
+    logError("VM action closed", ex, request);
+
+    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+        .body(
+            new ErrorResponse(
+                "ACTION_NOT_ALLOWED_BY_BLUEPRINT", ex.getMessage(), System.currentTimeMillis()));
   }
 
   /** Handle resource not found exceptions. Returns HTTP 404 Not Found. */

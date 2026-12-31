@@ -76,7 +76,8 @@ public class RoleRegistry {
             Permission.STACK_READ,
             Permission.STACK_EDIT,
             Permission.STACK_MANAGE,
-            Permission.BLUEPRINT_READ));
+            Permission.BLUEPRINT_READ,
+            Permission.TENANT_DATACENTER_READ));
     fixed.put(
         WORKLOAD_USER,
         List.of(
@@ -260,7 +261,9 @@ public class RoleRegistry {
         Map.of(
             "view", actions.contains("blueprint:read"),
             "manage", actions.contains("blueprint:manage"),
-            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage"))));
+            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage")),
+            "managePublished", actions.contains("published_blueprint:manage"),
+            "publish", actions.contains("blueprint:publish")));
 
     out.put(
         "storage",
