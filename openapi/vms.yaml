@@ -585,6 +585,13 @@ components:
               type: string
               nullable: true
               description: Name of the datacenter the VM is in
+            restricted_actions:
+              type: array
+              items:
+                $ref: '#/components/schemas/VmAction'
+              description: >
+                What the caller may not do with this VM, whatever their role allows, because of the
+                blueprint it was deployed from. Always empty without the Enterprise edition.
             current_task:
               $ref: '#/components/schemas/VmTask'
               nullable: true
@@ -783,6 +790,11 @@ components:
           type: string
           minLength: 1
           maxLength: 262144
+
+    VmAction:
+      type: string
+      enum: [RESIZE, DISKS, NETWORK_CARDS, SNAPSHOTS, ISO, PUBLISH_TEMPLATE, DELETE]
+      description: A group of actions on an existing VM that a blueprint can close.
 
     VmUpdateRequest:
       type: object

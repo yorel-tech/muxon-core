@@ -24,6 +24,8 @@ import static org.mockito.Mockito.when;
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmAction;
+import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
@@ -31,8 +33,12 @@ import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
+import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
+import com.yorel.muxon.services.actions.VmActionPolicy;
 import com.yorel.muxon.services.leases.LeaseService;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -93,6 +99,26 @@ class VmRelatedDataServiceTest {
     assertEquals("ubuntu-24.04", busy.getContentItemName());
     assertEquals(List.of("drivers.iso"), busy.getAttachedIsoNames());
     assertNull(idle.getInstallIsoName());
+  }
+
+  @Test
+  void showsWhatIsClosedButAFailedVmCanBeDeleted() {
+    VmActionPolicy policy = mock(VmActionPolicy.class);
+    when(policy.closedActions(any()))
+        .thenReturn(
+            Map.of(
+                busy.getId(),
+                Set.of(VmAction.DELETE, VmAction.RESIZE),
+                idle.getId(),
+                Set.of(VmAction.DELETE)));
+    service.setActions(VmActionPoliciesForTests.with(policy));
+    busy.setStatus(VmStatus.ACTIVE);
+    idle.setStatus(VmStatus.ERROR);
+
+    service.addTo(List.of(busy, idle));
+
+    assertEquals(List.of(VmAction.RESIZE, VmAction.DELETE), busy.getRestrictedActions());
+    assertEquals(List.of(), idle.getRestrictedActions());
   }
 
   private JobEntity job(JobType type, JobStatus status) {

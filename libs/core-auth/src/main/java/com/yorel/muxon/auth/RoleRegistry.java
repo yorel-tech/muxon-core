@@ -260,7 +260,9 @@ public class RoleRegistry {
         Map.of(
             "view", actions.contains("blueprint:read"),
             "manage", actions.contains("blueprint:manage"),
-            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage"))));
+            "deploy", actions.containsAll(Set.of("blueprint:read", "stack:manage", "vm:manage")),
+            "managePublished", actions.contains("published_blueprint:manage"),
+            "publish", actions.contains("blueprint:publish")));
 
     out.put(
         "storage",

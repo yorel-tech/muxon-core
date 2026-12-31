@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services.blueprint;
 
+import com.google.re2j.PatternSyntaxException;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.InputType;
 import java.util.ArrayList;
@@ -46,6 +47,8 @@ final class BlueprintParser {
       Pattern.compile(
           "customization\\.(linux\\.users\\[\\d+]\\.password"
               + "|windows\\.adminPassword|windows\\.joinDomain\\.password)");
+
+  private static final int MAX_PATTERN = 200;
 
   private BlueprintParser() {}
 
@@ -115,7 +118,17 @@ final class BlueprintParser {
     requireKnownFields(
         node,
         Set.of(
-            "type", "title", "description", "default", "options", "minimum", "maximum", "secret"),
+            "type",
+            "title",
+            "description",
+            "default",
+            "options",
+            "minimum",
+            "maximum",
+            "minLength",
+            "maxLength",
+            "pattern",
+            "secret"),
         path + ".");
 
     InputType type = inputType(node.get("type"), path);
@@ -127,6 +140,20 @@ final class BlueprintParser {
     }
     if (minimum != null && maximum != null && minimum > maximum) {
       throw new IllegalArgumentException(path + ".minimum is greater than maximum");
+    }
+    Integer minLength = integer(node, "minLength", path);
+    Integer maxLength = integer(node, "maxLength", path);
+    com.google.re2j.Pattern pattern = pattern(node, path);
+    if ((minLength != null || maxLength != null || pattern != null) && type != InputType.STRING) {
+      throw new IllegalArgumentException(
+          path + ": minLength, maxLength and pattern need type string");
+    }
+    if ((minLength != null && minLength < 0) || (maxLength != null && maxLength < 1)) {
+      throw new IllegalArgumentException(
+          path + ": minLength must be 0 or more, and maxLength 1 or more");
+    }
+    if (minLength != null && maxLength != null && minLength > maxLength) {
+      throw new IllegalArgumentException(path + ".minLength is greater than maxLength");
     }
     if (secret && type != InputType.STRING) {
       throw new IllegalArgumentException(path + ": secret needs type string");
@@ -154,12 +181,32 @@ final class BlueprintParser {
             List.copyOf(options),
             minimum,
             maximum,
+            minLength,
+            maxLength,
+            pattern,
             secret);
     options.forEach(option -> BlueprintInputs.check(input, option, path + ".options"));
     if (defaultValue != null) {
       BlueprintInputs.check(input, defaultValue, path + ".default");
     }
     return input;
+  }
+
+  private static com.google.re2j.Pattern pattern(JsonNode node, String path) {
+    String text = text(node, "pattern", path);
+    if (text == null) {
+      return null;
+    }
+    if (text.length() > MAX_PATTERN) {
+      throw new IllegalArgumentException(
+          path + ".pattern can have at most " + MAX_PATTERN + " characters");
+    }
+    try {
+      return com.google.re2j.Pattern.compile(text);
+    } catch (PatternSyntaxException e) {
+      throw new IllegalArgumentException(
+          path + ".pattern is not a valid RE2 expression: " + e.getDescription());
+    }
   }
 
   private static InputType inputType(JsonNode node, String path) {

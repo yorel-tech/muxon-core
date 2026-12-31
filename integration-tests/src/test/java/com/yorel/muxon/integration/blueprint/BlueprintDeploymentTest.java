@@ -38,6 +38,7 @@ import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.services.SubnetService;
 import com.yorel.muxon.services.blueprint.BlueprintDeployService;
 import com.yorel.muxon.services.blueprint.BlueprintService;
+import com.yorel.muxon.services.blueprint.BlueprintSource;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import java.time.OffsetDateTime;
@@ -251,6 +252,53 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
 
     assertTrue(refused.getViolations().get("maxCpus").contains("0 of 5 in use"));
     assertNothingSaved();
+  }
+
+  @Test
+  void aPublishedDefinitionIsDeployedWithWhatItsEditionRecords() {
+    List<UUID> recorded = new java.util.ArrayList<>();
+    BlueprintDeployRequest request =
+        new BlueprintDeployRequest()
+            .tenantDatacenterGrantId(grantId)
+            .stackName("shop")
+            .inputs(Map.of("password", "s3cret-value"));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            deployments.deploy(
+                tenantId,
+                new BlueprintSource(
+                    UUID.randomUUID(),
+                    YAML,
+                    Map.of(),
+                    request,
+                    (stackId, vmIds) -> {
+                      throw new IllegalStateException("not recorded");
+                    }),
+                request));
+    assertNothingSaved();
+
+    BlueprintDeployment deployment =
+        deployments.deploy(
+            tenantId,
+            new BlueprintSource(
+                UUID.randomUUID(),
+                YAML,
+                Map.of(),
+                request,
+                (stackId, vmIds) -> {
+                  // In the same transaction, so the rows are there to point to.
+                  assertEquals(1, count("SELECT count(*) FROM stack WHERE id = ?", stackId));
+                  recorded.addAll(vmIds);
+                }),
+            request);
+
+    assertEquals(3, recorded.size());
+    assertEquals(3, count("SELECT count(*) FROM vms WHERE stack_id = ?", deployment.getStackId()));
+    assertNull(
+        db.queryForObject(
+            "SELECT blueprint_id FROM stack WHERE id = ?", UUID.class, deployment.getStackId()));
   }
 
   @Test

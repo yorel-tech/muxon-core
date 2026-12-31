@@ -30,6 +30,7 @@ import static org.mockito.Mockito.when;
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
 import com.yorel.muxon.auth.AuthorizationService;
@@ -43,6 +44,8 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.actions.VmActionClosedException;
+import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import java.time.Instant;
@@ -133,6 +136,25 @@ class VmsServiceOperationTest {
     assertThrows(ActionNotAllowedException.class, () -> service.resumeVm(tenantId, vm.getId()));
 
     verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void refusesWhatTheBlueprintOfTheVmClosed() {
+    vm.setInstall(installFrom(UUID.randomUUID()));
+    service.setActions(
+        VmActionPoliciesForTests.closing(
+            vm.getId(), VmAction.DELETE, VmAction.ISO, VmAction.PUBLISH_TEMPLATE));
+
+    assertThrows(VmActionClosedException.class, () -> service.deleteVm(tenantId, vm.getId()));
+    assertThrows(VmActionClosedException.class, this::ejectInstallIso);
+    verifyNoInteractions(workflow);
+
+    // Nobody has a use for a VM that could not be created.
+    when(workflow.deleteVM(any()))
+        .thenReturn(JobResponse.newBuilder().setJobId(jobId.toString()).build());
+    vm.setStatus(VmStatus.ERROR);
+    service.deleteVm(tenantId, vm.getId());
+    verify(workflow).deleteVM(any());
   }
 
   @Test

@@ -75,11 +75,30 @@ final class BlueprintInputs {
     if (input.maximum() != null && value.intValue() > input.maximum()) {
       throw new IllegalArgumentException(path + " must be at most " + input.maximum());
     }
+    if (input.type() == BlueprintDefinition.InputType.STRING) {
+      checkText(input, value.stringValue(), path);
+    }
     if (!input.options().isEmpty() && !input.options().contains(value)) {
       throw new IllegalArgumentException(
           path
               + " must be one of "
               + input.options().stream().map(JsonNode::asString).collect(Collectors.joining(", ")));
+    }
+  }
+
+  private static void checkText(Input input, String text, String path) {
+    int length = text.codePointCount(0, text.length());
+    if (input.minLength() != null && length < input.minLength()) {
+      throw new IllegalArgumentException(
+          path + " must have at least " + input.minLength() + " characters");
+    }
+    if (input.maxLength() != null && length > input.maxLength()) {
+      throw new IllegalArgumentException(
+          path + " must have at most " + input.maxLength() + " characters");
+    }
+    if (input.pattern() != null && !input.pattern().matcher(text).matches()) {
+      throw new IllegalArgumentException(
+          path + " must match the pattern " + input.pattern().pattern());
     }
   }
 

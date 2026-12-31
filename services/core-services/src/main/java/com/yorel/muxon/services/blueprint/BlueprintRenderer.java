@@ -109,6 +109,10 @@ final class BlueprintRenderer {
         : null;
   }
 
+  static boolean hasExpression(String text) {
+    return EXPRESSION.matcher(text).find();
+  }
+
   static Set<String> inputsIn(String text) {
     return EXPRESSION
         .matcher(text)

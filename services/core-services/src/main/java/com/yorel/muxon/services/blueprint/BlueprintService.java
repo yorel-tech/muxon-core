@@ -16,30 +16,24 @@
 package com.yorel.muxon.services.blueprint;
 
 import com.yorel.muxon.api.model.Blueprint;
-import com.yorel.muxon.api.model.BlueprintInput;
 import com.yorel.muxon.api.model.BlueprintWrite;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.BlueprintEntity;
 import com.yorel.muxon.db.repository.BlueprintRepository;
-import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 /** Stores a tenant's blueprints. */
 @Service
 public class BlueprintService {
 
   private final BlueprintRepository blueprintRepository;
-  private final ObjectMapper objectMapper;
 
-  public BlueprintService(BlueprintRepository blueprintRepository, ObjectMapper objectMapper) {
+  public BlueprintService(BlueprintRepository blueprintRepository) {
     this.blueprintRepository = blueprintRepository;
-    this.objectMapper = objectMapper;
   }
 
   @Transactional(readOnly = true)
@@ -102,29 +96,8 @@ public class BlueprintService {
         .name(entity.getName())
         .description(entity.getDescription())
         .definition(entity.getDefinition())
-        .inputs(
-            BlueprintParser.parse(entity.getDefinition()).inputs().values().stream()
-                .map(this::toApi)
-                .toList())
+        .inputs(BlueprintFormat.inputs(entity.getDefinition()))
         .createdAt(entity.getCreatedAt().atOffset(ZoneOffset.UTC))
         .updatedAt(entity.getUpdatedAt().atOffset(ZoneOffset.UTC));
-  }
-
-  private BlueprintInput toApi(Input input) {
-    return new BlueprintInput()
-        .name(input.name())
-        .type(BlueprintInput.TypeEnum.fromValue(input.type().yamlName()))
-        .title(input.title())
-        .description(input.description())
-        .required(input.defaultValue() == null)
-        .secret(input.secret())
-        ._default(plain(input.defaultValue()))
-        .options(input.options().stream().map(this::plain).toList())
-        .minimum(input.minimum())
-        .maximum(input.maximum());
-  }
-
-  private Object plain(JsonNode value) {
-    return value == null ? null : objectMapper.treeToValue(value, Object.class);
   }
 }

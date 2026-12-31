@@ -22,6 +22,7 @@ import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmConsoleResponse;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
@@ -85,6 +86,7 @@ import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.providers.VmConsoleType;
 import com.yorel.muxon.providers.VmDiskSize;
+import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
@@ -201,6 +203,13 @@ public class VmsService {
   @Autowired
   void setApprovals(Approvals approvals) {
     this.approvals = approvals;
+  }
+
+  private VmActions actions = VmActions.NONE;
+
+  @Autowired
+  void setActions(VmActions actions) {
+    this.actions = actions;
   }
 
   /**
@@ -758,6 +767,7 @@ public class VmsService {
 
   public VmOperationResponse deleteVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    actions.check(vm, VmAction.DELETE);
     log.debug(
         "VM delete gRPC: vmId={}, grantId={}, externalIdSet={}",
         vmId,
@@ -1082,6 +1092,7 @@ public class VmsService {
   public VmOperationResponse attachVmIso(UUID tenantId, UUID vmId, VmIsoAttachRequest request) {
     requireContentLibraryRead(tenantId);
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    actions.check(vm, VmAction.ISO);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be active to attach an ISO");
     }
@@ -1116,6 +1127,7 @@ public class VmsService {
 
   public VmOperationResponse detachVmIso(UUID tenantId, UUID vmId, VmIsoDetachRequest request) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    actions.check(vm, VmAction.ISO);
     String deviceName = request.getDeviceName();
     InstallSpec install = readInstall(vm);
     if (InstallSpec.DEVICE_NAME.equals(deviceName)
@@ -1144,6 +1156,7 @@ public class VmsService {
     requirePermissionForTenant(tenantId, Permission.VM_READ);
     requirePermissionForTenant(tenantId, Permission.CONTENT_LIBRARY_PUBLISH_TEMPLATE);
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    actions.check(vm, VmAction.PUBLISH_TEMPLATE);
     com.yorel.muxon.api.enums.VmStatus st = vm.getStatus();
     if (st != com.yorel.muxon.api.enums.VmStatus.ACTIVE
         && st != com.yorel.muxon.api.enums.VmStatus.STOPPED) {
