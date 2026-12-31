@@ -394,6 +394,7 @@ class BlueprintDeployServiceTest {
     var gate = ApprovalsForTests.recording();
     service.setApprovals(gate.approvals());
     UUID pinned = UUID.randomUUID();
+    when(items.existsById(pinned)).thenReturn(true);
     List<UUID> saved = new ArrayList<>();
 
     BlueprintDeployment deployment =
@@ -411,7 +412,7 @@ class BlueprintDeployServiceTest {
     ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
     verify(vms).saveVms(eq(tenantId), eq(grantId), captor.capture());
     assertEquals(pinned, captor.getValue().get(0).getContentItemId());
-    verifyNoInteractions(items);
+    verify(items, never()).findTemplatesByName(any(), any());
     // The stack does not point to a blueprint of the tenant.
     assertNull(stack.getBlueprintId());
     List<UUID> expected = new ArrayList<>(List.of(stackId));
@@ -420,6 +421,18 @@ class BlueprintDeployServiceTest {
     GovernedChange change = gate.only();
     assertEquals(publishedId, change.targetId());
     assertEquals("the original request", change.request());
+  }
+
+  @Test
+  void namesAPublishedTemplateThatWasDeleted() {
+    BlueprintSource source = published(Map.of("ubuntu", UUID.randomUUID()), (stackId, vmIds) -> {});
+
+    ResponseStatusException refused =
+        assertThrows(
+            ResponseStatusException.class, () -> service.deploy(tenantId, source, request));
+
+    assertEquals(422, refused.getStatusCode().value());
+    assertTrue(refused.getReason().contains("ubuntu"), refused.getReason());
   }
 
   @Test

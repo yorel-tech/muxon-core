@@ -93,6 +93,14 @@ class BlueprintReferences {
                 .getId());
   }
 
+  /** A template whose ID is known. It can be deleted since then. */
+  UUID fixedTemplate(UUID id, String name) {
+    if (!contentItemRepository.existsById(id)) {
+      throw unprocessable("The VM template " + name + " of this blueprint no longer exists");
+    }
+    return id;
+  }
+
   UUID profile(UUID tenantId, UUID grantId, String reference) {
     return byIdOrName(
         reference,

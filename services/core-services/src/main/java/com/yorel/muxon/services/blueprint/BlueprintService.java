@@ -23,8 +23,10 @@ import com.yorel.muxon.db.repository.BlueprintRepository;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 /** Stores a tenant's blueprints. */
 @Service
@@ -32,8 +34,15 @@ public class BlueprintService {
 
   private final BlueprintRepository blueprintRepository;
 
+  @Autowired
   public BlueprintService(BlueprintRepository blueprintRepository) {
     this.blueprintRepository = blueprintRepository;
+  }
+
+  /** Until no test of Enterprise passes a mapper any more. */
+  @Deprecated(forRemoval = true)
+  public BlueprintService(BlueprintRepository blueprintRepository, ObjectMapper unused) {
+    this(blueprintRepository);
   }
 
   @Transactional(readOnly = true)

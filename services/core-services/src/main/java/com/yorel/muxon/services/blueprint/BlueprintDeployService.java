@@ -317,7 +317,9 @@ public class BlueprintDeployService {
     if (properties.template() != null) {
       UUID fixed = templateIds.get(properties.template());
       request.setContentItemId(
-          fixed != null ? fixed : references.template(tenantId, properties.template()));
+          fixed != null
+              ? references.fixedTemplate(fixed, properties.template())
+              : references.template(tenantId, properties.template()));
     }
     if (properties.profile() != null) {
       request.setComputeProfileId(references.profile(tenantId, grantId, properties.profile()));
