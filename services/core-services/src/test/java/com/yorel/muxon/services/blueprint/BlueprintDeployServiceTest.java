@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -372,6 +373,27 @@ class BlueprintDeployServiceTest {
     assertEquals(
         List.of(changes.get(0).after()),
         service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+  }
+
+  @Test
+  void previewIgnoresTheRulesOfPasswords() {
+    String yaml =
+        YAML.replace("secret: true}", "secret: true, minLength: 12, pattern: '[a-z]+-[0-9]+'}");
+    BlueprintSource source = new BlueprintSource(publishedId, yaml, Map.of(), null, (s, v) -> {});
+
+    service.previewChanges(tenantId, source, grantId, Map.of("network", "app"));
+    service.previewChanges(
+        tenantId, source, grantId, Map.of("network", "app", "password", "too short"));
+    verify(vms, times(2)).preview(eq(tenantId), any());
+
+    // A deployment still checks the password.
+    BlueprintDeployRequest request =
+        new BlueprintDeployRequest()
+            .stackName("shop")
+            .tenantDatacenterGrantId(grantId)
+            .inputs(Map.of("network", "app", "password", "too short"));
+    assertThrows(IllegalArgumentException.class, () -> service.deploy(tenantId, source, request));
+    verify(vms, never()).saveVms(any(), any(), any());
   }
 
   @Test

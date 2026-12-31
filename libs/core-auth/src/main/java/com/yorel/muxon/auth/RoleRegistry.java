@@ -76,7 +76,8 @@ public class RoleRegistry {
             Permission.STACK_READ,
             Permission.STACK_EDIT,
             Permission.STACK_MANAGE,
-            Permission.BLUEPRINT_READ));
+            Permission.BLUEPRINT_READ,
+            Permission.TENANT_DATACENTER_READ));
     fixed.put(
         WORKLOAD_USER,
         List.of(

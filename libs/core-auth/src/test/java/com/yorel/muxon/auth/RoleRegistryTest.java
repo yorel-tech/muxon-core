@@ -108,7 +108,8 @@ class RoleRegistryTest {
             "stack:read",
             "stack:edit",
             "stack:manage",
-            "blueprint:read"),
+            "blueprint:read",
+            "tenant:datacenter:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
   }
 

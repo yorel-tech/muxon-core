@@ -28,6 +28,15 @@ final class BlueprintInputs {
 
   /** The value of every input. */
   static Map<String, JsonNode> resolve(Map<String, Input> inputs, Map<String, JsonNode> given) {
+    return resolve(inputs, given, null);
+  }
+
+  /**
+   * The same, but every secret input gets the placeholder, whatever was given. The placeholder is
+   * not checked, because no fixed text can follow the length and pattern of every input.
+   */
+  static Map<String, JsonNode> resolve(
+      Map<String, Input> inputs, Map<String, JsonNode> given, JsonNode secretPlaceholder) {
     for (String name : given.keySet()) {
       if (!inputs.containsKey(name)) {
         throw new IllegalArgumentException("The blueprint has no input named " + name);
@@ -36,6 +45,10 @@ final class BlueprintInputs {
     Map<String, JsonNode> values = new LinkedHashMap<>();
     inputs.forEach(
         (name, input) -> {
+          if (input.secret() && secretPlaceholder != null) {
+            values.put(name, secretPlaceholder);
+            return;
+          }
           JsonNode value = given.get(name);
           if (isMissing(value)) {
             value = input.defaultValue();

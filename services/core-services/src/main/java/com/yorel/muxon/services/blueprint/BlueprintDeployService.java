@@ -40,7 +40,6 @@ import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
-import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintRenderer.RenderedVm;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Disk;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Network;
@@ -138,7 +137,10 @@ public class BlueprintDeployService {
       UUID tenantId, UUID blueprintId, BlueprintSource source, BlueprintDeployRequest request) {
     BlueprintDefinition definition = BlueprintParser.parse(source.definition());
     List<RenderedVm> rendered =
-        render(definition, toJson(request.getInputs()), request.getStackName());
+        render(
+            definition,
+            BlueprintInputs.resolve(definition.inputs(), toJson(request.getInputs())),
+            request.getStackName());
 
     Saved saved =
         transaction.execute(status -> save(tenantId, blueprintId, source, request, rendered));
@@ -191,13 +193,12 @@ public class BlueprintDeployService {
       UUID grantId,
       Map<String, Object> inputs) {
     BlueprintDefinition definition = BlueprintParser.parse(yaml);
-    Map<String, JsonNode> given = toJson(inputs);
-    definition.inputs().values().stream()
-        .filter(Input::secret)
-        .forEach(input -> given.put(input.name(), objectMapper.valueToTree("preview")));
+    Map<String, JsonNode> values =
+        BlueprintInputs.resolve(
+            definition.inputs(), toJson(inputs), objectMapper.valueToTree("preview"));
     return vmsService.preview(
         tenantId,
-        render(definition, given, "preview").stream()
+        render(definition, values, "preview").stream()
             .map(vm -> toRequest(tenantId, grantId, null, templateIds, vm).customization(null))
             .toList());
   }
@@ -211,10 +212,8 @@ public class BlueprintDeployService {
   }
 
   private static List<RenderedVm> render(
-      BlueprintDefinition definition, Map<String, JsonNode> given, String stackName) {
-    List<RenderedVm> rendered =
-        BlueprintRenderer.render(
-            definition, BlueprintInputs.resolve(definition.inputs(), given), stackName);
+      BlueprintDefinition definition, Map<String, JsonNode> values, String stackName) {
+    List<RenderedVm> rendered = BlueprintRenderer.render(definition, values, stackName);
     if (rendered.isEmpty()) {
       throw new IllegalArgumentException("With these inputs the blueprint creates no VM");
     }
