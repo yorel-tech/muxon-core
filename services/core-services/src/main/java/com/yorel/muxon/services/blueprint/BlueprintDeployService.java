@@ -136,11 +136,19 @@ public class BlueprintDeployService {
         .vms(vms);
   }
 
+  /** The specs of the VMs in {@link #previewChanges}. */
+  public List<VmSpec> preview(
+      UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
+    return previewChanges(tenantId, blueprintId, grantId, inputs).stream()
+        .map(GovernedChange.VmChange::after)
+        .toList();
+  }
+
   /**
    * The VMs that a deployment with these inputs would create, after the same checks but without
    * quota and names. Secret inputs may be left out, because they are used for passwords only.
    */
-  public List<GovernedChange.VmChange> preview(
+  public List<GovernedChange.VmChange> previewChanges(
       UUID tenantId, UUID blueprintId, UUID grantId, Map<String, Object> inputs) {
     requirePermissions(tenantId);
     BlueprintDefinition definition =

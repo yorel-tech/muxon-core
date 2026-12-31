@@ -354,7 +354,8 @@ class BlueprintDeployServiceTest {
 
     // The password is not needed.
     assertEquals(
-        changes, service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
+        changes,
+        service.previewChanges(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
 
     @SuppressWarnings("unchecked")
     ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
@@ -365,6 +366,9 @@ class BlueprintDeployServiceTest {
     assertEquals(null, web.getStackId());
     verify(vms, never()).saveVms(any(), any(), any());
     verify(stacks, never()).create(any(), any(), any(), any(), any(), any());
+    assertEquals(
+        List.of(changes.get(0).after()),
+        service.preview(tenantId, blueprint.getId(), grantId, Map.of("network", "app")));
   }
 
   @Test
