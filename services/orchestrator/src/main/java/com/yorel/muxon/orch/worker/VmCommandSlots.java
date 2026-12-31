@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,6 +39,9 @@ public class VmCommandSlots {
 
   private final int size;
   private final ExecutorService threads;
+  private final ExecutorService transfers =
+      Executors.newThreadPerTaskExecutor(
+          Thread.ofPlatform().daemon().name("vm-transfer-", 0).factory());
   private final AtomicInteger taken = new AtomicInteger();
   private final Map<UUID, CompletableFuture<Void>> lastOfVm = new ConcurrentHashMap<>();
 
@@ -56,6 +60,14 @@ public class VmCommandSlots {
             });
   }
 
+  /**
+   * Runs a command that can take hours apart from the others. It takes no slot, so that a few of
+   * them cannot hold up everything else; how many run on a node is limited where they run.
+   */
+  void runApart(UUID vmId, Runnable work) {
+    enqueue(vmId, work, transfers);
+  }
+
   /** How many more commands can be taken on. */
   int free() {
     return Math.max(0, size - taken.get());
@@ -68,23 +80,29 @@ public class VmCommandSlots {
    */
   void run(UUID vmId, Runnable work, Runnable afterwards) {
     taken.incrementAndGet();
+    CompletableFuture<Void> next = enqueue(vmId, work, threads);
+    next.whenComplete(
+        (result, failure) -> {
+          taken.decrementAndGet();
+          afterwards.run();
+        });
+  }
+
+  private CompletableFuture<Void> enqueue(UUID vmId, Runnable work, Executor executor) {
     CompletableFuture<Void> next =
         lastOfVm.compute(
             vmId,
             (id, last) ->
                 (last == null ? CompletableFuture.<Void>completedFuture(null) : last)
                     .handle((result, failure) -> (Void) null)
-                    .thenRunAsync(work, threads));
-    next.whenComplete(
-        (result, failure) -> {
-          lastOfVm.remove(vmId, next);
-          taken.decrementAndGet();
-          afterwards.run();
-        });
+                    .thenRunAsync(work, executor));
+    next.whenComplete((result, failure) -> lastOfVm.remove(vmId, next));
+    return next;
   }
 
   @PreDestroy
   void stop() {
     threads.shutdown();
+    transfers.shutdown();
   }
 }

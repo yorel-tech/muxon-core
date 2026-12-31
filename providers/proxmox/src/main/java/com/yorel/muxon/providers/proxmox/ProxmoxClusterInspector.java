@@ -147,6 +147,13 @@ public final class ProxmoxClusterInspector {
         verdicts.put(probe.id(), PermissionVerdict.DENIED);
       }
     }
+    for (CapabilityProbe probe : ProxmoxRequiredPrivileges.BACKUP_PROBES) {
+      verdicts.put(
+          probe.id(),
+          ProxmoxBackups.has(data, probe.privilege(), probe.path())
+              ? PermissionVerdict.GRANTED
+              : PermissionVerdict.DENIED);
+    }
     return Map.copyOf(verdicts);
   }
 

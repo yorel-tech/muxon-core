@@ -55,6 +55,8 @@ type VM struct {
 	ContentItemID string   `json:"content_item_id,omitempty"`
 	IPAddresses   []string `json:"ip_addresses,omitempty"`
 	Spec          *VMSpec  `json:"spec,omitempty"`
+	// Backup is nil in an edition without backups.
+	Backup *VMBackupSummary `json:"backup,omitempty"`
 }
 
 // VMCreate asks for a new VM.
@@ -68,6 +70,8 @@ type VMCreate struct {
 	Spec             VMSpec `json:"spec"`
 	// ApprovalNote is for whoever approves the request, if an approval rule holds it.
 	ApprovalNote string `json:"approval_note,omitempty"`
+	// BackupPolicyID needs Enterprise. The default of the tenant applies when it is empty.
+	BackupPolicyID string `json:"backup_policy_id,omitempty"`
 }
 
 // Job is work the server does after it has accepted a request.

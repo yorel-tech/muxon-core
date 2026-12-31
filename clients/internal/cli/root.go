@@ -289,6 +289,6 @@ func New(getenv func(string) string, in io.Reader) *cobra.Command {
 
 	root.AddCommand(a.loginCmd(), a.logoutCmd(), a.tenantCmd(), a.datacenterCmd(), a.profileCmd(),
 		a.vpcCmd(), a.subnetCmd(), a.securityGroupCmd(), a.stackCmd(), a.vmCmd(), a.jobCmd(),
-		a.approvalCmd(), a.apiCmd())
+		a.backupCmd(), a.approvalCmd(), a.apiCmd())
 	return root
 }

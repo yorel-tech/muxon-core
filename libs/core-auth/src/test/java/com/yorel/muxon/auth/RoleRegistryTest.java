@@ -72,6 +72,36 @@ class RoleRegistryTest {
   }
 
   @Test
+  void workloadRolesHaveTheBackupActionsOnlyWhereTheyExist() {
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    registry.register(
+        "enterprise",
+        List.of(
+            new PermissionDefinition("backup:read", "", Permission.Scope.TENANT),
+            new PermissionDefinition("backup:create", "", Permission.Scope.TENANT),
+            new PermissionDefinition("backup:restore", "", Permission.Scope.TENANT)));
+    RoleRegistry withEnterprise = new RoleRegistry(registry);
+
+    assertEquals(
+        Map.of(
+            "managePolicies", false,
+            "view", true,
+            "create", true,
+            "manage", false,
+            "restore", false),
+        withEnterprise
+            .getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_OPERATOR))
+            .get("backup"));
+    assertFalse(
+        withEnterprise.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("backup:create"));
+    assertFalse(
+        roles
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("backup")
+            .containsValue(true));
+  }
+
+  @Test
   void tenantAdminHoldsExactlyTheTenantActions() {
     Set<String> actions = roles.getActionsForRole(RoleRegistry.TENANT_ADMIN);
 

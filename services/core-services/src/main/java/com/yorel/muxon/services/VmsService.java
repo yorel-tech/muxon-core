@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.api.enums.QueueStatus;
 import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DiskSpec;
@@ -89,6 +91,7 @@ import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.backup.VmBackups;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.leases.LeaseService;
@@ -205,6 +208,13 @@ public class VmsService {
     this.approvals = approvals;
   }
 
+  private VmBackups backups = VmBackups.NONE;
+
+  @Autowired
+  void setBackups(VmBackups backups) {
+    this.backups = backups;
+  }
+
   private VmActions actions = VmActions.NONE;
 
   @Autowired
@@ -289,9 +299,12 @@ public class VmsService {
   private void save(UUID tenantId, NewVm vm) {
     vmRepository.save(vm.entity());
     leaseService.created(LeaseTarget.vm(vm.entity().getId(), tenantId), vm.expiresAt());
+    // The edition can point to the row in the same transaction.
+    vmRepository.flush();
+    backups.created(tenantId, vm.entity().getId(), vm.request().getBackupPolicyId());
   }
 
-  private void requireFreeNames(UUID grantId, List<String> names) {
+  void requireFreeNames(UUID grantId, List<String> names) {
     List<String> used = vmRepository.findNamesInUse(grantId, names);
     if (!used.isEmpty()) {
       throw new IllegalStateException(
@@ -684,6 +697,7 @@ public class VmsService {
 
   public VmOperationResponse startVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.STOPPED) {
       throw new IllegalStateException("VM must be stopped to start");
     }
@@ -705,6 +719,7 @@ public class VmsService {
 
   public VmOperationResponse stopVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be running to stop");
     }
@@ -725,6 +740,7 @@ public class VmsService {
 
   public VmOperationResponse restartVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     leaseService.requireNotExpired(vm);
     JobResponse job =
         vmWorkflowStub.restartVM(
@@ -738,6 +754,7 @@ public class VmsService {
 
   public VmOperationResponse suspendVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be running to suspend");
     }
@@ -753,6 +770,7 @@ public class VmsService {
 
   public VmOperationResponse resumeVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.SUSPENDED) {
       throw new IllegalStateException("VM must be suspended to resume");
     }
@@ -769,6 +787,7 @@ public class VmsService {
 
   public VmOperationResponse deleteVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     actions.check(vm, VmAction.DELETE);
     log.debug(
         "VM delete gRPC: vmId={}, grantId={}, externalIdSet={}",
@@ -1094,6 +1113,7 @@ public class VmsService {
   public VmOperationResponse attachVmIso(UUID tenantId, UUID vmId, VmIsoAttachRequest request) {
     requireContentLibraryRead(tenantId);
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     actions.check(vm, VmAction.ISO);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be active to attach an ISO");
@@ -1129,6 +1149,7 @@ public class VmsService {
 
   public VmOperationResponse detachVmIso(UUID tenantId, UUID vmId, VmIsoDetachRequest request) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     actions.check(vm, VmAction.ISO);
     String deviceName = request.getDeviceName();
     InstallSpec install = readInstall(vm);
@@ -1158,6 +1179,7 @@ public class VmsService {
     requirePermissionForTenant(tenantId, Permission.VM_READ);
     requirePermissionForTenant(tenantId, Permission.CONTENT_LIBRARY_PUBLISH_TEMPLATE);
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    requireNoTransfer(vm);
     actions.check(vm, VmAction.PUBLISH_TEMPLATE);
     com.yorel.muxon.api.enums.VmStatus st = vm.getStatus();
     if (st != com.yorel.muxon.api.enums.VmStatus.ACTIVE
@@ -1200,6 +1222,23 @@ public class VmsService {
     response.setOperationId(UUID.fromString(publishJob.getJobId()));
     response.setMessage("Template publishing initiated — job: " + publishJob.getJobId());
     return response;
+  }
+
+  /** The hypervisor refuses to change a VM while it copies its disks. */
+  private void requireNoTransfer(VmEntity vm) {
+    boolean busy =
+        jobRepository
+            .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
+                List.of(vm.getId()), Set.of(JobStatus.PENDING, JobStatus.RUNNING))
+            .stream()
+            .anyMatch(
+                job ->
+                    job.getJobType() == JobType.VM_BACKUP
+                        || job.getJobType() == JobType.VM_RESTORE);
+    if (busy) {
+      throw new IllegalStateException(
+          "The VM is being backed up or restored. Try again when that is done.");
+    }
   }
 
   private VmEntity requireVmForTenant(UUID tenantId, UUID vmId) {

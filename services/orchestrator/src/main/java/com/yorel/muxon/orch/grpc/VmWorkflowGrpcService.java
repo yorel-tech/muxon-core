@@ -18,8 +18,10 @@ package com.yorel.muxon.orch.grpc;
 import com.yorel.muxon.api.enums.EntityType;
 import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.grpc.workflow.v1.AttachIsoVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.BackUpVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.CreateVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.DeleteVMBackupRequest;
 import com.yorel.muxon.grpc.workflow.v1.DeleteVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DetachIsoVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
@@ -30,6 +32,7 @@ import com.yorel.muxon.grpc.workflow.v1.PublishVMTemplateRequest;
 import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.ResolveConsoleRequest;
 import com.yorel.muxon.grpc.workflow.v1.RestartVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.RestoreVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.ResumeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
@@ -438,7 +441,75 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
         JobType.VM_SNAPSHOT_REVERT, VmQueueCommands.SNAPSHOT_REVERT, request, responseObserver);
   }
 
+  @Override
+  public void backUpVM(BackUpVMRequest request, StreamObserver<JobResponse> responseObserver) {
+    backupJob(
+        JobType.VM_BACKUP,
+        VmQueueCommands.BACKUP,
+        request.getVmId(),
+        request.getCorrelationId(),
+        Map.of(
+            "providerId", request.getProviderId(),
+            "backupId", request.getBackupId(),
+            "storage", request.getStorage(),
+            "protected", request.getProtected()),
+        responseObserver);
+  }
+
+  @Override
+  public void deleteVMBackup(
+      DeleteVMBackupRequest request, StreamObserver<JobResponse> responseObserver) {
+    backupJob(
+        JobType.VM_BACKUP_DELETE,
+        VmQueueCommands.BACKUP_DELETE,
+        request.getVmId(),
+        request.getCorrelationId(),
+        Map.of(
+            "providerId", request.getProviderId(),
+            "backupId", request.getBackupId(),
+            "volume", request.getVolume()),
+        responseObserver);
+  }
+
+  @Override
+  public void restoreVM(RestoreVMRequest request, StreamObserver<JobResponse> responseObserver) {
+    backupJob(
+        JobType.VM_RESTORE,
+        VmQueueCommands.RESTORE,
+        request.getVmId(),
+        request.getCorrelationId(),
+        Map.of(
+            "providerId", request.getProviderId(),
+            "volume", request.getVolume(),
+            "start", request.getStart(),
+            "replace", request.getReplace(),
+            "specJson", request.getSpecJson(),
+            "backupId", request.getBackupId(),
+            "storage", request.getStorage(),
+            "protected", request.getProtected()),
+        responseObserver);
+  }
+
   // ── helpers ────────────────────────────────────────────────────────────────
+
+  private void backupJob(
+      JobType jobType,
+      String queueType,
+      String vmId,
+      String correlationId,
+      Map<String, Object> payload,
+      StreamObserver<JobResponse> responseObserver) {
+    handleRequest(
+        responseObserver,
+        () ->
+            jobService.createJob(
+                jobType,
+                EntityType.VM,
+                UUID.fromString(vmId),
+                correlationId,
+                queueType,
+                new HashMap<>(payload)));
+  }
 
   private void snapshotJob(
       JobType jobType,

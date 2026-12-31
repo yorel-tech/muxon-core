@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
+import com.yorel.muxon.api.model.VmBackupSummary;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
@@ -26,6 +27,7 @@ import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository.GrantDatacenterName;
 import com.yorel.muxon.services.actions.VmActions;
+import com.yorel.muxon.services.backup.VmBackups;
 import com.yorel.muxon.services.leases.Lease;
 import com.yorel.muxon.services.leases.LeaseModels;
 import com.yorel.muxon.services.leases.LeaseService;
@@ -77,6 +79,13 @@ public class VmRelatedDataService {
     this.actions = actions;
   }
 
+  private VmBackups backups = VmBackups.NONE;
+
+  @Autowired
+  void setBackups(VmBackups backups) {
+    this.backups = backups;
+  }
+
   public void addTo(List<Vm> vms) {
     if (vms.isEmpty()) {
       return;
@@ -86,8 +95,10 @@ public class VmRelatedDataService {
     Map<UUID, String> contentItems = findContentItemNames(vms);
     Map<UUID, Lease> leases = findLeases(vms);
     Map<UUID, Set<VmAction>> closed = actions.closedActions(vms.stream().map(Vm::getId).toList());
+    Map<UUID, VmBackupSummary> backedUp = backups.summaries(vms.stream().map(Vm::getId).toList());
 
     for (Vm vm : vms) {
+      vm.setBackup(backedUp.get(vm.getId()));
       JobEntity task = tasks.get(vm.getId());
       vm.setCurrentTask(task == null ? null : toVmTask(task));
       vm.setDatacenterName(datacenters.get(vm.getTenantDatacenterGrantId()));

@@ -27,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.api.enums.JobType;
 import com.yorel.muxon.api.enums.VmPowerState;
 import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.Vm;
@@ -38,8 +39,10 @@ import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.customization.model.InstallSpec;
+import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
@@ -70,6 +73,7 @@ class VmsServiceOperationTest {
   private final VmRepository vms = mock(VmRepository.class);
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
+  private final JobRepository jobs = mock(JobRepository.class);
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final AuthorizationService authorization = mock(AuthorizationService.class);
   private final LeaseService leases = mock(LeaseService.class);
@@ -81,6 +85,7 @@ class VmsServiceOperationTest {
   void setUp() {
     ReflectionTestUtils.setField(service, "vmRepository", vms);
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
+    ReflectionTestUtils.setField(service, "jobRepository", jobs);
     ReflectionTestUtils.setField(service, "objectMapper", objectMapper);
     ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
     ReflectionTestUtils.setField(service, "nodeRepository", nodes);
@@ -135,6 +140,23 @@ class VmsServiceOperationTest {
     vm.setStatus(VmStatus.SUSPENDED);
     assertThrows(ActionNotAllowedException.class, () -> service.resumeVm(tenantId, vm.getId()));
 
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void nothingChangesAVmWhoseDisksAreBeingCopied() {
+    vm.setInstall(installFrom(UUID.randomUUID()));
+    for (JobType type : List.of(JobType.VM_BACKUP, JobType.VM_RESTORE)) {
+      JobEntity job = new JobEntity();
+      job.setJobType(type);
+      when(jobs.findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(any(), any()))
+          .thenReturn(List.of(job));
+
+      assertThrows(IllegalStateException.class, () -> service.deleteVm(tenantId, vm.getId()));
+      assertThrows(IllegalStateException.class, () -> service.stopVm(tenantId, vm.getId()));
+      assertThrows(IllegalStateException.class, () -> service.restartVm(tenantId, vm.getId()));
+      assertThrows(IllegalStateException.class, this::ejectInstallIso);
+    }
     verifyNoInteractions(workflow);
   }
 

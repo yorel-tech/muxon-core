@@ -430,6 +430,18 @@ public final class ProxmoxFabricReadiness {
           default -> throw new IllegalStateException("Unhandled permission verdict: " + verdict);
         }
       }
+      for (CapabilityProbe probe : ProxmoxRequiredPrivileges.BACKUP_PROBES) {
+        if (verdicts.get(probe.id()) == PermissionVerdict.DENIED) {
+          warnings.add(
+              "backups only: credential lacks '"
+                  + probe.privilege()
+                  + "' on '"
+                  + probe.path()
+                  + "' to "
+                  + probe.operation()
+                  + "; everything else works without it");
+        }
+      }
     }
 
     private ProxmoxNodeNetwork findIface(List<ProxmoxNodeNetwork> networks, String iface) {

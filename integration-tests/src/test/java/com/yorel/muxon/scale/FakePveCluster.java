@@ -58,6 +58,10 @@ import tools.jackson.databind.ObjectMapper;
 public final class FakePveCluster implements AutoCloseable {
 
   public static final List<String> NODES = List.of("pve1", "pve2", "pve3");
+
+  /** The storage that every node can put backups on. */
+  public static final String BACKUPS = "shared-backups";
+
   private static final long GIB = 1024L * 1024 * 1024;
   private static final char[] STORE_PASSWORD = "scale-test".toCharArray();
   private static final Pattern QEMU = Pattern.compile("/nodes/([^/]+)/qemu/(\\d+)(/.*)?");
@@ -72,7 +76,14 @@ public final class FakePveCluster implements AutoCloseable {
     }
   }
 
-  private record Task(String upid, String node, String type, int vmid, long started, long ends) {}
+  /**
+   * @param error how the task ends when it does not end well, or null
+   */
+  private record Task(
+      String upid, String node, String type, int vmid, long started, long ends, String error) {}
+
+  /** A backup on the storage {@link #BACKUPS}. */
+  public record StoredBackup(String volume, int vmid, long made, String notes) {}
 
   private record Answer(int status, Object data, String message) {
     Answer(int status, Object data) {
@@ -83,6 +94,12 @@ public final class FakePveCluster implements AutoCloseable {
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
   private final Map<String, Task> tasks = new ConcurrentHashMap<>();
+  private final Map<String, StoredBackup> backups = new ConcurrentHashMap<>();
+
+  /** The setting and the volume of a second disk, by VM number. */
+  private final Map<Integer, Map<String, String>> addedDisks = new ConcurrentHashMap<>();
+
+  private final Set<Integer> beingBackedUp = ConcurrentHashMap.newKeySet();
   private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
   private final AtomicLong nextTask = new AtomicLong();
   private final ExecutorService executor = Executors.newFixedThreadPool(16);
@@ -168,6 +185,29 @@ public final class FakePveCluster implements AutoCloseable {
   public void addForeignVm(int vmid, String node, String name) {
     String task = task(node, "qmcreate", vmid);
     vms.put(vmid, new Vm(vmid, node, name, "", task, false));
+  }
+
+  public List<StoredBackup> backups() {
+    return List.copyOf(backups.values());
+  }
+
+  /** From now on, or no longer, a scheduled backup of the VM runs, which locks it. */
+  public void backUpForever(int vmid, boolean runs) {
+    if (runs) {
+      beingBackedUp.add(vmid);
+    } else {
+      beingBackedUp.remove(vmid);
+    }
+  }
+
+  /** Gives the VM a second disk, which its earlier backups do not have. */
+  public void addDisk(int vmid, String volume) {
+    addedDisks.put(vmid, Map.of("scsi1", volume));
+  }
+
+  /** The second disk of the VM, attached or not. */
+  public Map<String, String> addedDisk(int vmid) {
+    return addedDisks.getOrDefault(vmid, Map.of());
   }
 
   /** VMs on each node. */
@@ -316,7 +356,7 @@ public final class FakePveCluster implements AutoCloseable {
       String method, String path, Map<String, String> query, Map<String, String> form) {
     Matcher qemu = QEMU.matcher(path);
     if (qemu.matches()) {
-      return vmAnswer(method, Integer.parseInt(qemu.group(2)), qemu.group(3), path);
+      return vmAnswer(method, Integer.parseInt(qemu.group(2)), qemu.group(3), path, form);
     }
     if (method.equals("POST") && path.equals("/access/ticket")) {
       return ok(
@@ -330,12 +370,31 @@ public final class FakePveCluster implements AutoCloseable {
       int vmid = Integer.parseInt(form.getOrDefault("vmid", query.get("vmid")));
       String name = form.getOrDefault("name", query.getOrDefault("name", "vm-" + vmid));
       String notes = form.getOrDefault("description", query.getOrDefault("description", ""));
+      if (form.containsKey("archive")) {
+        return restore(parts[2], vmid, form);
+      }
       String task = task(parts[2], "qmcreate", vmid);
       Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, notes, task, false));
       return previous == null
           ? ok(task)
           : new Answer(
               500, null, "VM " + vmid + " already exists on node '" + previous.node() + "'");
+    }
+    if (method.equals("POST") && path.matches("/nodes/[^/]+/vzdump")) {
+      int vmid = Integer.parseInt(form.get("vmid"));
+      long made = System.currentTimeMillis() / 1000;
+      String volume = BACKUPS + ":backup/vzdump-qemu-" + vmid + "-" + nextTask.get() + ".vma.zst";
+      backups.put(
+          volume, new StoredBackup(volume, vmid, made, form.getOrDefault("notes-template", "")));
+      return ok(task(parts[2], "vzdump", vmid));
+    }
+    if (path.matches("/nodes/[^/]+/storage/" + BACKUPS + "/content/.+")) {
+      String volume = path.substring(path.indexOf("/content/") + "/content/".length());
+      if (method.equals("DELETE")) {
+        backups.remove(volume);
+        deletedVolumes.add(volume);
+      }
+      return ok(null);
     }
     if (method.equals("DELETE") && path.matches("/nodes/[^/]+/storage/[^/]+/content/.+")) {
       deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
@@ -367,11 +426,39 @@ public final class FakePveCluster implements AutoCloseable {
       if (path.matches("/nodes/[^/]+/tasks")) {
         return ok(tasks(parts[2], query.get("typefilter"), query.get("vmid")));
       }
+      if (path.matches("/nodes/[^/]+/time")) {
+        // Tasks here start at a number and not at a time.
+        return ok(Map.of("time", nextTask.get() + 1, "timezone", "UTC"));
+      }
+      if (path.matches("/nodes/[^/]+/tasks/[^/]+/log")) {
+        return ok(List.of());
+      }
+      if (path.matches("/nodes/[^/]+/storage/" + BACKUPS + "/content")) {
+        return ok(
+            backups.values().stream()
+                .filter(
+                    backup ->
+                        !query.containsKey("vmid")
+                            || query.get("vmid").equals(String.valueOf(backup.vmid())))
+                .<Map<String, Object>>map(
+                    backup ->
+                        Map.of(
+                            "volid", backup.volume(),
+                            "vmid", backup.vmid(),
+                            "ctime", backup.made(),
+                            "size", GIB,
+                            "content", "backup",
+                            "notes", backup.notes()))
+                .toList());
+      }
       if (path.matches("/nodes/[^/]+/status")) {
         return ok(Map.of("cpuinfo", Map.of("sockets", 2)));
       }
       if (path.matches("/nodes/[^/]+/storage")) {
-        return ok(storages());
+        return ok(
+            "backup".equals(query.get("content"))
+                ? List.of(storage(BACKUPS, "nfs", "backup"))
+                : storages());
       }
       switch (path) {
         case "/cluster/nextid":
@@ -401,13 +488,38 @@ public final class FakePveCluster implements AutoCloseable {
     return vmid;
   }
 
-  private Answer vmAnswer(String method, int vmid, String rest, String path) {
+  private Answer restore(String node, int vmid, Map<String, String> form) {
+    StoredBackup backup = backups.get(form.get("archive"));
+    Vm previous = vms.get(vmid);
+    if (backup == null) {
+      return new Answer(500, null, "volume '" + form.get("archive") + "' does not exist");
+    }
+    if (previous != null && !"1".equals(form.get("force"))) {
+      return new Answer(500, null, "VM " + vmid + " already exists");
+    }
+    String task = task(node, "qmrestore", vmid);
+    // Backups here have no second disk, and Proxmox then keeps it detached.
+    addedDisks.computeIfPresent(vmid, (id, disk) -> Map.of("unused0", disk.get("scsi1")));
+    vms.put(vmid, new Vm(vmid, node, "from-backup", "", task, false));
+    return ok(task);
+  }
+
+  private Answer vmAnswer(
+      String method, int vmid, String rest, String path, Map<String, String> form) {
     Vm vm = vms.get(vmid);
     if (vm == null || !path.startsWith("/nodes/" + vm.node() + "/")) {
       return new Answer(500, null);
     }
     String action = method + " " + (rest == null ? "" : rest);
+    if (beingBackedUp.contains(vmid) && !method.equals("GET")) {
+      String locked = "VM " + vmid + " is locked (backup)";
+      return action.startsWith("POST /status/")
+          ? ok(task(vm.node(), "qm", vmid, locked))
+          : new Answer(500, null, locked);
+    }
     switch (action) {
+      case "GET /snapshot", "GET /firewall/rules":
+        return ok(List.of());
       case "GET /status/current", "GET /status":
         return ok(
             Map.of(
@@ -420,10 +532,7 @@ public final class FakePveCluster implements AutoCloseable {
                 "uptime",
                 vm.running() ? 1 : 0));
       case "GET /config":
-        return ok(
-            isRunning(tasks.get(vm.createdBy()))
-                ? Map.of("lock", "create")
-                : Map.of("name", vm.name(), "description", vm.notes()));
+        return ok(isRunning(tasks.get(vm.createdBy())) ? Map.of("lock", "create") : settings(vm));
       case "GET /agent/network-get-interfaces":
         return agentsAnswer
             ? ok(
@@ -434,6 +543,20 @@ public final class FakePveCluster implements AutoCloseable {
       case "GET /agent/get-host-name", "GET /agent/file-read":
         return new Answer(500, null);
       case "PUT /config", "POST /config":
+        if ("unused0".equals(form.get("delete"))) {
+          addedDisks.remove(vmid);
+        }
+        if (form.containsKey("name")) {
+          vms.put(
+              vmid,
+              new Vm(
+                  vmid,
+                  vm.node(),
+                  form.get("name"),
+                  form.getOrDefault("description", ""),
+                  vm.createdBy(),
+                  vm.running()));
+        }
         return ok(null);
       case "POST /status/start":
         vms.put(vmid, vm.withPower(true));
@@ -450,16 +573,28 @@ public final class FakePveCluster implements AutoCloseable {
     }
   }
 
+  private Map<String, String> settings(Vm vm) {
+    Map<String, String> settings = new HashMap<>(addedDisks.getOrDefault(vm.vmid(), Map.of()));
+    settings.put("name", vm.name());
+    settings.put("description", vm.notes());
+    return settings;
+  }
+
   private static Answer ok(Object data) {
     return new Answer(200, data);
   }
 
   private String task(String node, String type, int vmid) {
+    return task(node, type, vmid, null);
+  }
+
+  private String task(String node, String type, int vmid, String error) {
     long number = nextTask.incrementAndGet();
     String upid =
         "UPID:%s:%08X:%08X:%08X:%s:%d:root@pam:".formatted(node, 1, 1, number, type, vmid);
     tasks.put(
-        upid, new Task(upid, node, type, vmid, number, System.nanoTime() + taskTime.toNanos()));
+        upid,
+        new Task(upid, node, type, vmid, number, System.nanoTime() + taskTime.toNanos(), error));
     return upid;
   }
 
@@ -488,7 +623,7 @@ public final class FakePveCluster implements AutoCloseable {
       status.put("status", "running");
     } else {
       status.put("status", "stopped");
-      status.put("exitstatus", "OK");
+      status.put("exitstatus", task.error() == null ? "OK" : task.error());
     }
     return ok(status);
   }

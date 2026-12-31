@@ -42,6 +42,9 @@ public class OperationErrorText {
   private static final List<Rule> RULES =
       List.of(
           Rule.of(
+              "^A backup of this VM is running",
+              "A backup of this VM is running. Try again when it is done."),
+          Rule.of(
               "can't lock|\\block(ed)?\\b",
               "The VM is locked by another operation. Try again in a few minutes."),
           Rule.of(

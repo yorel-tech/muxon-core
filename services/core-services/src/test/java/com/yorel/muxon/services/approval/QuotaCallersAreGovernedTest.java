@@ -56,12 +56,15 @@ class QuotaCallersAreGovernedTest {
     }
 
     checksQuota.removeAll(NOT_GOVERNED);
-    assertEquals(Set.of("VmsService", "VmDayTwoService", "VmHardwareService"), checksQuota);
+    assertEquals(
+        Set.of("VmBackupService", "VmsService", "VmDayTwoService", "VmHardwareService"),
+        checksQuota);
     // LeaseService has no quota to check, and a deployment asks once for all its VMs.
     assertEquals(
         Set.of(
             "BlueprintDeployService",
             "LeaseService",
+            "VmBackupService",
             "VmDayTwoService",
             "VmHardwareService",
             "VmsService"),

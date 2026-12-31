@@ -28,6 +28,9 @@ service VMWorkflowService {
   rpc CreateVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
   rpc DeleteVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
   rpc RevertVMSnapshot(VMSnapshotRequest)         returns (JobResponse);
+  rpc BackUpVM(BackUpVMRequest)                   returns (JobResponse);
+  rpc DeleteVMBackup(DeleteVMBackupRequest)       returns (JobResponse);
+  rpc RestoreVM(RestoreVMRequest)                 returns (JobResponse);
 }
 
 // ── Request messages ──────────────────────────────────────────────────────────
@@ -147,6 +150,37 @@ message ResizeVMRequest {
   int32 memory_mb                   = 5;  // 0 leaves the memory as it is
   map<int32, int64> disk_sizes_mb   = 6;  // new sizes by disk slot
   string correlation_id             = 7;
+}
+
+message BackUpVMRequest {
+  string vm_id          = 1;
+  string provider_id    = 2;
+  string backup_id      = 3;  // names the backup in the events
+  string storage        = 4;
+  bool   protected      = 5;  // scheduled jobs do not remove it
+  string correlation_id = 6;
+}
+
+message DeleteVMBackupRequest {
+  string vm_id          = 1;
+  string provider_id    = 2;
+  string backup_id      = 3;
+  string volume         = 4;
+  string correlation_id = 5;
+}
+
+// Restores a backup into the VM. Without "replace" the VM is a new one that is only recorded yet.
+message RestoreVMRequest {
+  string vm_id          = 1;
+  string provider_id    = 2;
+  string volume         = 3;
+  bool   start          = 4;  // only for a new VM
+  bool   replace        = 5;
+  string spec_json      = 6;  // what the VM is afterwards, with "replace"
+  string backup_id      = 7;  // with "replace": the backup to make first, or empty for none
+  string storage        = 8;  // where that backup goes
+  bool   protected      = 9;
+  string correlation_id = 10;
 }
 
 message VMSnapshotRequest {

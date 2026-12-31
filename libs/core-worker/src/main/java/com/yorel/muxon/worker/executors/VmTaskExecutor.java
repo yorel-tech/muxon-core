@@ -67,6 +67,7 @@ import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
+import com.yorel.muxon.providers.backup.RestoredVm;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -105,10 +106,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -164,6 +167,7 @@ public class VmTaskExecutor {
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
   @Autowired private NodeBuildSlots nodeBuildSlots;
+  @Autowired private VmBackupCommands backupCommands;
   @Autowired private ExclusiveWork exclusiveWork;
 
   @Autowired(required = false)
@@ -192,6 +196,14 @@ public class VmTaskExecutor {
 
   /** Younger seeds may belong to a VM whose creation has not been stored yet. */
   private static final Duration SEED_MIN_AGE = Duration.ofMinutes(10);
+
+  /** How Proxmox refuses a change while it backs the VM up. */
+  private static final Pattern BACKUP_LOCK = Pattern.compile("is locked \\(backup\\)");
+
+  static final String BACKUP_RUNS = "A backup of this VM is running. Try again when it is done.";
+
+  private static final Set<String> CHANGE_FAILED =
+      Set.of(EntityEventTypes.VM_OPERATION_FAILED, EntityEventTypes.VM_DELETION_FAILED);
 
   private record VmEvent(String type, UUID vmId, Map<String, Object> payload) {}
 
@@ -241,6 +253,8 @@ public class VmTaskExecutor {
             processSnapshotCommand(entry, SnapshotAction.DELETE);
         case VmQueueCommands.SNAPSHOT_REVERT ->
             processSnapshotCommand(entry, SnapshotAction.REVERT);
+        case VmQueueCommands.BACKUP, VmQueueCommands.BACKUP_DELETE, VmQueueCommands.RESTORE ->
+            processBackupCommand(entry);
         case VmQueueCommands.CONSOLE_RESOLVE -> processVmConsoleResolveCommand(entry);
         default -> {
           log.warn("Unknown VM queue type: {}", queueType);
@@ -932,7 +946,8 @@ public class VmTaskExecutor {
         .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
             List.of(vm.getId()), List.of(JobStatus.PENDING, JobStatus.RUNNING))
         .stream()
-        .noneMatch(job -> job.getJobType() == JobType.VM_CREATE);
+        .noneMatch(
+            job -> job.getJobType() == JobType.VM_CREATE || job.getJobType() == JobType.VM_RESTORE);
   }
 
   // ── VM Migrate ────────────────────────────────────────────────────────────
@@ -1446,6 +1461,58 @@ public class VmTaskExecutor {
     };
   }
 
+  // ── Backups ───────────────────────────────────────────────────────────────
+
+  @Transactional
+  protected void processBackupCommand(CommandMessage entry) {
+    VmEntity vm = requireVm(entry.entityId(), entry);
+    if (vm == null) return;
+    VmBackupCommands.Outcome outcome = backupCommands.run(entry, vm, backupNetworks);
+    outcome
+        .events()
+        .forEach(
+            event -> publishEntityEvent(event.type(), vm.getId(), entry.id(), event.payload()));
+    if (outcome.error() == null) {
+      completeTask(entry);
+    } else {
+      failTask(entry, outcome.error());
+    }
+  }
+
+  private final VmBackupCommands.Networks backupNetworks =
+      new VmBackupCommands.Networks() {
+        @Override
+        public List<ResolvedNicAttachment> resolve(
+            JsonNode spec, UUID subnetId, ProviderContext context) {
+          List<VmNicPlanner.NicIntent> intents = VmNicPlanner.readIntents(spec, subnetId);
+          return intents.isEmpty()
+              ? List.of()
+              : VmNicPlanner.resolveAll(
+                  intents,
+                  selectedNode(context),
+                  VmTaskExecutor.this::eligibleNodes,
+                  VmTaskExecutor.this::resolveSubnetNic);
+        }
+
+        @Override
+        public void protect(
+            ProviderContext context, RestoredVm vm, List<ResolvedNicAttachment> nics) {
+          for (int i = 0; i < nics.size(); i++) {
+            applyFirewall(context, vm.node(), String.valueOf(vm.vmid()), "net" + i, nics.get(i));
+          }
+        }
+
+        @Override
+        public String nodeOf(ProviderContext context) {
+          return selectedNode(context);
+        }
+
+        @Override
+        public UUID nodeId(ProviderContext context, String node) {
+          return placedNodeId(context, node);
+        }
+      };
+
   // ── Console Resolve (special: writes result back into command payload) ────
 
   @Transactional
@@ -1591,13 +1658,21 @@ public class VmTaskExecutor {
         buildTaskPayload(entry, Map.of()));
   }
 
-  private void failTask(CommandMessage entry, String errorMessage) {
+  private void failTask(CommandMessage entry, String error) {
+    String errorMessage = error;
+    if (error != null && BACKUP_LOCK.matcher(error).find()) {
+      // Proxmox refused it before anything changed, so the VM is what it was.
+      errorMessage = BACKUP_RUNS;
+      unreported
+          .getOrDefault(entry.id(), new ArrayList<>())
+          .removeIf(event -> CHANGE_FAILED.contains(event.type()));
+    }
+    String message = errorMessage;
     settle(
         entry,
-        () -> commandQueue.markFailed(entry, errorMessage),
+        () -> commandQueue.markFailed(entry, message),
         TaskEventTypes.FAILED,
-        buildTaskPayload(
-            entry, Map.of("errorMessage", errorMessage != null ? errorMessage : "unknown")));
+        buildTaskPayload(entry, Map.of("errorMessage", message != null ? message : "unknown")));
   }
 
   /**
@@ -1841,17 +1916,21 @@ public class VmTaskExecutor {
 
   /** The Muxon node matching the hypervisor node the provider reports, or null. */
   private UUID placedNodeId(ProviderContext context, VmCreationResult result) {
-    Map<String, Object> meta = context.getMetadata();
-    Object providerId = meta == null ? null : meta.get("providerId");
     Object node =
         result.vmInfo() == null || result.vmInfo().metadata() == null
             ? null
             : result.vmInfo().metadata().get("node");
+    return placedNodeId(context, node == null ? null : node.toString());
+  }
+
+  private UUID placedNodeId(ProviderContext context, String node) {
+    Map<String, Object> meta = context.getMetadata();
+    Object providerId = meta == null ? null : meta.get("providerId");
     if (nodeRepository == null || providerId == null || node == null) {
       return null;
     }
     return nodeRepository
-        .findByProvider_IdAndExternalId(UUID.fromString(providerId.toString()), node.toString())
+        .findByProvider_IdAndExternalId(UUID.fromString(providerId.toString()), node)
         .map(n -> n.getId())
         .orElse(null);
   }

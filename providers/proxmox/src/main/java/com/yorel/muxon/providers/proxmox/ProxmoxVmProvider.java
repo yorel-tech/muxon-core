@@ -163,6 +163,7 @@ public class ProxmoxVmProvider implements VmProvider {
                   build.create(
                       context.getClusterEndpoint(),
                       targetNode,
+                      vmRepository.findHeldNumbers(providerId),
                       () -> client.getCluster().getNextId().execute(),
                       vmid ->
                           client

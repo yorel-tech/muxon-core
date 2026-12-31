@@ -75,6 +75,13 @@ public class OperationErrorTextTest {
   }
 
   @Test
+  void aRunningBackupIsNamedAsTheReason() {
+    assertEquals(
+        "A backup of this VM is running. Try again when it is done.",
+        text.forCaller("A backup of this VM is running. Try again when it is done."));
+  }
+
+  @Test
   void noErrorStaysNoError() {
     assertNull(text.forCaller(null));
     assertEquals("", text.forCaller(""));

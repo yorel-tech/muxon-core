@@ -315,6 +315,13 @@ func TestCLI(t *testing.T) {
 	if out := ok("job", "list"); !strings.Contains(out, "VM_CREATE") {
 		t.Error(out)
 	}
+	for _, args := range [][]string{
+		{"backup", "policies"}, {"backup", "deleted-vms"}, {"backup", "list", "web"}, {"backup", "create", "web"},
+	} {
+		if out, err := run(args...); err == nil || !strings.Contains(err.Error(), "need Muxon Enterprise") {
+			t.Errorf("%v in Core: %v\n%s", args, err, out)
+		}
+	}
 
 	ok("stack", "delete", "app", "--datacenter", dc)
 	ok("security-group", "delete", "web", "--vpc", "net")

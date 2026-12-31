@@ -393,22 +393,37 @@ func (a *app) stackCmd() *cobra.Command {
 	return c
 }
 
+func vmID(ctx context.Context, s *session, tenantID, ref string) (string, error) {
+	return resolve("VM", ref, func() ([]muxon.VM, error) {
+		all, err := s.ListVMs(ctx, tenantID)
+		live := all[:0]
+		for _, v := range all {
+			if v.Status != "DELETED" {
+				live = append(live, v)
+			}
+		}
+		return live, err
+	}, func(v muxon.VM) (string, string) { return v.ID, v.Name })
+}
+
+// grantID finds the tenant's access to a datacenter.
+func grantID(ctx context.Context, s *session, tenantID, datacenter string) (string, error) {
+	grants, err := s.ListGrants(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
+	for _, g := range grants {
+		if g.Datacenter.ID == datacenter || g.Datacenter.Name == datacenter {
+			return g.ID, nil
+		}
+	}
+	return "", fmt.Errorf("the tenant has no datacenter %q; see 'muxon datacenter granted'", datacenter)
+}
+
 func (a *app) vmCmd() *cobra.Command {
 	header := []string{"ID", "NAME", "STATUS", "POWER", "IP ADDRESSES"}
 	row := func(v muxon.VM) []string {
 		return []string{v.ID, v.Name, v.Status, v.PowerState, strings.Join(v.IPAddresses, ",")}
-	}
-	vmID := func(ctx context.Context, s *session, tenantID, ref string) (string, error) {
-		return resolve("VM", ref, func() ([]muxon.VM, error) {
-			all, err := s.ListVMs(ctx, tenantID)
-			live := all[:0]
-			for _, v := range all {
-				if v.Status != "DELETED" {
-					live = append(live, v)
-				}
-			}
-			return live, err
-		}, func(v muxon.VM) (string, string) { return v.ID, v.Name })
 	}
 	var wait bool
 	finish := func(ctx context.Context, s *session, cmd *cobra.Command, tenantID, jobID string) error {
@@ -420,24 +435,21 @@ func (a *app) vmCmd() *cobra.Command {
 	}
 
 	var req muxon.VMCreate
-	var datacenter, profileRef, image, stack string
+	var datacenter, profileRef, image, stack, backupPolicy string
 	var cpus, memory int64
 	var disks, subnets, groups []string
 	create := a.run("create NAME", "Create a VM", cobra.ExactArgs(1),
 		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
-			grants, err := s.ListGrants(ctx, tenantID)
+			grant, err := grantID(ctx, s, tenantID, datacenter)
 			if err != nil {
 				return err
 			}
 			in := req
-			in.Name, in.ContentItemID, in.StackID = args[0], image, stack
-			for _, g := range grants {
-				if g.Datacenter.ID == datacenter || g.Datacenter.Name == datacenter {
-					in.GrantID = g.ID
+			in.Name, in.ContentItemID, in.StackID, in.GrantID = args[0], image, stack, grant
+			if backupPolicy != "" {
+				if in.BackupPolicyID, err = backupPolicyID(ctx, s, tenantID, backupPolicy); err != nil {
+					return err
 				}
-			}
-			if in.GrantID == "" {
-				return fmt.Errorf("the tenant has no datacenter %q; see 'muxon datacenter granted'", datacenter)
 			}
 			if profileRef != "" {
 				in.ComputeProfileID, err = resolve("compute profile", profileRef,
@@ -493,6 +505,7 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&stack, "stack", "", "stack ID")
 	f.StringVar(&req.Description, "description", "", "description")
 	f.StringVar(&req.ApprovalNote, "approval-note", "", "note for the approver, if the VM needs approval (Enterprise)")
+	f.StringVar(&backupPolicy, "backup-policy", "", "backup policy name or ID instead of the tenant's default (Enterprise)")
 	_ = create.MarkFlagRequired("datacenter")
 
 	cmds := []*cobra.Command{

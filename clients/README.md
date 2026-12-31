@@ -32,12 +32,24 @@ muxon api GET /storage-classes   # any other endpoint
 ```
 
 Commands: `tenant`, `datacenter`, `compute-profile`, `vpc`, `subnet`, `security-group`, `stack`, `vm`,
-`job`, `approval`, `api`. VM commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
+`job`, `backup`, `approval`, `api`. VM and backup commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
 long a command waits.
 
 With approval rules (Enterprise), `muxon vm create` can end with an error that names a waiting request:
 the VM does not exist yet. Add `--approval-note` to tell the approver why you need it. `muxon approval`
 lists, shows, cancels, approves and rejects requests; `--all-tenants` is for platform administrators.
+
+`muxon backup` (Enterprise) lists policies and backups, makes a backup, and restores one:
+
+```bash
+muxon backup policies
+muxon backup set-policy web nightly
+muxon backup create web --note "Before the update"
+muxon backup list web
+muxon backup restore BACKUP_ID --name web-restored --datacenter east
+muxon backup restore-over web BACKUP_ID   # asks for the name of the VM; scripts pass --confirm web
+muxon backup deleted-vms
+```
 
 `muxon login` saves the credentials in your user configuration directory (`MUXON_CONFIG` overrides the
 file), readable only by you. A saved token is only sent to the endpoint it was saved for.
@@ -67,7 +79,7 @@ See [`examples/basic`](examples/basic/main.tf).
 | `muxon_security_group` | none | `tenant_id/vpc_id/id` |
 | `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
 | `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
-| `muxon_vm` | description | `tenant_id/id` |
+| `muxon_vm` | description, backup policy | `tenant_id/id` |
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
@@ -76,7 +88,11 @@ If a VM needs approval (Enterprise), the apply fails with the ID of the request 
 state. After approval, `muxon approval get ID` shows the ID of the VM. Import it with
 `terraform import muxon_vm.NAME tenant_id/id`.
 
-Data sources `muxon_tenant`, `muxon_datacenter` and `muxon_compute_profile` find an ID by `name`.
+Without `backup_policy_id`, a VM gets the default policy of its tenant (Enterprise) and keeps the one that it
+has. An empty text means no backups.
+
+Data sources `muxon_tenant`, `muxon_datacenter`, `muxon_compute_profile` and `muxon_backup_policy` find an ID
+by `name`.
 `muxon_datacenter` needs a system role.
 
 ## Current limits of the server

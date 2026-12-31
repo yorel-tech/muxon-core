@@ -332,7 +332,7 @@ public class VmDayTwoService {
 
   // ── helpers ───────────────────────────────────────────────────────────────
 
-  private VmEntity requireVm(UUID tenantId, UUID vmId) {
+  VmEntity requireVm(UUID tenantId, UUID vmId) {
     return vmRepository
         .findByIdAndTenantId(vmId, tenantId)
         .filter(vm -> vm.getStatus() != VmStatus.DELETED)
@@ -346,19 +346,19 @@ public class VmDayTwoService {
   }
 
   /** Reads the VM again, so that checks see what was committed before the lock was held. */
-  private void refresh(VmEntity vm) {
+  void refresh(VmEntity vm) {
     if (entityManager != null && entityManager.contains(vm)) {
       entityManager.refresh(vm);
     }
   }
 
-  private static void requireStatus(VmEntity vm, String verb, VmStatus... allowed) {
+  static void requireStatus(VmEntity vm, String verb, VmStatus... allowed) {
     if (!List.of(allowed).contains(vm.getStatus())) {
       throw new IllegalStateException("A VM with status " + vm.getStatus() + " cannot be " + verb);
     }
   }
 
-  private void requireIdle(VmEntity vm) {
+  void requireIdle(VmEntity vm) {
     boolean busy =
         !jobRepository
                 .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
@@ -372,19 +372,19 @@ public class VmDayTwoService {
     }
   }
 
-  private static void requireNoDeviceChange(ObjectNode spec) {
+  static void requireNoDeviceChange(ObjectNode spec) {
     if (VmSpecs.hasDeviceChange(spec)) {
       throw new IllegalStateException("Wait until the disks and network cards have been changed");
     }
   }
 
-  private void reserve(VmEntity vm, ObjectNode spec) {
+  void reserve(VmEntity vm, ObjectNode spec) {
     vm.setReservedSpec(objectMapper.writeValueAsString(spec));
     vm.setUpdatedAt(Instant.now());
     vmRepository.save(vm);
   }
 
-  private void release(UUID vmId) {
+  void release(UUID vmId) {
     vmRepository
         .findById(vmId)
         .ifPresent(
@@ -404,11 +404,11 @@ public class VmDayTwoService {
             });
   }
 
-  private ObjectNode spec(String json) {
+  ObjectNode spec(String json) {
     return (ObjectNode) objectMapper.readTree(json == null || json.isBlank() ? "{}" : json);
   }
 
-  private VmSpec read(ObjectNode spec) {
+  VmSpec read(ObjectNode spec) {
     return objectMapper.treeToValue(spec, VmSpec.class);
   }
 

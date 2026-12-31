@@ -17,7 +17,9 @@ package com.yorel.muxon.events;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -29,8 +31,10 @@ import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.model.VmSnapshotStatus;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VmSnapshotRepository;
+import com.yorel.muxon.services.backup.VmBackupEvent;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,6 +51,7 @@ class VmEntityEventHandlerDayTwoTest {
   private final VmSnapshotRepository snapshots = mock(VmSnapshotRepository.class);
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final VmEntityEventHandler handler = new VmEntityEventHandler();
+  private final ApplicationEventPublisher published = mock(ApplicationEventPublisher.class);
   private final VmEntity vm = new VmEntity();
   private final VmSnapshotEntity snapshot = new VmSnapshotEntity();
 
@@ -55,7 +60,7 @@ class VmEntityEventHandlerDayTwoTest {
     ReflectionTestUtils.setField(handler, "vmRepository", vms);
     ReflectionTestUtils.setField(handler, "snapshotRepository", snapshots);
     ReflectionTestUtils.setField(handler, "objectMapper", objectMapper);
-    ReflectionTestUtils.setField(handler, "eventPublisher", mock(ApplicationEventPublisher.class));
+    ReflectionTestUtils.setField(handler, "eventPublisher", published);
     vm.setId(UUID.randomUUID());
     vm.setStatus(VmStatus.STOPPED);
     vm.setSpec(
@@ -93,6 +98,88 @@ class VmEntityEventHandlerDayTwoTest {
     assertEquals(VmStatus.ACTIVE, vm.getStatus());
     assertEquals(VmPowerState.ON, vm.getPowerState());
     assertEquals(VmSnapshotStatus.AVAILABLE, snapshot.getStatus());
+  }
+
+  @Test
+  void aVmReplacedByABackupHasItsSizeAndNoSnapshots() {
+    handler.onRestored(
+        event(EntityEventTypes.VM_RESTORED, Map.of("replaced", true, "spec", "{\"a\":1}")));
+
+    assertEquals("{\"a\":1}", vm.getSpec());
+    assertNull(vm.getReservedSpec());
+    assertEquals(VmStatus.STOPPED, vm.getStatus());
+    verify(snapshots).deleteAllByVmId(vm.getId());
+  }
+
+  @Test
+  void aCopyKnowsWhereItIsAndWhetherItRuns() {
+    UUID node = UUID.randomUUID();
+    String spec = vm.getSpec();
+
+    handler.onRestored(
+        event(
+            EntityEventTypes.VM_RESTORED,
+            Map.of("external_id", "106", "node_id", node.toString(), "running", true)));
+
+    assertEquals("106", vm.getExternalId());
+    assertEquals(node, vm.getNodeId());
+    assertEquals(VmStatus.ACTIVE, vm.getStatus());
+    assertEquals(VmPowerState.ON, vm.getPowerState());
+    assertEquals(spec, vm.getSpec());
+  }
+
+  @Test
+  void aFailedRestoreBreaksTheVmOnlyWhenItsDisksAreGone() {
+    handler.onRestoreFailed(
+        event(
+            EntityEventTypes.VM_RESTORE_FAILED,
+            Map.of("changed", false, "snapshots_deleted", false)));
+    assertEquals(VmStatus.STOPPED, vm.getStatus());
+    assertNull(vm.getReservedSpec());
+    verify(snapshots, never()).deleteAllByVmId(any());
+
+    handler.onRestoreFailed(
+        event(
+            EntityEventTypes.VM_RESTORE_FAILED,
+            Map.of("changed", true, "snapshots_deleted", true)));
+    assertEquals(VmStatus.ERROR, vm.getStatus());
+    verify(snapshots).deleteAllByVmId(vm.getId());
+  }
+
+  @Test
+  void theOutcomeOfABackupIsPublished() {
+    UUID backup = UUID.randomUUID();
+    handler.onBackupFinished(
+        event(
+            EntityEventTypes.VM_BACKUP_FINISHED,
+            Map.of(
+                "backup_id",
+                backup.toString(),
+                "volume",
+                "nas:backup/1",
+                "size_bytes",
+                42,
+                "made_at",
+                "2026-12-31T02:30:00Z")));
+    handler.onBackupDeleted(
+        event(
+            EntityEventTypes.VM_BACKUP_DELETED,
+            Map.of("backup_id", backup.toString(), "error", "no permission")));
+
+    verify(published)
+        .publishEvent(
+            new VmBackupEvent(
+                VmBackupEvent.Kind.MADE,
+                vm.getId(),
+                backup,
+                "nas:backup/1",
+                42L,
+                Instant.parse("2026-12-31T02:30:00Z"),
+                null));
+    verify(published)
+        .publishEvent(
+            new VmBackupEvent(
+                VmBackupEvent.Kind.DELETED, vm.getId(), backup, null, null, null, "no permission"));
   }
 
   @Test
