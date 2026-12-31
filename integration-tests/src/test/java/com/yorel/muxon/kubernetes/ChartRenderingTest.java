@@ -75,6 +75,12 @@ class ChartRenderingTest {
     assertEquals(0, count(chart, "minDomains:"));
   }
 
+  /** Requests on an open connection to a lost copy wait until Linux gives it up. */
+  @Test
+  void theGatewayOpensAConnectionForEachRequest() throws Exception {
+    assertTrue(render(HOST).contains("keepalive off"));
+  }
+
   /** Every sign-in waits for a lost copy until Keycloak gives it up. */
   @Test
   void keycloakGivesUpALostCopyAfterSeconds() throws Exception {

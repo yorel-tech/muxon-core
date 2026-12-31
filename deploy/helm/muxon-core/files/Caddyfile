@@ -30,6 +30,8 @@
 		fail_duration 10s
 		transport http {
 			dial_timeout 1s
+			# An open connection to a lost copy swallows requests until Linux gives it up. A new one fails at once.
+			keepalive off
 		}
 	}
 }
