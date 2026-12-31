@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.security;
 
+import com.yorel.muxon.db.cache.CacheChanges;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
@@ -36,7 +37,8 @@ public class JwtDecoderFactory {
   private final ConcurrentMap<String, JwtDecoder> cache = new ConcurrentHashMap<>();
   private final ScheduledExecutorService sweeper = Executors.newScheduledThreadPool(1);
 
-  public JwtDecoderFactory() {
+  public JwtDecoderFactory(CacheChanges cacheChanges) {
+    cacheChanges.onChange(CacheChanges.IDENTITY_PROVIDERS, key -> cache.clear());
     // optional: periodically clear cache or implement TTL eviction logic
     sweeper.scheduleAtFixedRate(cache::clear, 60, 60, TimeUnit.MINUTES);
   }
@@ -64,10 +66,5 @@ public class JwtDecoderFactory {
     OAuth2TokenValidator<Jwt> combined = new DelegatingOAuth2TokenValidator<>(issuerValidator);
     jwtDecoder.setJwtValidator(combined);
     return jwtDecoder;
-  }
-
-  // call to evict when provider changes
-  public void evict(String key) {
-    cache.remove(key);
   }
 }

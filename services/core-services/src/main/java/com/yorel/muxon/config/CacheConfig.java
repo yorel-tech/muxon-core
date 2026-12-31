@@ -18,6 +18,7 @@ package com.yorel.muxon.config;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.Expiry;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import java.time.Duration;
 import java.util.List;
@@ -40,11 +41,23 @@ public class CacheConfig {
   }
 
   @Bean
-  public CacheManager cacheManager(@Value("${authz.cache.ttl-seconds:300}") long ttlSeconds) {
-    CaffeineCacheManager manager = new CaffeineCacheManager("userPermissions", "actionLinks");
+  public CacheManager cacheManager(
+      @Value("${authz.cache.ttl-seconds:300}") long ttlSeconds, CacheChanges cacheChanges) {
+    CaffeineCacheManager manager =
+        new CaffeineCacheManager("userPermissions", "actionLinks", "uiExtensionManifest");
     manager.setCaffeine(
         Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(ttlSeconds)).maximumSize(50_000));
+    cacheChanges.onChange(CacheChanges.ROLE_BINDINGS, key -> clear(manager, "actionLinks"));
+    cacheChanges.onChange(CacheChanges.CUSTOM_ROLES, key -> clear(manager, "actionLinks"));
+    cacheChanges.onChange(CacheChanges.PLUGINS, key -> clear(manager, "uiExtensionManifest"));
     return manager;
+  }
+
+  private static void clear(CacheManager manager, String name) {
+    org.springframework.cache.Cache cache = manager.getCache(name);
+    if (cache != null) {
+      cache.invalidate();
+    }
   }
 
   /** Role bindings per external user ID; empty results use a shorter TTL (negative cache). */

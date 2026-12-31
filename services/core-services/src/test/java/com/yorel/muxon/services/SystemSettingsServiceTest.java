@@ -17,11 +17,13 @@ package com.yorel.muxon.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.SchemasIdpSettings;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EncryptionUtil;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.OidcIdentityProviderEntity;
 import com.yorel.muxon.db.model.OidcMetadata;
 import com.yorel.muxon.db.repository.IdentityProviderRepository;
@@ -36,6 +38,7 @@ class SystemSettingsServiceTest {
   private static final UUID SYSTEM_ID = UUID.fromString(Constants.SYSTEM_ID);
 
   private final OidcIdentityProviderEntity idp = new OidcIdentityProviderEntity();
+  private final CacheChanges cacheChanges = mock(CacheChanges.class);
   private final SystemSettingsService service = new SystemSettingsService();
 
   @BeforeEach
@@ -49,6 +52,7 @@ class SystemSettingsServiceTest {
     idp.setOidcMetadata(metadata);
     when(repository.findSystemProvider()).thenReturn(List.of(idp));
     ReflectionTestUtils.setField(service, "idpRepository", repository);
+    ReflectionTestUtils.setField(service, "cacheChanges", cacheChanges);
   }
 
   @Test
@@ -56,6 +60,7 @@ class SystemSettingsServiceTest {
     service.updateIdpSettings(SYSTEM_ID, new SchemasIdpSettings().clientSecret("new"));
 
     assertEquals("new", EncryptionUtil.decrypt(idp.getOidcMetadata().getClientSecret()));
+    verify(cacheChanges).changedAll(CacheChanges.IDENTITY_PROVIDERS);
   }
 
   @Test

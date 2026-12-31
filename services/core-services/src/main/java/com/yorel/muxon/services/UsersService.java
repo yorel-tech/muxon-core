@@ -63,8 +63,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Service for user management operations. Handles listing, adding, updating, and deleting users for
@@ -456,21 +454,6 @@ public class UsersService {
 
   /** Permission and tenant caches are keyed by the identity provider's user ID. */
   private void evictCachesForExternalId(String externalId) {
-    if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-      evictNow(externalId);
-      return;
-    }
-    // A request that runs before the commit would cache the old bindings again.
-    TransactionSynchronizationManager.registerSynchronization(
-        new TransactionSynchronization() {
-          @Override
-          public void afterCommit() {
-            evictNow(externalId);
-          }
-        });
-  }
-
-  private void evictNow(String externalId) {
     authorizationService.evictCacheForUser(externalId);
     authorizationService.evictCacheForExternalId(externalId);
   }

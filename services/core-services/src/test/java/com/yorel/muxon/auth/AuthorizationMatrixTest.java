@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
 import com.yorel.muxon.services.AuthorizationServiceImpl;
@@ -200,7 +201,11 @@ class AuthorizationMatrixTest {
   private final PermissionInterceptor interceptor =
       new PermissionInterceptor(
           new AuthorizationServiceImpl(
-              repo, new RoleRegistry(registry), registry, Caffeine.newBuilder().build()),
+              repo,
+              new RoleRegistry(registry),
+              registry,
+              Caffeine.newBuilder().build(),
+              mock(CacheChanges.class)),
           registry);
 
   @BeforeAll

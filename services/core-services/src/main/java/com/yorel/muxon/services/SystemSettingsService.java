@@ -27,6 +27,7 @@ import com.yorel.muxon.api.model.TestEmailRequest;
 import com.yorel.muxon.common.Constants;
 import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.IdentityProviderEntity;
 import com.yorel.muxon.db.model.OidcIdentityProviderEntity;
 import com.yorel.muxon.db.model.OidcMetadata;
@@ -54,6 +55,7 @@ public class SystemSettingsService {
   @Autowired private SystemSettingsRepository settingsRepository;
 
   @Autowired private IdentityProviderRepository idpRepository;
+  @Autowired private CacheChanges cacheChanges;
 
   @Autowired private SmtpMailer smtpMailer;
 
@@ -379,6 +381,7 @@ public class SystemSettingsService {
 
     idpEntity.setOidcMetadata(metadata);
     idpRepository.save(idpEntity);
+    cacheChanges.changedAll(CacheChanges.IDENTITY_PROVIDERS);
 
     return getIdpSettings(tenantId);
   }
@@ -392,6 +395,7 @@ public class SystemSettingsService {
       idpEntity.setEnabled(false);
       idpEntity.setUpdatedAt(Instant.now());
       idpRepository.save(idpEntity);
+      cacheChanges.changedAll(CacheChanges.IDENTITY_PROVIDERS);
     }
   }
 

@@ -23,6 +23,7 @@ import com.yorel.muxon.auth.PermissionRegistry;
 import com.yorel.muxon.auth.RoleRegistry;
 import com.yorel.muxon.auth.Scope;
 import com.yorel.muxon.auth.UserPrincipal;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.model.UserRoleBindingViewEntity;
 import com.yorel.muxon.db.repository.UserRoleBindingViewRepository;
 import java.time.Instant;
@@ -42,16 +43,20 @@ public class AuthorizationServiceImpl implements AuthorizationService {
   private final RoleRegistry roleRegistry;
   private final PermissionRegistry permissionRegistry;
   private final Cache<String, List<UserRoleBindingViewEntity>> bindingCache;
+  private final CacheChanges cacheChanges;
 
   public AuthorizationServiceImpl(
       UserRoleBindingViewRepository tenantUserRepository,
       RoleRegistry roleRegistry,
       PermissionRegistry permissionRegistry,
-      Cache<String, List<UserRoleBindingViewEntity>> bindingCache) {
+      Cache<String, List<UserRoleBindingViewEntity>> bindingCache,
+      CacheChanges cacheChanges) {
     this.userRoleRepo = tenantUserRepository;
     this.roleRegistry = roleRegistry;
     this.permissionRegistry = permissionRegistry;
     this.bindingCache = bindingCache;
+    this.cacheChanges = cacheChanges;
+    cacheChanges.onChange(CacheChanges.ROLE_BINDINGS, this::forget);
   }
 
   /**
@@ -104,7 +109,7 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
   @Override
   public void evictCacheForExternalId(String externalId) {
-    bindingCache.invalidate(externalId);
+    cacheChanges.changed(CacheChanges.ROLE_BINDINGS, externalId);
   }
 
   /** Actions of all the user's roles, in whichever tenant they apply. */
@@ -134,12 +139,20 @@ public class AuthorizationServiceImpl implements AuthorizationService {
 
   @Override
   public void evictCacheForUser(String userId) {
-    bindingCache.invalidate(userId);
+    cacheChanges.changed(CacheChanges.ROLE_BINDINGS, userId);
   }
 
   @Override
   public void evictAllUserPermissions() {
-    bindingCache.invalidateAll();
+    cacheChanges.changedAll(CacheChanges.ROLE_BINDINGS);
+  }
+
+  private void forget(String externalId) {
+    if (externalId == null) {
+      bindingCache.invalidateAll();
+    } else {
+      bindingCache.invalidate(externalId);
+    }
   }
 
   @Override
