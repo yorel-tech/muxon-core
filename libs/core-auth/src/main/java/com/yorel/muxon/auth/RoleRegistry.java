@@ -289,6 +289,13 @@ public class RoleRegistry {
             "managePrices", actions.contains("price_list:manage")));
 
     out.put(
+        "approval",
+        Map.of(
+            "manageRules", actions.contains("approval_rules:manage"),
+            "decideAny", actions.contains("approval:decide_any"),
+            "decide", actions.contains("approval:decide")));
+
+    out.put(
         "orchestration",
         Map.of(
             "executeTask", any(actions, "vm:create", "vm:manage"),

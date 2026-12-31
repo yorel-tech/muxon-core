@@ -85,6 +85,8 @@ import com.yorel.muxon.grpc.workflow.v1.SuspendVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.providers.VmConsoleType;
 import com.yorel.muxon.providers.VmDiskSize;
+import com.yorel.muxon.services.approval.Approvals;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.leases.LeaseService;
@@ -194,6 +196,13 @@ public class VmsService {
 
   @PersistenceContext private EntityManager entityManager;
 
+  private Approvals approvals = Approvals.NONE;
+
+  @Autowired
+  void setApprovals(Approvals approvals) {
+    this.approvals = approvals;
+  }
+
   /**
    * Each console-resolve poll runs in {@link TransactionDefinition#PROPAGATION_REQUIRES_NEW} so
    * {@code findById} hits the database with a fresh persistence context. Otherwise
@@ -211,9 +220,16 @@ public class VmsService {
   }
 
   /** A checked VM that is not saved yet, or saved and not dispatched yet. */
-  public record NewVm(VmEntity entity, VmSpec spec, VmCreateRequest request, Instant expiresAt) {}
+  public record NewVm(VmEntity entity, VmSpec spec, VmCreateRequest request, Instant expiresAt) {
+
+    public GovernedChange.VmChange change() {
+      return new GovernedChange.VmChange(entity.getName(), null, spec, request.getContentItemId());
+    }
+  }
 
   public VmCreateResponse createVm(UUID tenantId, VmCreateRequest request) {
+    // Preparing the VM fills in the request, and the rules need it as it was sent.
+    Object original = objectMapper.valueToTree(request);
     NewVm vm = prepareVm(tenantId, request);
     UUID grantId = vm.entity().getTenantDatacenterGrantId();
     // Check the grant's limits and save the VM in one transaction, committed before dispatch so the
@@ -223,6 +239,17 @@ public class VmsService {
             status -> {
               tenantQuotaService.checkVmFits(grantId, vm.spec());
               requireFreeNames(grantId, List.of(vm.entity().getName()));
+              approvals.admit(
+                  new GovernedChange(
+                      GovernedChange.Kind.VM_CREATE,
+                      tenantId,
+                      grantId,
+                      null,
+                      vm.entity().getName(),
+                      List.of(vm.change()),
+                      null,
+                      original,
+                      request.getApprovalNote()));
               save(tenantId, vm);
             });
     return dispatchCreate(tenantId, vm);
@@ -230,7 +257,8 @@ public class VmsService {
 
   /**
    * Checks several new VMs of one grant and saves them, all or none. The caller's transaction must
-   * commit before it passes each of them to {@link #dispatchCreate}.
+   * commit before it passes each of them to {@link #dispatchCreate}. The caller also asks {@link
+   * Approvals} about all of them together.
    */
   @Transactional(propagation = Propagation.MANDATORY)
   public List<NewVm> saveVms(UUID tenantId, UUID grantId, List<VmCreateRequest> requests) {
@@ -241,10 +269,10 @@ public class VmsService {
     return vms;
   }
 
-  /** The specs that these requests would give their VMs, with profile and template applied. */
+  /** The VMs that these requests would create, with profile and template applied. */
   @Transactional(readOnly = true)
-  public List<VmSpec> previewSpecs(UUID tenantId, List<VmCreateRequest> requests) {
-    return requests.stream().map(request -> prepareVm(tenantId, request).spec()).toList();
+  public List<GovernedChange.VmChange> preview(UUID tenantId, List<VmCreateRequest> requests) {
+    return requests.stream().map(request -> prepareVm(tenantId, request).change()).toList();
   }
 
   private void save(UUID tenantId, NewVm vm) {

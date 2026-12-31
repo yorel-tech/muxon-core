@@ -35,6 +35,8 @@ import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.approval.Approvals;
+import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Duration;
@@ -47,6 +49,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -91,6 +94,13 @@ public class VmDayTwoService {
     this.transaction = new TransactionTemplate(transactionManager);
   }
 
+  private Approvals approvals = Approvals.NONE;
+
+  @Autowired
+  void setApprovals(Approvals approvals) {
+    this.approvals = approvals;
+  }
+
   // ── Resize ────────────────────────────────────────────────────────────────
 
   public VmOperationResponse resize(UUID tenantId, UUID vmId, VmResizeRequest request) {
@@ -123,6 +133,18 @@ public class VmDayTwoService {
           ObjectNode next = current.deepCopy();
           VmSpecs.applyResize(next, cpus, memoryMb, disks);
           quotaService.checkChangeFits(vm.getTenantDatacenterGrantId(), read(current), read(next));
+          approvals.admit(
+              new GovernedChange(
+                  GovernedChange.Kind.VM_RESIZE,
+                  tenantId,
+                  vm.getTenantDatacenterGrantId(),
+                  vm.getId(),
+                  vm.getName(),
+                  List.of(
+                      new GovernedChange.VmChange(vm.getName(), read(current), read(next), null)),
+                  null,
+                  request,
+                  request.getApprovalNote()));
           reserve(vm, VmSpecs.largest(current, next));
 
           if (cpus != null) {

@@ -41,6 +41,8 @@ import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.ResizeVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMSnapshotRequest;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.approval.ApprovalsForTests;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import java.time.Instant;
 import java.util.List;
@@ -314,5 +316,35 @@ class VmDayTwoServiceTest {
 
   private static VmDiskResize disk(int slot, int sizeMb) {
     return new VmDiskResize().slot(slot).sizeMb(sizeMb);
+  }
+
+  @Test
+  void aHeldResizeReservesNothingAndStartsNoJob() {
+    service.setApprovals(ApprovalsForTests.holding());
+
+    assertThrows(
+        ApprovalsForTests.Held.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(8)));
+
+    assertNull(vm.getReservedSpec());
+    verify(workflow, never()).resizeVM(any());
+  }
+
+  @Test
+  void theGateGetsTheSizeBeforeAndAfterAResize() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+
+    service.resize(tenantId, vm.getId(), new VmResizeRequest().cpus(8).approvalNote("busy"));
+
+    GovernedChange change = gate.only();
+    assertEquals(GovernedChange.Kind.VM_RESIZE, change.kind());
+    assertEquals(vm.getId(), change.targetId());
+    assertEquals("busy", change.note());
+    GovernedChange.VmChange size = change.vms().get(0);
+    assertEquals(
+        objectMapper.readTree(SPEC).at("/compute/cpus").asInt(),
+        size.before().getCompute().getCpus());
+    assertEquals(8, size.after().getCompute().getCpus());
   }
 }

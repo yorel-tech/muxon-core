@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -33,6 +34,8 @@ import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.services.approval.ApprovalsForTests;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -188,5 +191,54 @@ class LeaseServiceTest {
 
   private static void assertUnprocessable(org.junit.jupiter.api.function.Executable call) {
     assertEquals(422, assertThrows(ResponseStatusException.class, call).getStatusCode().value());
+  }
+
+  @Test
+  void onlyMovingAnExistingDateLaterNeedsApproval() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    LeaseTarget target = LeaseTarget.vm(vm.getId(), tenantId);
+
+    service.changeVm(tenantId, vm.getId(), tomorrow);
+    when(store.find(target)).thenReturn(Optional.of(lease(target, tomorrow)));
+    service.changeVm(tenantId, vm.getId(), tomorrow.minusSeconds(3600));
+    assertTrue(gate.changes().isEmpty());
+
+    Instant later = tomorrow.plus(5, ChronoUnit.DAYS);
+    service.changeVm(tenantId, vm.getId(), later, "still testing");
+    GovernedChange change = gate.only();
+    assertEquals(GovernedChange.Kind.VM_LEASE_RENEW, change.kind());
+    assertEquals(new GovernedChange.Renewal(tomorrow, later, 0), change.lease());
+    assertEquals("still testing", change.note());
+  }
+
+  @Test
+  void aHeldRenewalKeepsTheDate() {
+    LeaseTarget target = LeaseTarget.vm(vm.getId(), tenantId);
+    when(store.find(target)).thenReturn(Optional.of(lease(target, tomorrow)));
+    service.setApprovals(ApprovalsForTests.holding());
+
+    assertThrows(
+        ApprovalsForTests.Held.class,
+        () -> service.changeVm(tenantId, vm.getId(), tomorrow.plusSeconds(3600)));
+
+    verify(store, never()).save(any(), any(), any(), any());
+  }
+
+  @Test
+  void aRenewalThatThePolicyRefusesIsNotSentForApproval() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    LeaseTarget target = LeaseTarget.vm(vm.getId(), tenantId);
+    when(store.find(target)).thenReturn(Optional.of(lease(target, tomorrow)));
+    doThrow(new IllegalStateException("too often"))
+        .when(policy)
+        .checkChange(any(), any(), any(), any());
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.changeVm(tenantId, vm.getId(), tomorrow.plusSeconds(3600)));
+
+    assertTrue(gate.changes().isEmpty());
   }
 }

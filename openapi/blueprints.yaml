@@ -123,6 +123,13 @@ components:
           type: string
           format: date-time
           description: When the stack and its VMs expire. Leave it out for a stack that does not.
+        approvalNote:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
         inputs:
           type: object
           additionalProperties: true
@@ -174,6 +181,8 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BlueprintVm'
+        approval:
+          $ref: './commons.yaml#/components/schemas/HeldForApproval'
 
 paths:
   /tenants/{tenantId}/blueprints:

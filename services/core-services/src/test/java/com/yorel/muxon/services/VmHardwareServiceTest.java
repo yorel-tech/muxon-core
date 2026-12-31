@@ -45,6 +45,8 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.approval.ApprovalsForTests;
+import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.List;
@@ -250,5 +252,33 @@ class VmHardwareServiceTest {
 
   private List<NicSpec> nics() {
     return objectMapper.readValue(vm.getSpec(), VmSpec.class).getNetwork().getNics();
+  }
+
+  @Test
+  void aHeldDiskIsNotRecordedAndStartsNoJob() {
+    service.setApprovals(ApprovalsForTests.holding());
+    int before = disks().size();
+
+    assertThrows(
+        ApprovalsForTests.Held.class, () -> service.addDisk(tenantId, vm.getId(), disk(4096)));
+
+    assertEquals(before, disks().size());
+    org.mockito.Mockito.verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void theGateSeesTheVmWithAndWithoutTheNewDisk() {
+    var gate = ApprovalsForTests.recording();
+    service.setApprovals(gate.approvals());
+    int before = disks().size();
+
+    service.addDisk(tenantId, vm.getId(), disk(4096).approvalNote("logs"));
+
+    GovernedChange change = gate.only();
+    assertEquals(GovernedChange.Kind.VM_DISK_ADD, change.kind());
+    assertEquals("logs", change.note());
+    GovernedChange.VmChange size = change.vms().get(0);
+    assertEquals(before, size.before().getStorage().getDisks().size());
+    assertEquals(before + 1, size.after().getStorage().getDisks().size());
   }
 }

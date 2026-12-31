@@ -34,6 +34,8 @@ import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
+import com.yorel.muxon.services.approval.Approvals;
+import com.yorel.muxon.services.approval.GovernedChange;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
@@ -73,6 +75,13 @@ public class VmHardwareService {
 
   @PersistenceContext private EntityManager entityManager;
 
+  private Approvals approvals = Approvals.NONE;
+
+  @Autowired
+  void setApprovals(Approvals approvals) {
+    this.approvals = approvals;
+  }
+
   public VmOperationResponse addDisk(UUID tenantId, UUID vmId, VmDiskAddRequest request) {
     return change(
         tenantId,
@@ -102,8 +111,20 @@ public class VmHardwareService {
                   VmDevices.disks(spec).stream().map(DiskSpec::getSlot).toList(),
                   1,
                   com.yorel.muxon.providers.VmDiskSize.MAX_DISKS));
-          disk.setState(DeviceState.ADDING);
+          VmSpec before = copy(spec);
           VmDevices.disks(spec).add(disk);
+          approvals.admit(
+              new GovernedChange(
+                  GovernedChange.Kind.VM_DISK_ADD,
+                  tenantId,
+                  grant.getId(),
+                  vm.getId(),
+                  vm.getName(),
+                  List.of(new GovernedChange.VmChange(vm.getName(), before, copy(spec), null)),
+                  null,
+                  request,
+                  request.getApprovalNote()));
+          disk.setState(DeviceState.ADDING);
           return disk.getSlot();
         });
   }
@@ -263,6 +284,10 @@ public class VmHardwareService {
         .isEmpty()) {
       throw new IllegalStateException("Wait for the VM's current task to finish");
     }
+  }
+
+  private VmSpec copy(VmSpec spec) {
+    return objectMapper.readValue(objectMapper.writeValueAsString(spec), VmSpec.class);
   }
 
   private void save(VmEntity vm, VmSpec spec) {

@@ -22,6 +22,8 @@ import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.StackRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.services.approval.Approvals;
+import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -32,6 +34,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -60,6 +63,13 @@ public class LeaseService {
     this.stacks = stacks;
     this.users = users;
     this.policy = policy.getIfAvailable(() -> LeasePolicy.NONE);
+  }
+
+  private Approvals approvals = Approvals.NONE;
+
+  @Autowired
+  void setApprovals(Approvals approvals) {
+    this.approvals = approvals;
   }
 
   /** A lease as the API shows it. {@code deletesAt} is null when nothing is deleted. */
@@ -111,6 +121,14 @@ public class LeaseService {
   /** Sets the date of a VM, or removes it when {@code expiresAt} is null. */
   @Transactional
   public Optional<Lease> changeVm(UUID tenantId, UUID vmId, Instant expiresAt) {
+    return changeVm(tenantId, vmId, expiresAt, null);
+  }
+
+  /**
+   * @param note what the user wrote for whoever approves the change, or null
+   */
+  @Transactional
+  public Optional<Lease> changeVm(UUID tenantId, UUID vmId, Instant expiresAt, String note) {
     VmEntity vm =
         vms.findByIdAndTenantId(vmId, tenantId)
             .orElseThrow(() -> new com.yorel.muxon.common.EntityNotFoundException("VM not found"));
@@ -123,13 +141,22 @@ public class LeaseService {
       throw new ActionNotAllowedException(
           "The VM follows the expiry date of its stack. Change the date of the stack.");
     }
-    return change(LeaseTarget.vm(vmId, tenantId), expiresAt);
+    return change(LeaseTarget.vm(vmId, tenantId), vm.getName(), expiresAt, note);
   }
 
   /** Sets the date of a stack and so of all its VMs, or removes it. */
   @Transactional
   public Optional<Lease> changeStack(
       UUID tenantId, UUID datacenterId, UUID stackId, Instant expiresAt) {
+    return changeStack(tenantId, datacenterId, stackId, expiresAt, null);
+  }
+
+  /**
+   * @param note what the user wrote for whoever approves the change, or null
+   */
+  @Transactional
+  public Optional<Lease> changeStack(
+      UUID tenantId, UUID datacenterId, UUID stackId, Instant expiresAt, String note) {
     StackEntity stack =
         stacks
             .findById(stackId)
@@ -140,7 +167,8 @@ public class LeaseService {
     if (stack.getStatus() == StackEntity.StackStatus.DELETING) {
       throw new ActionNotAllowedException("The stack is being deleted");
     }
-    Optional<Lease> changed = change(LeaseTarget.stack(stackId, tenantId), expiresAt);
+    Optional<Lease> changed =
+        change(LeaseTarget.stack(stackId, tenantId), stack.getName(), expiresAt, note);
     if (changed.isPresent()) {
       store.deleteOfVmsInStack(stackId);
     }
@@ -160,14 +188,30 @@ public class LeaseService {
     return store.saveWhereMissing(tenantId, truncate(expiresAt), currentUserId(), now);
   }
 
-  private Optional<Lease> change(LeaseTarget target, Instant requested) {
+  private Optional<Lease> change(LeaseTarget target, String name, Instant requested, String note) {
     Instant now = Instant.now();
     requireFuture(requested, now);
     Instant expiresAt = truncate(requested);
-    policy.checkChange(target, store.find(target).orElse(null), expiresAt, now);
+    Lease current = store.find(target).orElse(null);
+    policy.checkChange(target, current, expiresAt, now);
     if (expiresAt == null) {
       store.delete(target);
       return Optional.empty();
+    }
+    if (current != null && expiresAt.isAfter(current.expiresAt())) {
+      approvals.admit(
+          new GovernedChange(
+              target.kind() == LeaseTarget.Kind.VM
+                  ? GovernedChange.Kind.VM_LEASE_RENEW
+                  : GovernedChange.Kind.STACK_LEASE_RENEW,
+              target.tenantId(),
+              null,
+              target.id(),
+              name,
+              List.of(),
+              new GovernedChange.Renewal(current.expiresAt(), expiresAt, current.renewals()),
+              null,
+              note));
     }
     store.save(target, expiresAt, currentUserId(), now);
     return store.find(target);
