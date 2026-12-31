@@ -18,9 +18,17 @@ below. The readiness check validates the example role against those probes in
 | Use SDN VNets from VMs | `SDN.Use` | `/` | evaluated per-VNet at provisioning; not probed |
 | Start, stop, restart, resume VMs | `VM.PowerMgmt` | `/vms` | not probed; also needs `VM.Audit` to find the VM |
 | Suspend VMs to disk | `VM.PowerMgmt`, `VM.Config.Disk`, `Datastore.AllocateSpace` | `/vms`, `/storage` | not probed; the VM's memory is saved on its state storage |
+| Backup jobs (Enterprise) | `Sys.Modify` | `/` | Proxmox has no smaller right for them |
+| Back up and restore VMs (Enterprise) | `VM.Backup` | `/vms` | a restore as a new VM also needs `VM.Allocate` |
+| Write backups (Enterprise) | `Datastore.AllocateSpace` | `/storage/{id}` | the storage that holds the backups |
+| Retention and deleting backups (Enterprise) | `Datastore.Allocate` | `/storage/{id}` | the same storage |
+
+The readiness check reports missing rights for backups as warnings that start with `backups only:`,
+because everything else works without them. Turning a backup policy on for a cluster fails until they
+are there.
 
 Muxon never writes node `/etc/network/interfaces`, so `Sys.Modify` is needed **only** for
-firewall management. There is deliberately no `Administrator`, `Permissions.Modify`, or
+firewall management and backup jobs. There is deliberately no `Administrator`, `Permissions.Modify`, or
 `User.Modify` in the role.
 
 ## Example role (least privilege)

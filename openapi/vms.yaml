@@ -190,6 +190,42 @@ components:
       nullable: true
       description: Set while the device is being added or removed. Absent once that has finished.
 
+    VmBackupStatus:
+      type: string
+      enum: [NONE, WAITING, OK, OVERDUE]
+      description: >
+        NONE: no policy, or one that does not run for this VM. WAITING: the first run is not due yet.
+        OK: a backup exists since the last time it was due. OVERDUE: a run was due more than 6 hours
+        ago and no backup has come since.
+
+    VmBackupSummary:
+      type: object
+      nullable: true
+      description: How the VM is backed up (Enterprise). Absent in Core.
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/VmBackupStatus'
+        policy_id:
+          type: string
+          format: uuid
+          nullable: true
+        policy_name:
+          type: string
+          nullable: true
+        reason:
+          type: string
+          nullable: true
+          description: Why a VM with a policy is not backed up.
+        last_backup_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_backup_at:
+          type: string
+          format: date-time
+          nullable: true
+
     VmDiskAddRequest:
       type: object
       required:
@@ -585,6 +621,8 @@ components:
               type: string
               nullable: true
               description: Name of the datacenter the VM is in
+            backup:
+              $ref: '#/components/schemas/VmBackupSummary'
             restricted_actions:
               type: array
               items:
@@ -732,6 +770,13 @@ components:
           description: >
             A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
             ignored.
+        backup_policy_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            The backup policy of the VM, one that the tenant may use (Enterprise). The tenant's default
+            applies when left out. Refused with 422 in Core.
         content_item_id:
           type: string
           format: uuid

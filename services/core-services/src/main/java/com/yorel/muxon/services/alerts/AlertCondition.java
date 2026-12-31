@@ -27,7 +27,7 @@ public record AlertCondition(
     String message,
     String key) {
 
-  static AlertCondition of(
+  public static AlertCondition of(
       AlertRule rule,
       AlertSeverity severity,
       String resourceType,

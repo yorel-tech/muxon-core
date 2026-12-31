@@ -97,6 +97,27 @@ public final class ProxmoxRequiredPrivileges {
           MUTATE_VM_OPTIONS,
           MUTATE_FIREWALL);
 
+  /**
+   * Rights that only backups need, which are an Enterprise feature. Without them everything else
+   * works, so the readiness check only warns about them. {@code Sys.Modify}, which backup jobs need
+   * too, is among {@link #PROBES}.
+   */
+  public static final List<CapabilityProbe> BACKUP_PROBES =
+      List.of(
+          new CapabilityProbe("backup-vms", "VM.Backup", "/vms", "back up and restore VMs", false),
+          new CapabilityProbe(
+              "backup-storage",
+              "Datastore.AllocateSpace",
+              "/storage",
+              "write backups to a storage",
+              false),
+          new CapabilityProbe(
+              "backup-retention",
+              "Datastore.Allocate",
+              "/storage",
+              "set how long backups are kept, and delete them",
+              false));
+
   /** Example least-privilege role; see the token-roles doc for {@code pveum} commands. */
   public record ExampleRole(String name, List<String> privileges) {}
 

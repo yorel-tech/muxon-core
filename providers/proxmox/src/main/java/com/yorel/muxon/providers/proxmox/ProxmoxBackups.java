@@ -200,7 +200,7 @@ public final class ProxmoxBackups implements BackupProvider {
             new Right("Datastore.Allocate", path),
             new Right("Datastore.AllocateSpace", path))
         .stream()
-        .filter(right -> !has(granted, right))
+        .filter(right -> !has(granted, right.privilege(), right.path()))
         .map(right -> right.privilege() + " on " + right.path())
         .toList();
   }
@@ -209,12 +209,12 @@ public final class ProxmoxBackups implements BackupProvider {
    * Proxmox lists the paths that have rights of their own. For others, those of the closest path
    * above count if they are handed down, which the value 1 says.
    */
-  private static boolean has(JsonNode granted, Right right) {
-    String path = right.path();
+  static boolean has(JsonNode granted, String privilege, String wantedPath) {
+    String path = wantedPath;
     boolean exact = true;
     while (true) {
       if (granted.has(path)) {
-        JsonNode value = granted.path(path).path(right.privilege());
+        JsonNode value = granted.path(path).path(privilege);
         return exact ? !value.isMissingNode() : value.asInt(0) == 1;
       }
       if ("/".equals(path)) {

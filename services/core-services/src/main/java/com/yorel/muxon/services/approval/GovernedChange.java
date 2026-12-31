@@ -50,7 +50,8 @@ public record GovernedChange(
     VM_RESIZE,
     VM_DISK_ADD,
     VM_LEASE_RENEW,
-    STACK_LEASE_RENEW
+    STACK_LEASE_RENEW,
+    VM_RESTORE
   }
 
   /**

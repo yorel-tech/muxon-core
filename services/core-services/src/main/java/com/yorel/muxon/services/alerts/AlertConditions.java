@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -65,6 +66,13 @@ public class AlertConditions {
     this.storage = new Thresholds(storageWarning, storageCritical);
   }
 
+  private List<AlertConditionSource> sources = List.of();
+
+  @Autowired(required = false)
+  void setSources(List<AlertConditionSource> sources) {
+    this.sources = sources;
+  }
+
   public List<AlertCondition> current(Instant now) {
     List<AlertCondition> found = new ArrayList<>();
     providerErrors(found);
@@ -73,6 +81,7 @@ public class AlertConditions {
     fullClusters(found);
     brokenVms(found);
     failedJobs(found, now);
+    sources.forEach(source -> found.addAll(source.current(now)));
     return found;
   }
 

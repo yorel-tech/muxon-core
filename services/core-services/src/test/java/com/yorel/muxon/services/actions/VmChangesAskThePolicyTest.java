@@ -42,6 +42,7 @@ class VmChangesAskThePolicyTest {
 
   private static final Map<String, VmAction> GOVERNED =
       Map.of(
+          "restoreVM", VmAction.SNAPSHOTS,
           "resizeVM", VmAction.RESIZE,
           "changeDevice", VmAction.DISKS,
           "createVMSnapshot", VmAction.SNAPSHOTS,
@@ -54,7 +55,15 @@ class VmChangesAskThePolicyTest {
 
   /** A blueprint cannot close these. */
   private static final Set<String> OPEN =
-      Set.of("createVM", "powerOnVM", "powerOffVM", "restartVM", "suspendVM", "resumeVM");
+      Set.of(
+          "createVM",
+          "powerOnVM",
+          "powerOffVM",
+          "restartVM",
+          "suspendVM",
+          "resumeVM",
+          "backUpVM",
+          "deleteVMBackup");
 
   @Test
   void everyChangeOfAVmAsksOrIsListedAsOpen() throws IOException {

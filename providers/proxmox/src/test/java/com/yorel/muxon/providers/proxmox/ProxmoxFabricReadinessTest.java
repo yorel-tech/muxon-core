@@ -93,6 +93,28 @@ class ProxmoxFabricReadinessTest {
   }
 
   @Test
+  void missingRightsForBackupsOnlyWarn() {
+    InspectionResult granted = inspection(twoNodes(), Map.of(), true, PermissionVerdict.GRANTED);
+    Map<String, PermissionVerdict> verdicts = new HashMap<>(granted.state().permissionVerdicts());
+    ProxmoxRequiredPrivileges.BACKUP_PROBES.forEach(
+        probe -> verdicts.put(probe.id(), PermissionVerdict.DENIED));
+
+    ProxmoxReadinessReport report =
+        ProxmoxFabricReadiness.evaluate(
+            bridgeVlan("EXTERNAL"),
+            List.of(),
+            new InspectionResult(
+                new ProxmoxClusterState(
+                    granted.state().nodes(), twoNodes(), Map.of(), true, verdicts),
+                Map.of()),
+            true);
+
+    assertTrue(report.usable());
+    assertEquals(3, report.warnings().stream().filter(w -> w.startsWith("backups only: ")).count());
+    assertTrue(report.warnings().stream().anyMatch(w -> w.contains("'VM.Backup' on '/vms'")));
+  }
+
+  @Test
   void missingBridgeNamesNodeAndBridge() {
     Map<String, List<ProxmoxNodeNetwork>> networks =
         Map.of("pve1", DUAL_UPLINK, "pve2", List.of(DUAL_UPLINK.get(0), DUAL_UPLINK.get(1)));

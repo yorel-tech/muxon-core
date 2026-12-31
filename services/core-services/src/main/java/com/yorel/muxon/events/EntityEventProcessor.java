@@ -151,6 +151,10 @@ public class EntityEventProcessor {
       case EntityEventTypes.VM_DEVICE_CHANGED -> vmEventHandler.onDeviceChanged(event);
       case EntityEventTypes.VM_DEVICE_CHANGE_FAILED -> vmEventHandler.onDeviceChangeFailed(event);
       case EntityEventTypes.VM_RESIZED -> vmEventHandler.onResized(event);
+      case EntityEventTypes.VM_RESTORED -> vmEventHandler.onRestored(event);
+      case EntityEventTypes.VM_RESTORE_FAILED -> vmEventHandler.onRestoreFailed(event);
+      case EntityEventTypes.VM_BACKUP_FINISHED -> vmEventHandler.onBackupFinished(event);
+      case EntityEventTypes.VM_BACKUP_DELETED -> vmEventHandler.onBackupDeleted(event);
       case EntityEventTypes.VM_SNAPSHOT_CREATED -> vmEventHandler.onSnapshotCreated(event);
       case EntityEventTypes.VM_SNAPSHOT_CREATE_FAILED ->
           vmEventHandler.onSnapshotCreateFailed(event);

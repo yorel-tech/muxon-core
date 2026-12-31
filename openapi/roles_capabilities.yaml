@@ -110,6 +110,18 @@ components:
           $ref: "#/components/schemas/BlueprintCapabilities"
         approval:
           $ref: "#/components/schemas/ApprovalCapabilities"
+        backup:
+          $ref: "#/components/schemas/BackupCapabilities"
+
+    BackupCapabilities:
+      type: object
+      description: Backups of VMs in the enterprise edition. Always false in Core.
+      properties:
+        managePolicies: { type: boolean, description: "Manage backup policies and the rules of tenants (backup_policy:manage)." }
+        view: { type: boolean, description: "See backups and the backup status of VMs (backup:read)." }
+        create: { type: boolean, description: "Back up a VM now (backup:create)." }
+        manage: { type: boolean, description: "Choose the policy of a VM and delete manual backups (backup:manage)." }
+        restore: { type: boolean, description: "Restore backups (backup:restore)." }
 
     ShowbackCapabilities:
       type: object
