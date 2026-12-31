@@ -275,6 +275,8 @@ public class VmsService {
     tenantQuotaService.checkVmsFit(grantId, vms.stream().map(NewVm::spec).toList());
     requireFreeNames(grantId, vms.stream().map(vm -> vm.entity().getName()).toList());
     vms.forEach(vm -> save(tenantId, vm));
+    // An edition can point to the rows in the same transaction.
+    vmRepository.flush();
     return vms;
   }
 

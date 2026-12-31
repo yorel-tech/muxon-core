@@ -290,6 +290,7 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
                 (stackId, vmIds) -> {
                   // In the same transaction, so the rows are there to point to.
                   assertEquals(1, count("SELECT count(*) FROM stack WHERE id = ?", stackId));
+                  assertEquals(3, count("SELECT count(*) FROM vms WHERE stack_id = ?", stackId));
                   recorded.addAll(vmIds);
                 }),
             request);
