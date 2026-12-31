@@ -118,6 +118,17 @@ public final class ProxmoxRequiredPrivileges {
               "set how long backups are kept, and delete them",
               false));
 
+  /**
+   * Rights that only devices such as GPUs need, which are an Enterprise feature. The readiness
+   * check only warns about them.
+   */
+  public static final List<CapabilityProbe> DEVICE_PROBES =
+      List.of(
+          new CapabilityProbe(
+              "audit-devices", "Mapping.Audit", "/mapping/pci", "see PCI resource mappings", false),
+          new CapabilityProbe(
+              "use-devices", "Mapping.Use", "/mapping/pci", "give VMs mapped PCI devices", false));
+
   /** Example least-privilege role; see the token-roles doc for {@code pveum} commands. */
   public record ExampleRole(String name, List<String> privileges) {}
 

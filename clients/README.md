@@ -32,7 +32,7 @@ muxon api GET /storage-classes   # any other endpoint
 ```
 
 Commands: `tenant`, `datacenter`, `compute-profile`, `vpc`, `subnet`, `security-group`, `stack`, `vm`,
-`job`, `backup`, `approval`, `api`. VM and backup commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
+`job`, `placement-group`, `backup`, `approval`, `api`. VM and backup commands wait for the job; pass `--wait=false` to return at once. `--timeout` limits how
 long a command waits.
 
 With approval rules (Enterprise), `muxon vm create` can end with an error that names a waiting request:
@@ -49,6 +49,16 @@ muxon backup list web
 muxon backup restore BACKUP_ID --name web-restored --datacenter east
 muxon backup restore-over web BACKUP_ID   # asks for the name of the VM; scripts pass --confirm web
 muxon backup deleted-vms
+```
+
+`muxon placement-group` (Enterprise) keeps VMs on different servers, or on one. New VMs can name a group, a CPU
+type and devices of the server:
+
+```bash
+muxon placement-group create db --datacenter east --apart --required
+muxon vm create db1 --datacenter east --compute-profile Small --disk 20 --placement-group db
+muxon vm create ai --datacenter east --compute-profile Large --disk 100 --cpu-type x86-64-v4 --device gpu:2
+muxon placement-group add-vm db web --datacenter east   # web stays on its server
 ```
 
 `muxon login` saves the credentials in your user configuration directory (`MUXON_CONFIG` overrides the
@@ -79,7 +89,8 @@ See [`examples/basic`](examples/basic/main.tf).
 | `muxon_security_group` | none | `tenant_id/vpc_id/id` |
 | `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
 | `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
-| `muxon_vm` | description, backup policy | `tenant_id/id` |
+| `muxon_placement_group` | name, rule, strength | `tenant_id/datacenter_id/id` |
+| `muxon_vm` | description, backup policy, placement group | `tenant_id/id` |
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
@@ -90,6 +101,9 @@ state. After approval, `muxon approval get ID` shows the ID of the VM. Import it
 
 Without `backup_policy_id`, a VM gets the default policy of its tenant (Enterprise) and keeps the one that it
 has. An empty text means no backups.
+
+`placement_group_id`, `cpu_type` and `device` blocks need Enterprise. Another group does not move a VM, and another
+CPU type or device replaces it. `max_devices` of a grant says how many devices the tenant can use.
 
 Data sources `muxon_tenant`, `muxon_datacenter`, `muxon_compute_profile` and `muxon_backup_policy` find an ID
 by `name`.

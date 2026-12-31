@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 // vmServer is a Muxon that can build VMs.
@@ -28,6 +30,53 @@ type vmServer struct {
 	held bool
 	// policies turns it into Enterprise, where new VMs get the first one.
 	policies []string
+	// groups turns it into Enterprise with placement groups. The one of the test gets the ID "g1".
+	groups map[string]map[string]any
+	// refusal is the answer to every new VM.
+	refusal string
+}
+
+// placement answers for groups, and says whether the path was one of theirs.
+func (s *vmServer) placement(w http.ResponseWriter, r *http.Request, path string) bool {
+	if path == "/datacenters" {
+		_, _ = io.WriteString(w, `{"total":1,"items":[{"id":"g","datacenter":{"id":"dc","name":"east"}}]}`)
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/datacenters/dc/placement-groups")
+	if !ok {
+		return false
+	}
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	id := parts[0]
+	if len(parts) == 3 {
+		if r.Method == http.MethodPut {
+			s.vm["placement_group"] = map[string]any{"id": id, "name": id, "state": "MET"}
+		} else {
+			delete(s.vm, "placement_group")
+		}
+		_ = json.NewEncoder(w).Encode(s.groups[id])
+		return true
+	}
+	switch r.Method {
+	case http.MethodPost, http.MethodPut:
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if id == "" {
+			id = "id-" + req["name"].(string)
+		}
+		req["id"] = id
+		s.groups[id] = req
+	case http.MethodDelete:
+		delete(s.groups, id)
+		w.WriteHeader(http.StatusNoContent)
+		return true
+	}
+	if s.groups[id] == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	}
+	_ = json.NewEncoder(w).Encode(s.groups[id])
+	return true
 }
 
 func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +90,12 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"status": "WAITING", "policy_id": policy}
 	}
 	switch {
+	case path == "/api/v1/info" && s.groups != nil:
+		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["compute.placement"]}`)
+	case s.groups != nil && s.placement(w, r, path):
+	case r.Method == http.MethodPost && path == "/vms" && s.refusal != "":
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, s.refusal)
 	case path == "/api/v1/info" && s.policies != nil:
 		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["data.backup"]}`)
 	case path == "/api/v1/info":
@@ -64,7 +119,14 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var req map[string]any
 		_ = json.Unmarshal(body, &req)
 		req["id"], req["status"], req["ip_addresses"] = "vm1", "ACTIVE", []string{"10.0.0.9"}
-		req["spec"].(map[string]any)["compute"] = map[string]any{"cpus": 2, "memorySizeMb": 4096}
+		compute := map[string]any{"cpus": 2, "memorySizeMb": 4096}
+		if asked, ok := req["spec"].(map[string]any)["compute"].(map[string]any); ok && asked["cpuType"] != nil {
+			compute["cpuType"] = asked["cpuType"]
+		}
+		req["spec"].(map[string]any)["compute"] = compute
+		if group := req["placement_group_id"]; group != nil {
+			req["placement_group"] = map[string]any{"id": group, "name": group, "state": "UNKNOWN"}
+		}
 		if s.policies != nil {
 			policy := req["backup_policy_id"]
 			if policy == nil {
@@ -194,6 +256,86 @@ data "muxon_backup_policy" "hourly" {
 	}
 }
 
+func TestPlacementOfVM(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED", groups: map[string]map[string]any{}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	with := func(lines, strength string) string {
+		return strings.Replace(config(srv.URL, "one"), "  disk {", lines+"\n  disk {", 1) + `
+resource "muxon_placement_group" "db" {
+  tenant_id     = "t"
+  datacenter_id = "dc"
+  name          = "db"
+  rule          = "APART"
+` + strength + `
+}
+
+resource "muxon_placement_group" "other" {
+  tenant_id     = "t"
+  datacenter_id = "dc"
+  name          = "other"
+  rule          = "TOGETHER"
+}
+`
+	}
+	hardware := `
+  cpu_type = "v3"
+  device {
+    type = "gpu"
+  }
+`
+	is := func(name, value string) resource.TestCheckFunc {
+		return resource.TestCheckResourceAttr("muxon_vm.web", name, value)
+	}
+	creates := func(want int) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if len(s.creates) != want {
+				return fmt.Errorf("%d VMs were created, want %d: %v", len(s.creates), want, s.creates)
+			}
+			return nil
+		}
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: with("  placement_group_id = muxon_placement_group.db.id"+hardware, ""), Check: resource.ComposeTestCheckFunc(
+				is("placement_group_id", "id-db"), is("cpu_type", "v3"), is("device.0.count", "1"),
+				resource.TestCheckResourceAttr("muxon_placement_group.db", "strength", "PREFERRED"), creates(1))},
+			{ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1", ImportStateVerify: true},
+			{ResourceName: "muxon_placement_group.db", ImportState: true, ImportStateId: "t/dc/id-db", ImportStateVerify: true},
+			// The group of a VM and its strength change in place.
+			{Config: with("  placement_group_id = muxon_placement_group.other.id"+hardware, `  strength = "REQUIRED"`),
+				Check: resource.ComposeTestCheckFunc(is("placement_group_id", "id-other"),
+					resource.TestCheckResourceAttr("muxon_placement_group.db", "id", "id-db"), creates(1))},
+			{Config: with(hardware, ""), Check: resource.ComposeTestCheckFunc(
+				resource.TestCheckNoResourceAttr("muxon_vm.web", "placement_group_id"), creates(1))},
+			// Other hardware needs another VM.
+			{Config: with(strings.Replace(hardware, "v3", "v4", 1), ""), Check: resource.ComposeTestCheckFunc(is("cpu_type", "v4"), creates(2))},
+			{Config: with(strings.Replace(hardware, `"gpu"`, "\"gpu\"\n    count = 2", 1), ""),
+				Check: resource.ComposeTestCheckFunc(is("device.0.count", "2"), creates(3))},
+		},
+	})
+	if !strings.Contains(s.creates[0], `"devices":[{"type":"gpu","count":1}]`) {
+		t.Errorf("creates %v", s.creates)
+	}
+	if len(s.groups) != 0 {
+		t.Errorf("groups were left: %v", s.groups)
+	}
+}
+
+func TestRefusedPlacementNamesTheRule(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{refusal: `{"code":"PLACEMENT_IMPOSSIBLE","message":"No server is left for the placement group \"db\"."}`}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{{Config: config(srv.URL, "one"),
+			ExpectError: regexp.MustCompile(`placement\s+group\s+"db"`)}},
+	})
+}
+
 func TestNewVMWithoutBackups(t *testing.T) {
 	needsTerraform(t)
 	s := &vmServer{jobStatus: "COMPLETED", policies: []string{"nightly"}}
@@ -276,7 +418,7 @@ func TestSchemasAreValid(t *testing.T) {
 	for _, d := range resp.Diagnostics {
 		t.Error(d.Summary, d.Detail)
 	}
-	if len(resp.ResourceSchemas) != 8 || len(resp.DataSourceSchemas) != 4 {
+	if len(resp.ResourceSchemas) != 9 || len(resp.DataSourceSchemas) != 4 {
 		t.Errorf("%d resources, %d data sources", len(resp.ResourceSchemas), len(resp.DataSourceSchemas))
 	}
 }

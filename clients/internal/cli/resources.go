@@ -335,22 +335,30 @@ func parsePorts(value string) (*int64, *int64, error) {
 	return &lo, &hi, nil
 }
 
+// inDatacenter resolves the tenant and the datacenter given by the --datacenter flag of the command.
+func inDatacenter(fn func(ctx context.Context, s *session, cmd *cobra.Command, tenantID, dc string, args []string) error) handler {
+	return inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
+		ref, err := cmd.Flags().GetString("datacenter")
+		if err != nil {
+			return err
+		}
+		dc, err := s.datacenter(ctx, tenantID, ref)
+		if err != nil {
+			return err
+		}
+		return fn(ctx, s, cmd, tenantID, dc, args)
+	})
+}
+
+func needsDatacenter(cmd *cobra.Command) *cobra.Command {
+	cmd.PersistentFlags().String("datacenter", "", "datacenter name or ID")
+	_ = cmd.MarkPersistentFlagRequired("datacenter")
+	return cmd
+}
+
 func (a *app) stackCmd() *cobra.Command {
 	header := []string{"ID", "NAME", "STATUS"}
 	row := func(v muxon.Stack) []string { return []string{v.ID, v.Name, v.Status} }
-	inDatacenter := func(fn func(ctx context.Context, s *session, cmd *cobra.Command, tenantID, dc string, args []string) error) handler {
-		return inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
-			ref, err := cmd.Flags().GetString("datacenter")
-			if err != nil {
-				return err
-			}
-			dc, err := s.datacenter(ctx, tenantID, ref)
-			if err != nil {
-				return err
-			}
-			return fn(ctx, s, cmd, tenantID, dc, args)
-		})
-	}
 	var description string
 	create := a.run("create NAME", "Create a stack", cobra.ExactArgs(1),
 		inDatacenter(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID, dc string, args []string) error {
@@ -361,7 +369,7 @@ func (a *app) stackCmd() *cobra.Command {
 			return s.print(cmd, v, header, [][]string{row(*v)})
 		}))
 	create.Flags().StringVar(&description, "description", "", "description")
-	c := group("stack", "Stacks",
+	return needsDatacenter(group("stack", "Stacks",
 		a.run("list", "List stacks", cobra.NoArgs,
 			inDatacenter(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID, dc string, _ []string) error {
 				items, err := s.ListStacks(ctx, tenantID, dc)
@@ -387,10 +395,7 @@ func (a *app) stackCmd() *cobra.Command {
 					return err
 				}
 				return s.DeleteStack(ctx, tenantID, dc, id)
-			})))
-	c.PersistentFlags().String("datacenter", "", "datacenter name or ID")
-	_ = c.MarkPersistentFlagRequired("datacenter")
-	return c
+			}))))
 }
 
 func vmID(ctx context.Context, s *session, tenantID, ref string) (string, error) {
@@ -437,7 +442,8 @@ func (a *app) vmCmd() *cobra.Command {
 	var req muxon.VMCreate
 	var datacenter, profileRef, image, stack, backupPolicy string
 	var cpus, memory int64
-	var disks, subnets, groups []string
+	var disks, subnets, groups, devices []string
+	var cpuType, placementGroup string
 	create := a.run("create NAME", "Create a VM", cobra.ExactArgs(1),
 		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
 			grant, err := grantID(ctx, s, tenantID, datacenter)
@@ -459,8 +465,24 @@ func (a *app) vmCmd() *cobra.Command {
 					return err
 				}
 			}
-			if cpus > 0 || memory > 0 {
-				in.Spec.Compute = &muxon.Compute{CPUs: cpus, MemorySizeMb: memory}
+			if placementGroup != "" {
+				dc, err := s.datacenter(ctx, tenantID, datacenter)
+				if err != nil {
+					return err
+				}
+				if in.PlacementGroupID, err = placementGroupID(ctx, s, tenantID, dc, placementGroup); err != nil {
+					return err
+				}
+			}
+			if cpus > 0 || memory > 0 || cpuType != "" {
+				in.Spec.Compute = &muxon.Compute{CPUs: cpus, MemorySizeMb: memory, CPUType: cpuType}
+			}
+			for _, d := range devices {
+				device, err := parseDevice(d)
+				if err != nil {
+					return err
+				}
+				in.Spec.Devices = append(in.Spec.Devices, device)
 			}
 			in.Spec.Storage.Disks = []muxon.Disk{}
 			for _, d := range disks {
@@ -506,6 +528,9 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&req.Description, "description", "", "description")
 	f.StringVar(&req.ApprovalNote, "approval-note", "", "note for the approver, if the VM needs approval (Enterprise)")
 	f.StringVar(&backupPolicy, "backup-policy", "", "backup policy name or ID instead of the tenant's default (Enterprise)")
+	f.StringVar(&placementGroup, "placement-group", "", "placement group name or ID (Enterprise)")
+	f.StringVar(&cpuType, "cpu-type", "", "name of a CPU type of the datacenter (Enterprise)")
+	f.StringArrayVar(&devices, "device", nil, "devices of the server as TYPE or TYPE:COUNT, such as a GPU; repeat for more types (Enterprise)")
 	_ = create.MarkFlagRequired("datacenter")
 
 	cmds := []*cobra.Command{

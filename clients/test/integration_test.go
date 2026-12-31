@@ -323,6 +323,14 @@ func TestCLI(t *testing.T) {
 		}
 	}
 
+	if out, err := run("placement-group", "list", "--datacenter", dc); err == nil || !strings.Contains(err.Error(), "need Muxon Enterprise") {
+		t.Errorf("placement groups in Core: %v\n%s", err, out)
+	}
+	if out, err := run("vm", "create", "gpu", "--datacenter", dc, "--compute-profile", "Small", "--disk", "10", "--device", "gpu"); err == nil ||
+		!strings.Contains(err.Error(), "422") {
+		t.Errorf("a device in Core: %v\n%s", err, out)
+	}
+
 	ok("stack", "delete", "app", "--datacenter", dc)
 	ok("security-group", "delete", "web", "--vpc", "net")
 	ok("subnet", "delete", "front", "--vpc", "net")
