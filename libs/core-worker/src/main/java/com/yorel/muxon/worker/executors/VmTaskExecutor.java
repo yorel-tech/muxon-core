@@ -17,6 +17,7 @@ package com.yorel.muxon.worker.executors;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.common.EncryptionUtil;
 import com.yorel.muxon.customization.ScriptFetcher;
@@ -87,11 +88,13 @@ import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
 import com.yorel.muxon.spi.queue.VmConsoleResolvePayloadKeys;
 import com.yorel.muxon.spi.queue.VmQueueCommands;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.support.ContentItemResolution;
 import com.yorel.muxon.worker.support.GuestSecrets;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -110,8 +113,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
@@ -162,6 +164,7 @@ public class VmTaskExecutor {
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
   @Autowired private NodeBuildSlots nodeBuildSlots;
+  @Autowired private ExclusiveWork exclusiveWork;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -186,6 +189,9 @@ public class VmTaskExecutor {
 
   @Value("${muxon.customization.content-storage-path:/var/lib/muxon/content}")
   private String contentStoragePath;
+
+  /** Younger seeds may belong to a VM whose creation has not been stored yet. */
+  private static final Duration SEED_MIN_AGE = Duration.ofMinutes(10);
 
   private record VmEvent(String type, UUID vmId, Map<String, Object> payload) {}
 
@@ -521,7 +527,8 @@ public class VmTaskExecutor {
                 provider,
                 entityEventQueue,
                 objectMapper,
-                customizationScheduler);
+                customizationScheduler,
+                exclusiveWork);
         if (answerFile != null) {
           monitor.installing(GuestCustomizationMonitor.INSTALL_TIMEOUT);
         }
@@ -576,10 +583,10 @@ public class VmTaskExecutor {
   }
 
   /**
-   * Monitors live in memory. Without this, a restart would leave a seed or answer disk, which can
-   * hold passwords, attached to its VM.
+   * Watches the VMs in customization that no worker watches, because it was stopped or died.
+   * Otherwise a seed or answer disk, which can hold passwords, would stay attached to its VM.
    */
-  @EventListener(ApplicationReadyEvent.class)
+  @Scheduled(fixedDelay = 60_000)
   public void resumeCustomizationMonitors() {
     for (VmEntity vm : vmRepository.findByCustomizationSeedPathIsNotNullAndExternalIdIsNotNull()) {
       try {
@@ -588,6 +595,41 @@ public class VmTaskExecutor {
         log.warn("Could not resume monitoring VM {}: {}", vm.getId(), e.getMessage());
       }
     }
+    removeLeftSeeds();
+  }
+
+  /** When another worker finished a customization, the seed is still in the folder of this one. */
+  private void removeLeftSeeds() {
+    Path folder = Path.of(seedStoragePath);
+    if (!Files.isDirectory(folder)) {
+      return;
+    }
+    Instant recent = Instant.now().minus(SEED_MIN_AGE);
+    try (DirectoryStream<Path> seeds = Files.newDirectoryStream(folder, "*.iso")) {
+      for (Path seed : seeds) {
+        if (Files.getLastModifiedTime(seed).toInstant().isBefore(recent) && !stillNeeded(seed)) {
+          log.info("Deleting seed ISO {} that no VM uses any more", seed);
+          deleteLocalSeed(seed);
+        }
+      }
+    } catch (IOException e) {
+      log.warn("Could not look for seed ISOs that were left over: {}", e.getMessage());
+    }
+  }
+
+  private boolean stillNeeded(Path seed) {
+    String name = seed.getFileName().toString();
+    UUID vmId;
+    try {
+      vmId = UUID.fromString(name.substring(0, name.length() - ".iso".length()));
+    } catch (IllegalArgumentException e) {
+      return true; // not one of ours
+    }
+    return vmRepository
+        .findById(vmId)
+        .filter(vm -> vm.getStatus() != VmStatus.DELETED && vm.getStatus() != VmStatus.ERROR)
+        .filter(vm -> vm.getExternalId() == null || vm.getCustomizationSeedPath() != null)
+        .isPresent();
   }
 
   private void resumeMonitor(VmEntity vm) {
@@ -615,7 +657,8 @@ public class VmTaskExecutor {
             provider,
             entityEventQueue,
             objectMapper,
-            customizationScheduler);
+            customizationScheduler,
+            exclusiveWork);
     if (install != null && install.answerFile() != null) {
       Duration left =
           GuestCustomizationMonitor.INSTALL_TIMEOUT.minus(
@@ -1851,7 +1894,9 @@ public class VmTaskExecutor {
     NetworkProvider network =
         networkProviders.getNetworkProvider(
             provider.getId(),
-            () -> new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials()));
+            () ->
+                new ProxmoxNetworkProvider(
+                    provider.getEndpoint(), provider.getCredentials(), exclusiveWork));
     FabricNetworkEntity fabric = subnet.getFabricNetwork();
     NicAttachmentRef ref =
         new NicAttachmentRef(

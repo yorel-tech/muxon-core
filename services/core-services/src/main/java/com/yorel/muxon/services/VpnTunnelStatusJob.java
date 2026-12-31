@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.NetworkEdgeNodeEntity;
 import com.yorel.muxon.db.repository.VpnTunnelRepository;
 import com.yorel.muxon.edge.EdgeAgentConnector;
@@ -43,6 +44,7 @@ public class VpnTunnelStatusJob {
     this.connector = connector;
   }
 
+  @SingleCopy
   @Scheduled(
       initialDelayString = "${muxon.edge.vpn-status-interval-ms:30000}",
       fixedDelayString = "${muxon.edge.vpn-status-interval-ms:30000}")

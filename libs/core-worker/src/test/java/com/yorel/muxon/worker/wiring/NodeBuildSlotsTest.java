@@ -18,6 +18,7 @@ package com.yorel.muxon.worker.wiring;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,14 +30,25 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(10)
 class NodeBuildSlotsTest {
 
-  private final NodeBuildSlots slots = new NodeBuildSlots(2);
+  private final ExclusiveWork work = ExclusiveWork.withinProcess();
+  private final NodeBuildSlots slots = new NodeBuildSlots(2, work);
 
   @Test
   void onlySoManyBuildsRunOnANodeAtOnce() throws Exception {
+    assertEquals(2, mostAtOnce(slots, slots));
+  }
+
+  @Test
+  void twoOrchestratorsShareTheSlotsOfANode() throws Exception {
+    assertEquals(2, mostAtOnce(slots, new NodeBuildSlots(2, work)));
+  }
+
+  private static int mostAtOnce(NodeBuildSlots one, NodeBuildSlots other) throws Exception {
     AtomicInteger running = new AtomicInteger();
     AtomicInteger most = new AtomicInteger();
     try (ExecutorService threads = Executors.newFixedThreadPool(6)) {
       for (int i = 0; i < 6; i++) {
+        NodeBuildSlots slots = i % 2 == 0 ? one : other;
         threads.submit(
             () ->
                 slots.build(
@@ -49,12 +61,12 @@ class NodeBuildSlotsTest {
       }
     }
 
-    assertEquals(2, most.get());
+    return most.get();
   }
 
   @Test
   void aBusyNodeDoesNotHoldUpAnother() throws Exception {
-    NodeBuildSlots one = new NodeBuildSlots(1);
+    NodeBuildSlots one = new NodeBuildSlots(1, work);
     CountDownLatch mayEnd = new CountDownLatch(1);
     try (ExecutorService threads = Executors.newSingleThreadExecutor()) {
       threads.submit(() -> one.build("pve1", () -> await(mayEnd)));
@@ -66,7 +78,7 @@ class NodeBuildSlotsTest {
 
   @Test
   void aFailedBuildFreesItsSlot() {
-    NodeBuildSlots one = new NodeBuildSlots(1);
+    NodeBuildSlots one = new NodeBuildSlots(1, work);
     assertThrows(
         IllegalStateException.class,
         () ->

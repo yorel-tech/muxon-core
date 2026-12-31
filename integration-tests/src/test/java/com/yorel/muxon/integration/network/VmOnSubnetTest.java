@@ -41,6 +41,7 @@ import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.executors.VmTaskExecutor;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
@@ -193,7 +194,8 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
     when(hypervisor.id()).thenReturn("proxmox");
     when(hypervisor.createVm(any()))
         .thenReturn(CompletableFuture.completedFuture(VmCreationResult.success("101", null)));
-    ReflectionTestUtils.setField(worker, "nodeBuildSlots", new NodeBuildSlots(1));
+    ReflectionTestUtils.setField(
+        worker, "nodeBuildSlots", new NodeBuildSlots(1, ExclusiveWork.withinProcess()));
     ReflectionTestUtils.setField(
         worker, "transactions", TransactionOperations.withoutTransaction());
     Map.of(

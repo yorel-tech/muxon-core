@@ -85,6 +85,8 @@ public final class FakePveCluster implements AutoCloseable {
   private volatile Consumer<String> afterRequest = request -> {};
   private final HttpsServer server;
   private final String fingerprint;
+  private final Set<String> deletedVolumes = ConcurrentHashMap.newKeySet();
+  private volatile boolean agentsAnswer;
 
   public FakePveCluster(Duration taskTime) {
     this.taskTime = taskTime;
@@ -152,6 +154,35 @@ public final class FakePveCluster implements AutoCloseable {
   }
 
   /** Requests this cluster has no answer for, as {@code METHOD path}. */
+  /** The most VMs that one node was creating at the same moment. */
+  public long mostCreationsAtOncePerNode() {
+    List<Task> creations =
+        tasks.values().stream().filter(task -> task.type().equals("qmcreate")).toList();
+    return creations.stream()
+        .mapToLong(
+            one ->
+                creations.stream()
+                    .filter(other -> other.node().equals(one.node()))
+                    .filter(other -> begin(other) <= begin(one) && begin(one) < other.ends())
+                    .count())
+        .max()
+        .orElse(0);
+  }
+
+  private long begin(Task task) {
+    return task.ends() - taskTime.toNanos();
+  }
+
+  /** From now on, the guest agent answers in every VM. */
+  public void startGuestAgents() {
+    agentsAnswer = true;
+  }
+
+  /** Volumes that were deleted from a storage. */
+  public Set<String> deletedVolumes() {
+    return deletedVolumes;
+  }
+
   public Set<String> unknownRequests() {
     return Set.copyOf(unknownRequests);
   }
@@ -271,12 +302,19 @@ public final class FakePveCluster implements AutoCloseable {
       Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, notes, task, false));
       return previous == null ? ok(task) : new Answer(500, null);
     }
+    if (method.equals("DELETE") && path.matches("/nodes/[^/]+/storage/[^/]+/content/.+")) {
+      deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
+      return ok(null);
+    }
     if (method.equals("GET")) {
       if (path.matches("/nodes/[^/]+/tasks/[^/]+/status")) {
         return taskStatus(parts[2], parts[4]);
       }
       if (path.matches("/nodes/[^/]+/tasks")) {
         return ok(tasks(parts[2], query.get("typefilter"), query.get("vmid")));
+      }
+      if (path.matches("/nodes/[^/]+/status")) {
+        return ok(Map.of("cpuinfo", Map.of("sockets", 2)));
       }
       if (path.matches("/nodes/[^/]+/storage")) {
         return ok(storages());
@@ -332,6 +370,15 @@ public final class FakePveCluster implements AutoCloseable {
             isRunning(tasks.get(vm.createdBy()))
                 ? Map.of("lock", "create")
                 : Map.of("name", vm.name(), "description", vm.notes()));
+      case "GET /agent/network-get-interfaces":
+        return agentsAnswer
+            ? ok(
+                Map.of(
+                    "result",
+                    List.of(Map.of("ip-addresses", List.of(Map.of("ip-address", "10.0.0.5"))))))
+            : new Answer(500, null);
+      case "GET /agent/get-host-name", "GET /agent/file-read":
+        return new Answer(500, null);
       case "PUT /config", "POST /config":
         return ok(null);
       case "POST /status/start":

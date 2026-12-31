@@ -22,6 +22,7 @@ import com.yorel.muxon.providers.GuestAgentInfo;
 import com.yorel.muxon.providers.VmProvider;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,6 +31,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -71,6 +73,7 @@ public class GuestCustomizationMonitor {
   private final EntityEventQueue entityEventQueue;
   private final ObjectMapper objectMapper;
   private final ScheduledExecutorService scheduler;
+  private final ExclusiveWork work;
 
   private final UUID vmId;
   private final String externalVmId;
@@ -89,6 +92,7 @@ public class GuestCustomizationMonitor {
   private GuestAgentInfo installedInfo;
 
   private ScheduledFuture<?> task;
+  private ExclusiveWork.Claim claim;
 
   public GuestCustomizationMonitor(
       UUID vmId,
@@ -99,7 +103,8 @@ public class GuestCustomizationMonitor {
       VmProvider provider,
       EntityEventQueue entityEventQueue,
       ObjectMapper objectMapper,
-      ScheduledExecutorService scheduler) {
+      ScheduledExecutorService scheduler,
+      ExclusiveWork work) {
     this(
         vmId,
         externalVmId,
@@ -110,6 +115,7 @@ public class GuestCustomizationMonitor {
         entityEventQueue,
         objectMapper,
         scheduler,
+        work,
         DEFAULT_POLL_INTERVAL,
         DEFAULT_TIMEOUT);
   }
@@ -124,6 +130,7 @@ public class GuestCustomizationMonitor {
       EntityEventQueue entityEventQueue,
       ObjectMapper objectMapper,
       ScheduledExecutorService scheduler,
+      ExclusiveWork work,
       Duration pollInterval,
       Duration timeout) {
     this.vmId = vmId;
@@ -135,6 +142,7 @@ public class GuestCustomizationMonitor {
     this.entityEventQueue = entityEventQueue;
     this.objectMapper = objectMapper;
     this.scheduler = scheduler;
+    this.work = work;
     this.pollInterval = pollInterval;
     this.deadline = Instant.now().plus(timeout);
   }
@@ -155,7 +163,13 @@ public class GuestCustomizationMonitor {
     return this;
   }
 
-  public void start() {
+  /** Whether the claim on watching this VM was free. */
+  public boolean start() {
+    Optional<ExclusiveWork.Claim> free = work.tryClaim("customization:" + vmId);
+    if (free.isEmpty()) {
+      return false;
+    }
+    claim = free.get();
     log.info(
         "GuestCustomizationMonitor started: vmId={}, externalVmId={}, isWindows={}, deadline={}",
         vmId,
@@ -169,9 +183,16 @@ public class GuestCustomizationMonitor {
     task =
         scheduler.scheduleWithFixedDelay(
             this::poll, pollInterval.toSeconds(), pollInterval.toSeconds(), TimeUnit.SECONDS);
+    return true;
   }
 
   private void poll() {
+    if (!claim.held()) {
+      log.warn("Another worker may watch VM {} by now", vmId);
+      task.cancel(false);
+      claim.close();
+      return;
+    }
     try {
       if (Instant.now().isAfter(deadline)) {
         if (installedInfo != null) {
@@ -303,10 +324,12 @@ public class GuestCustomizationMonitor {
   }
 
   private void finish(CustomizationPhase phase, String message, GuestAgentInfo info) {
-    if (task != null) {
-      task.cancel(false);
-    }
+    task.cancel(false);
+    // Kept for a moment, so that nobody starts again before the events below have been handled.
+    scheduler.schedule(claim::close, 1, TimeUnit.MINUTES);
     boolean success = phase != CustomizationPhase.FAILED;
+    // First, so that a worker that takes over from here still finds the VM and removes the seed.
+    removeSeed();
     publishPhaseUpdate(phase, null, message);
 
     Map<String, Object> payload = new HashMap<>();
@@ -327,7 +350,14 @@ public class GuestCustomizationMonitor {
             : EntityEventTypes.VM_CUSTOMIZATION_FAILED;
     entityEventQueue.publishEntityEvent(EntityType.VM, vmId, eventType, null, payload);
 
-    // Clean up seed ISO
+    log.info(
+        "GuestCustomizationMonitor complete: vmId={}, success={}, message={}",
+        vmId,
+        success,
+        message);
+  }
+
+  private void removeSeed() {
     if (seedIsoPath != null && !seedIsoPath.isBlank()) {
       try {
         provider.detachCustomizationSeed(externalVmId, seedIsoPath).get(30, TimeUnit.SECONDS);
@@ -341,12 +371,6 @@ public class GuestCustomizationMonitor {
         log.warn("Failed to delete seed ISO {}: {}", seedIsoPath, e.getMessage());
       }
     }
-
-    log.info(
-        "GuestCustomizationMonitor complete: vmId={}, success={}, message={}",
-        vmId,
-        success,
-        message);
   }
 
   private void publishPhaseUpdate(CustomizationPhase phase, String subPhase, String message) {

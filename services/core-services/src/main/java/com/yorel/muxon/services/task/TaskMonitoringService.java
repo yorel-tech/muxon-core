@@ -16,6 +16,7 @@
 package com.yorel.muxon.services.task;
 
 import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TaskLogRepository;
@@ -51,6 +52,7 @@ public class TaskMonitoringService {
   @Value("${muxon.tasks.cleanup-after-days:30}")
   private int cleanupAfterDays;
 
+  @SingleCopy
   @Scheduled(fixedDelay = 60000)
   @Transactional
   public void checkTimeouts() {
@@ -86,6 +88,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(fixedDelay = 60000)
   @Transactional
   public void checkStaleHeartbeats() {
@@ -120,6 +123,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(fixedDelay = 3600000)
   @Transactional
   public void checkCancellationRequests() {
@@ -157,6 +161,7 @@ public class TaskMonitoringService {
     }
   }
 
+  @SingleCopy
   @Scheduled(cron = "0 0 2 * * ?")
   @Transactional
   public void cleanupOldTasks() {

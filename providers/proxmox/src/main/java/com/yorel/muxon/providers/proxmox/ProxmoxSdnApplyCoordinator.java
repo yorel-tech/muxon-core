@@ -15,10 +15,12 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 /**
  * Serializes cluster SDN applies for one provider and coalesces concurrent work.
@@ -34,16 +36,24 @@ import java.util.concurrent.atomic.AtomicLong;
  *   coordinator.awaitApplied(gen, () -> { applySdn(); pollTask(); verify(); return null; });
  * </pre>
  *
- * <p>One instance is held per provider instance (cached per provider UUID upstream), so applies
- * serialize per provider. The apply callable runs on the applier's thread; joiners block on its
- * future. A failed apply fails every waiter with the same cause so the worker retry path
- * re-enqueues.
+ * <p>One instance is held per provider instance (cached per provider UUID upstream). Applies of
+ * other instances and other copies of Muxon are kept out by a claim on the cluster. The apply
+ * callable runs on the applier's thread; joiners block on its future. A failed apply fails every
+ * waiter with the same cause so the worker retry path re-enqueues.
  */
 public final class ProxmoxSdnApplyCoordinator {
 
   private final AtomicLong mutationGeneration = new AtomicLong();
+  private final Supplier<ExclusiveWork.Claim> claimApply;
   private long appliedGeneration;
   private CompletableFuture<Long> inFlight;
+
+  /**
+   * @param claimApply waits until no other copy of Muxon applies the SDN of this cluster
+   */
+  public ProxmoxSdnApplyCoordinator(Supplier<ExclusiveWork.Claim> claimApply) {
+    this.claimApply = claimApply;
+  }
 
   /** Claims the generation covering the caller's upcoming mutations. */
   public synchronized long nextGeneration() {
@@ -81,10 +91,10 @@ public final class ProxmoxSdnApplyCoordinator {
         continue;
       }
       long coverGeneration;
-      synchronized (this) {
-        coverGeneration = mutationGeneration.get();
-      }
-      try {
+      try (ExclusiveWork.Claim claim = claimApply.get()) {
+        synchronized (this) {
+          coverGeneration = mutationGeneration.get();
+        }
         apply.call();
       } catch (Throwable t) {
         synchronized (this) {

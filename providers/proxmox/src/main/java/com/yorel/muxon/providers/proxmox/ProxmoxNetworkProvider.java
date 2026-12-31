@@ -28,6 +28,8 @@ import com.yorel.muxon.providers.network.SubnetProviderHandleCodec;
 import com.yorel.muxon.providers.network.SubnetProviderHandleCodec.SubnetProviderHandle;
 import com.yorel.muxon.providers.network.SubnetSpec;
 import com.yorel.muxon.providers.proxmox.ProxmoxClusterInspector.InspectionResult;
+import com.yorel.muxon.spi.work.ExclusiveWork;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -50,12 +52,25 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
+  /** Long enough for an apply of another copy to run into its own time limits. */
+  private static final Duration APPLY_WAIT = Duration.ofMinutes(20);
+
   private final String endpoint;
   private final Map<String, String> credentials;
+  private final ExclusiveWork work;
   private volatile ProxmoxSubnetProvisioner provisioner;
   private volatile ProxmoxBridgeVlanProvisioner bridgeProvisioner;
 
+  /** For reading, and for tests: applies are only kept apart within this process. */
   public ProxmoxNetworkProvider(String endpoint, Map<String, String> credentials) {
+    this(endpoint, credentials, ExclusiveWork.withinProcess());
+  }
+
+  /**
+   * @param work keeps applies of the cluster's SDN apart, whichever copy of Muxon makes them
+   */
+  public ProxmoxNetworkProvider(
+      String endpoint, Map<String, String> credentials, ExclusiveWork work) {
     if (endpoint == null || endpoint.isBlank()) {
       throw new IllegalArgumentException("Proxmox endpoint is required");
     }
@@ -64,6 +79,7 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
     }
     this.endpoint = endpoint;
     this.credentials = Map.copyOf(credentials);
+    this.work = work;
   }
 
   @Override
@@ -222,7 +238,7 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
                 new ProxmoxSdnAdmin(client),
                 new ProxmoxNetworkDiscovery(client),
                 new ProxmoxTaskPoller(client),
-                new ProxmoxSdnApplyCoordinator(),
+                new ProxmoxSdnApplyCoordinator(() -> work.claim("sdn:" + endpoint, APPLY_WAIT)),
                 null,
                 null,
                 null,

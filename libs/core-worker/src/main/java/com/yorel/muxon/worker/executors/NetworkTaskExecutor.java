@@ -41,6 +41,7 @@ import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import com.yorel.muxon.spi.queue.ProviderQueueMetadataKeys;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue.TaskEventTypes;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.edge.EdgeStateReconciler;
 import java.time.Instant;
 import java.util.HashMap;
@@ -101,7 +102,8 @@ public class NetworkTaskExecutor {
       EntityEventQueue entityEventQueue,
       TaskEventQueue taskEventQueue,
       TenantAwareNetworkProviderRegistry providerRegistry,
-      VlanReservationService vlanReservations) {
+      VlanReservationService vlanReservations,
+      ExclusiveWork exclusiveWork) {
     this(
         subnetRepository,
         operationRepository,
@@ -113,7 +115,8 @@ public class NetworkTaskExecutor {
             providerRegistry.getNetworkProvider(
                 provider.getId(),
                 () ->
-                    new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials())),
+                    new ProxmoxNetworkProvider(
+                        provider.getEndpoint(), provider.getCredentials(), exclusiveWork)),
         vlanReservations);
   }
 

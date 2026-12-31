@@ -26,6 +26,7 @@ import com.yorel.muxon.providers.libvirt.LibvirtUsageReader;
 import com.yorel.muxon.providers.proxmox.ProxmoxNodeSockets;
 import com.yorel.muxon.providers.proxmox.ProxmoxUsageReader;
 import com.yorel.muxon.providers.usage.NodeUsage;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -68,6 +69,7 @@ public class ProviderUsageRefresher {
   private final NodeRepository nodeRepository;
   private final NodeClusterRepository nodeClusterRepository;
   private final TransactionTemplate transaction;
+  private final ExclusiveWork work;
   private final long nodeTimeoutSeconds;
   private final ExecutorService executor =
       Executors.newCachedThreadPool(
@@ -81,11 +83,13 @@ public class ProviderUsageRefresher {
       NodeRepository nodeRepository,
       NodeClusterRepository nodeClusterRepository,
       PlatformTransactionManager transactionManager,
+      ExclusiveWork work,
       @Value("${muxon.provider.usage-node-timeout-seconds:20}") long nodeTimeoutSeconds) {
     this.providerRepository = providerRepository;
     this.nodeRepository = nodeRepository;
     this.nodeClusterRepository = nodeClusterRepository;
     this.transaction = new TransactionTemplate(transactionManager);
+    this.work = work;
     this.nodeTimeoutSeconds = nodeTimeoutSeconds;
   }
 
@@ -101,7 +105,7 @@ public class ProviderUsageRefresher {
       executor.execute(
           () -> {
             try {
-              refresh(provider);
+              work.runIfFree("usage:" + provider.getId(), () -> refresh(provider));
             } catch (Exception e) {
               log.warn(
                   "Usage refresh failed for provider {}: {}", provider.getId(), e.getMessage());

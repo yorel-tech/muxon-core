@@ -16,6 +16,7 @@
 package com.yorel.muxon.orch.worker;
 
 import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.db.claims.DatabaseContact;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;

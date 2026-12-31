@@ -37,6 +37,7 @@ import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.wiring.NodeBuildSlots;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
 import java.nio.file.Path;
@@ -74,7 +75,7 @@ class VmCreateFailureTest {
   @Mock TenantAwareVmProviderRegistry providerRegistry;
   @Mock VmProvider provider;
   @Mock ProviderContext context;
-  @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1);
+  @Spy NodeBuildSlots nodeBuildSlots = new NodeBuildSlots(1, ExclusiveWork.withinProcess());
   @Spy ObjectMapper objectMapper = new ObjectMapper();
   @Spy TransactionOperations transactions = TransactionOperations.withoutTransaction();
   @InjectMocks VmTaskExecutor executor;

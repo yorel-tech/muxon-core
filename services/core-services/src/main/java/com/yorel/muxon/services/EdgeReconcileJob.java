@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.repository.EdgeVpcStateRepository;
 import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import org.slf4j.Logger;
@@ -41,6 +42,7 @@ public class EdgeReconcileJob {
     this.triggers = triggers;
   }
 
+  @SingleCopy
   @Scheduled(
       initialDelayString = "${muxon.edge.reconcile-initial-delay-ms:60000}",
       fixedDelayString = "${muxon.edge.reconcile-interval-ms:300000}")

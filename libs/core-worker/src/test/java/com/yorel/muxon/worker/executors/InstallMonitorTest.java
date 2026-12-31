@@ -15,9 +15,12 @@
  */
 package com.yorel.muxon.worker.executors;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -27,6 +30,7 @@ import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.providers.GuestAgentInfo;
 import com.yorel.muxon.providers.VmProvider;
 import com.yorel.muxon.spi.queue.EntityEventQueue;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +46,7 @@ class InstallMonitorTest {
   private final VmProvider provider = mock(VmProvider.class);
   private final EntityEventQueue events = mock(EntityEventQueue.class);
   private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+  private final ExclusiveWork work = ExclusiveWork.withinProcess();
   private final UUID vmId = UUID.randomUUID();
 
   @AfterEach
@@ -94,6 +99,30 @@ class InstallMonitorTest {
     assertPhase("UNCONFIRMED");
   }
 
+  @Test
+  void oneWorkerWatchesAVm() {
+    assertTrue(monitor().installing(Duration.ofMinutes(5)).start());
+
+    assertFalse(monitor().installing(Duration.ofMinutes(5)).start());
+  }
+
+  @Test
+  void theSeedIsRemovedBeforeTheEndIsReported() {
+    monitor().installing(Duration.ZERO).start();
+
+    assertPhase("UNCONFIRMED");
+    var order = inOrder(provider, events);
+    order.verify(provider).detachCustomizationSeed("101", "/seeds/x.iso");
+    order
+        .verify(events)
+        .publishEntityEvent(
+            eq(EntityType.VM),
+            eq(vmId),
+            eq(EntityEventQueue.EntityEventTypes.VM_CUSTOMIZATION_COMPLETE),
+            any(),
+            any());
+  }
+
   private static CompletableFuture<GuestAgentInfo> answer(List<String> addresses) {
     return CompletableFuture.completedFuture(new GuestAgentInfo(addresses, "pve1", null, true));
   }
@@ -120,6 +149,7 @@ class InstallMonitorTest {
         events,
         new ObjectMapper(),
         scheduler,
+        work,
         Duration.ofSeconds(1),
         Duration.ofMinutes(5));
   }

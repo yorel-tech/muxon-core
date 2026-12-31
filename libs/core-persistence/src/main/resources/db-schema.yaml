@@ -204,6 +204,18 @@ tables:
       updated_at: { type: timestamptz, nullable: false }
       updated_by: { type: uuid, nullable: true, references: idp_users.id }
 
+  work_claims:
+    columns:
+      name: { type: text, nullable: false, primary_key: true }
+      claim_id: { type: uuid, nullable: false }
+      claimed_until: { type: timestamptz, nullable: false }
+
+  vm_placements:
+    columns:
+      vm_id: { type: uuid, nullable: false, primary_key: true, references: vms.id }
+      node_id: { type: uuid, nullable: false, references: nodes.id }
+      memory_mb: { type: bigint, nullable: false }
+
   orchestrator_queue:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }

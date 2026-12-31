@@ -15,11 +15,13 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.providers.network.NetworkReconcileRunner;
 import com.yorel.muxon.providers.network.NetworkReconcileScheduler;
 import com.yorel.muxon.providers.network.NetworkReconcileScheduler.Trigger;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +37,11 @@ import org.springframework.stereotype.Component;
 @Component
 public class NetworkReconcileJob implements ApplicationRunner {
 
-  private final NetworkReconcileScheduler scheduler = new NetworkReconcileScheduler();
+  private final NetworkReconcileScheduler scheduler;
+
+  public NetworkReconcileJob(ExclusiveWork work) {
+    this.scheduler = new NetworkReconcileScheduler(work);
+  }
 
   @Autowired(required = false)
   private NetworkReconcileRunner runner;
@@ -51,6 +57,7 @@ public class NetworkReconcileJob implements ApplicationRunner {
     dispatch(Trigger.STARTUP, activeProviders());
   }
 
+  @SingleCopy
   @Scheduled(fixedDelayString = "${muxon.network.reconcile-interval-ms:300000}")
   public void periodic() {
     if (runner == null) {

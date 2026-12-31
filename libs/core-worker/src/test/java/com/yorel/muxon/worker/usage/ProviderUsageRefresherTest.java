@@ -35,6 +35,7 @@ import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -58,6 +59,7 @@ class ProviderUsageRefresherTest {
           nodes,
           clusters,
           mock(PlatformTransactionManager.class),
+          ExclusiveWork.withinProcess(),
           5);
   private final ProviderEntity provider = new ProviderEntity();
   private final NodeClusterEntity cluster = new NodeClusterEntity("lab");

@@ -15,7 +15,7 @@
  */
 package com.yorel.muxon.services.leases;
 
-import java.time.Duration;
+import com.yorel.muxon.db.claims.SingleCopy;
 import java.time.Instant;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -24,27 +24,20 @@ import org.springframework.stereotype.Component;
 @Component
 public class LeaseJob {
 
-  /** Shorter than the interval, so that the next run is never refused by the last one. */
-  private static final Duration CLAIM = Duration.ofSeconds(50);
-
-  private final LeaseStore store;
   private final LeaseEnforcer enforcer;
   private final LeaseNotifier notifier;
 
-  public LeaseJob(LeaseStore store, LeaseEnforcer enforcer, LeaseNotifier notifier) {
-    this.store = store;
+  public LeaseJob(LeaseEnforcer enforcer, LeaseNotifier notifier) {
     this.enforcer = enforcer;
     this.notifier = notifier;
   }
 
+  @SingleCopy
   @Scheduled(
       initialDelayString = "${muxon.leases.initial-delay-ms:45000}",
       fixedDelayString = "${muxon.leases.interval-ms:60000}")
   public void run() {
     Instant now = Instant.now();
-    if (!store.claimRun(now, now.plus(CLAIM))) {
-      return;
-    }
     enforcer.run(now);
     notifier.sendDue(now);
   }

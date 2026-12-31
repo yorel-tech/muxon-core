@@ -17,9 +17,11 @@ package com.yorel.muxon.providers.proxmox;
 
 import com.yorel.muxon.providers.network.SubnetProviderHandleCodec;
 import com.yorel.muxon.providers.network.SubnetSpec;
+import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -32,6 +34,9 @@ import org.junit.jupiter.api.Test;
  * itself is never created or removed.
  */
 class ProxmoxSdnIntegrationTest {
+
+  private static final Supplier<ExclusiveWork.Claim> APPLIES =
+      () -> ExclusiveWork.withinProcess().tryClaim("sdn").orElseThrow();
 
   // Runs only when the MUXON_PROXMOX_SDN_* environment is present; otherwise skips.
   @Test
@@ -57,7 +62,7 @@ class ProxmoxSdnIntegrationTest {
             new ProxmoxSdnAdmin(client),
             new ProxmoxNetworkDiscovery(client),
             new ProxmoxTaskPoller(client),
-            new ProxmoxSdnApplyCoordinator(),
+            new ProxmoxSdnApplyCoordinator(APPLIES),
             null,
             null,
             null,

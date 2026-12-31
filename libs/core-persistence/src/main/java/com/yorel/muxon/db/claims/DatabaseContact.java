@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-package com.yorel.muxon.orch.worker;
+package com.yorel.muxon.db.claims;
 
 import java.time.Duration;
 import java.util.function.LongSupplier;
@@ -23,7 +23,7 @@ import java.util.function.LongSupplier;
  * database every claim has ended, although the workers behind them are alive. They need a moment to
  * renew before anyone may take their work away.
  */
-final class DatabaseContact {
+public final class DatabaseContact {
 
   private final long longestGap;
   private final LongSupplier nanoTime;
@@ -34,12 +34,12 @@ final class DatabaseContact {
   /**
    * @param longestGap how far apart two contacts may be to count as uninterrupted
    */
-  DatabaseContact(Duration longestGap, LongSupplier nanoTime) {
+  public DatabaseContact(Duration longestGap, LongSupplier nanoTime) {
     this.longestGap = longestGap.toNanos();
     this.nanoTime = nanoTime;
   }
 
-  synchronized void reached() {
+  public synchronized void reached() {
     long now = nanoTime.getAsLong();
     if (!inContact || now - last > longestGap) {
       since = now;
@@ -48,12 +48,12 @@ final class DatabaseContact {
     inContact = true;
   }
 
-  synchronized void lost() {
+  public synchronized void lost() {
     inContact = false;
   }
 
   /** Whether the contact has lasted for at least this long. */
-  synchronized boolean hasLasted(Duration duration) {
+  public synchronized boolean hasLasted(Duration duration) {
     return inContact && nanoTime.getAsLong() - since >= duration.toNanos();
   }
 }
