@@ -23,6 +23,8 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -87,6 +89,10 @@ public class MuxonEnvironment {
   private static final String ORCHESTRATOR_ALIAS = "orchestrator";
   private static final String ORCHESTRATOR_CONFIG_PATH = "/etc/muxon/orchestrator-application.yaml";
 
+  /** They share the queue and one host name, over which Core spreads its requests. */
+  private static final int ORCHESTRATORS =
+      Integer.parseInt(System.getenv().getOrDefault("MUXON_ITS_ORCHESTRATORS", "1"));
+
   // Keycloak commands
   private static final String KEYCLOAK_START_CMD = "start-dev";
   private static final String KEYCLOAK_HTTP_PORT = "--http-port=8085";
@@ -101,7 +107,7 @@ public class MuxonEnvironment {
   private PostgreSQLContainer<?> postgres;
   private GenericContainer<?> keycloak;
   private GenericContainer<?> coreServices;
-  private GenericContainer<?> orchestrator;
+  private final List<GenericContainer<?>> orchestrators = new ArrayList<>();
   private Path contentStore;
 
   private MuxonEnvironment() {
@@ -157,7 +163,9 @@ public class MuxonEnvironment {
     startPostgres();
     startKeycloak();
     startCoreServices();
-    startOrchestrator();
+    for (int number = 1; number <= ORCHESTRATORS; number++) {
+      startOrchestrator(number);
+    }
   }
 
   private void startPostgres() {
@@ -244,7 +252,7 @@ public class MuxonEnvironment {
                     "SPRING_CONFIG_LOCATION",
                     SPRING_CONFIG_LOCATION,
                     "SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS",
-                    "static://" + ORCHESTRATOR_ALIAS + ":9090"))
+                    "dns:///" + ORCHESTRATOR_ALIAS + ":9090"))
             .withFileSystemBind(
                 INITIAL_CONFIG_PATH,
                 CONTAINER_CONFIG_PATH,
@@ -295,18 +303,19 @@ public class MuxonEnvironment {
    * The worker that carries out provider and VM jobs. It starts after core-services, whose
    * bootstrap writes its configuration file. No hypervisor is behind it.
    */
-  private void startOrchestrator() throws IOException {
-    System.out.println("Starting muxon-its-orchestrator...");
+  private void startOrchestrator(int number) throws IOException {
+    String name = "muxon-its-orchestrator" + (number == 1 ? "" : "-" + number);
+    System.out.println("Starting " + name + "...");
     Path config = Files.createTempFile("orchestrator-application", ".yaml");
     coreServices.copyFileFromContainer(ORCHESTRATOR_CONFIG_PATH, config.toString());
     Path passphrase = Files.createTempFile("passphrase", ".txt");
     Files.writeString(passphrase, DB_PASSWORD);
 
-    orchestrator =
+    GenericContainer<?> orchestrator =
         new GenericContainer<>(DockerImageName.parse(ORCHESTRATOR_IMAGE))
             .withNetwork(network)
             .withNetworkAliases(ORCHESTRATOR_ALIAS)
-            .withCreateContainerCmdModifier(cmd -> cmd.withName("muxon-its-orchestrator"))
+            .withCreateContainerCmdModifier(cmd -> cmd.withName(name))
             .withEnv("JAVA_TOOL_OPTIONS", "-Xmx384m")
             .withCopyFileToContainer(
                 MountableFile.forHostPath(config, 0644), ORCHESTRATOR_CONFIG_PATH)
@@ -322,9 +331,10 @@ public class MuxonEnvironment {
                     .withStartupTimeout(java.time.Duration.ofMinutes(5)));
     try {
       orchestrator.start();
-      System.out.println("muxon-its-orchestrator started.");
+      orchestrators.add(orchestrator);
+      System.out.println(name + " started.");
     } catch (Exception e) {
-      System.out.println("Failed to start muxon-its-orchestrator. Logs:");
+      System.out.println("Failed to start " + name + ". Logs:");
       System.out.println(orchestrator.getLogs());
       throw e;
     }
@@ -466,9 +476,8 @@ public class MuxonEnvironment {
       directory.stop();
       directory = null;
     }
-    if (orchestrator != null) {
-      orchestrator.stop();
-    }
+    orchestrators.forEach(GenericContainer::stop);
+    orchestrators.clear();
     if (coreServices != null) {
       coreServices.stop();
     }

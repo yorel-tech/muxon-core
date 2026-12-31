@@ -72,7 +72,11 @@ public final class FakePveCluster implements AutoCloseable {
 
   private record Task(String upid, String node, String type, int vmid, long started, long ends) {}
 
-  private record Answer(int status, Object data) {}
+  private record Answer(int status, Object data, String message) {
+    Answer(int status, Object data) {
+      this(status, data, null);
+    }
+  }
 
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
@@ -258,6 +262,9 @@ public final class FakePveCluster implements AutoCloseable {
     }
     Map<String, Object> body = new HashMap<>();
     body.put("data", answer.data());
+    if (answer.message() != null) {
+      body.put("message", answer.message());
+    }
     byte[] payload = mapper.writeValueAsBytes(body);
     exchange.getResponseHeaders().add("Content-Type", "application/json");
     exchange.sendResponseHeaders(answer.status(), payload.length);
@@ -300,7 +307,10 @@ public final class FakePveCluster implements AutoCloseable {
       String notes = form.getOrDefault("description", query.getOrDefault("description", ""));
       String task = task(parts[2], "qmcreate", vmid);
       Vm previous = vms.putIfAbsent(vmid, new Vm(vmid, parts[2], name, notes, task, false));
-      return previous == null ? ok(task) : new Answer(500, null);
+      return previous == null
+          ? ok(task)
+          : new Answer(
+              500, null, "VM " + vmid + " already exists on node '" + previous.node() + "'");
     }
     if (method.equals("DELETE") && path.matches("/nodes/[^/]+/storage/[^/]+/content/.+")) {
       deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
