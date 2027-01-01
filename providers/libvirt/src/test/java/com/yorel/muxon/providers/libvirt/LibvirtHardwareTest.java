@@ -88,6 +88,38 @@ class LibvirtHardwareTest {
             type, bus, product, productName, iommu ? "<iommuGroup number='7'></iommuGroup>" : "");
   }
 
+  private static final LibvirtUsb DONGLE =
+      new LibvirtUsb(1, 2, "1-2", "0529:0001", "Aladdin HASP copy protection dongle");
+
+  @Test
+  void usbDevicesAreKnownByTheirPort() {
+    LibvirtUsb dongle =
+        LibvirtUsb.read(
+            """
+            <device><name>usb_1_2</name><path>/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2</path>
+              <capability type='usb_device'><bus>1</bus><device>2</device>
+              <product id='0x0001'>HASP copy protection dongle</product>
+              <vendor id='0x0529'>Aladdin</vendor></capability></device>
+            """);
+    LibvirtUsb controller =
+        LibvirtUsb.read(
+            """
+            <device><name>usb_usb1</name><path>/sys/devices/pci0000:00/0000:00:14.0/usb1</path>
+              <capability type='usb_device'><bus>1</bus><device>1</device>
+              <product id='0x0002'>2.0 root hub</product>
+              <vendor id='0x1d6b'>Linux Foundation</vendor></capability></device>
+            """);
+
+    assertEquals(DONGLE, dongle);
+    assertNull(controller);
+    assertEquals(
+        List.of(
+            new NodeDevices(
+                "usb:0529:0001", "Aladdin HASP copy protection dongle", List.of("1-2", "1-4.1"))),
+        LibvirtHardware.usbDevices(
+            List.of(DONGLE, new LibvirtUsb(1, 9, "1-4.1", "0529:0001", ""))));
+  }
+
   @Test
   void aGuestIsReadWithItsDevices() {
     Guest guest =
@@ -98,10 +130,26 @@ class LibvirtHardwareTest {
               <hostdev mode='subsystem' type='pci' managed='yes'><source>
                 <address domain='0x0000' bus='0x41' slot='0x00' function='0x0'/></source></hostdev>
               <hostdev mode='subsystem' type='usb'><source><address bus='1' device='2'/></source>
-              </hostdev></devices></domain>
-            """);
+              </hostdev>
+              <hostdev mode='subsystem' type='usb'><source><address bus='1' port='4.1'/></source>
+              </hostdev>
+              <hostdev mode='subsystem' type='usb'><source><vendor id='0x0529'/>
+                <product id='0x0001'/></source></hostdev>
+              <hostdev mode='subsystem' type='scsi'><source/></hostdev></devices></domain>
+            """,
+            List.of(DONGLE));
 
     assertEquals(
-        new Guest("nas", "nas", 4, 8192, List.of(new DeviceUse(null, "0000:41:00.0"))), guest);
+        new Guest(
+            "nas",
+            "nas",
+            4,
+            8192,
+            List.of(
+                new DeviceUse(null, "0000:41:00.0"),
+                new DeviceUse(null, "usb:1-2"),
+                new DeviceUse(null, "usb:1-4.1"),
+                new DeviceUse("usb:0529:0001", null))),
+        guest);
   }
 }

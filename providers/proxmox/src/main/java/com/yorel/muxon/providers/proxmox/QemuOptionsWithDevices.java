@@ -29,12 +29,12 @@ final class QemuOptionsWithDevices extends PveQemuCreateOptions {
     this.devices = devices;
   }
 
-  /** By mapping, because Proxmox lets only root name an address. */
   @Override
   public void populateParams(Map<String, Object> params) {
     super.populateParams(params);
-    for (int i = 0; i < devices.size(); i++) {
-      params.put("hostpci" + i, "mapping=" + devices.get(i).source() + ",pcie=1");
+    for (AttachedDevice device : devices) {
+      params.put(
+          ProxmoxPassthrough.key(device, device.number()), ProxmoxPassthrough.value(device, true));
     }
   }
 }

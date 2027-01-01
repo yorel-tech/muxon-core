@@ -18,7 +18,6 @@ package com.yorel.muxon.providers.libvirt;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yorel.muxon.providers.AttachedDevice;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -86,18 +85,25 @@ class LibvirtXmlBuilderTest {
 
   @Test
   void devicesArePassedThroughOnQ35() {
-    String xml = xml("{}", null, List.of(new AttachedDevice("gpu", "10de:26b9", "0000:41:00.0")));
+    String xml = xml("{}", null, List.of(LibvirtDeviceXml.hostDevice("0000:41:00.0")));
 
     assertTrue(xml.contains("machine='q35'"), xml);
     assertTrue(
         xml.contains("<address domain='0x0000' bus='0x41' slot='0x00' function='0x0'/>"), xml);
     assertTrue(!xml("{}", null, List.of()).contains("q35"));
-    assertThrows(
-        IllegalArgumentException.class,
-        () -> xml("{}", null, List.of(new AttachedDevice("gpu", "10de:26b9", "'/><x"))));
+    assertThrows(IllegalArgumentException.class, () -> LibvirtDeviceXml.hostDevice("'/><x"));
   }
 
-  private static String xml(String spec, String cpuModel, List<AttachedDevice> devices) {
+  @Test
+  void usbDevicesNeedNoOtherMachineButFastPorts() {
+    String xml = xml("{}", null, List.of("<hostdev mode='subsystem' type='usb'/>"));
+
+    assertTrue(xml.contains("machine='pc'"), xml);
+    assertTrue(xml.contains("<controller type='usb' model='qemu-xhci' ports='15'/>"), xml);
+    assertTrue(!xml("{}", null, List.of()).contains("qemu-xhci"));
+  }
+
+  private static String xml(String spec, String cpuModel, List<String> devices) {
     return LibvirtXmlBuilder.buildDomainXml(
         UUID.randomUUID(),
         spec,

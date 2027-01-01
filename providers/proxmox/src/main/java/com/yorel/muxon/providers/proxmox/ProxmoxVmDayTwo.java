@@ -25,6 +25,7 @@ import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.Task;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskOutcome;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskResult;
+import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import java.time.Duration;
 import java.time.Instant;
@@ -45,6 +46,7 @@ final class ProxmoxVmDayTwo {
 
   private static final String CPU_WEIGHT = "cpuunits";
   private static final String MINIMUM_MEMORY = "balloon";
+  private static final String KEPT_DEVICES = "keptDevices";
 
   private final ProxmoxApiClient client;
   private final ProxmoxTaskPoller tasks;
@@ -163,6 +165,7 @@ final class ProxmoxVmDayTwo {
   /** Rolls the VM back. It ends up running only if the snapshot holds memory. */
   VmInfo revertSnapshot(int vmid, VmSnapshotRequest request) {
     Location vm = locate(vmid);
+    Map<String, String> devices = keptDevices(vm);
     // Rolling back again would lose what the VM has written since.
     Task rollback =
         tasks.submitOnce(
@@ -170,6 +173,7 @@ final class ProxmoxVmDayTwo {
             vm.node(),
             () -> upid(client.postForm(snapshotPath(vm, request) + "/rollback", Map.of())));
     await(rollback, SNAPSHOT_TIMEOUT);
+    giveBack(vm, devices);
     boolean running =
         "running".equals(client.get(vm.path() + "/status/current").path("status").asString(""));
     return VmInfo.builder()
@@ -180,6 +184,33 @@ final class ProxmoxVmDayTwo {
         .metadata(Map.of("provider", "proxmox", "node", vm.node()))
         .lastUpdated(Instant.now())
         .build();
+  }
+
+  /**
+   * The devices that the VM has before the rollback. The snapshot has those of its day, which
+   * another VM may have by now.
+   */
+  @SuppressWarnings("unchecked")
+  private Map<String, String> keptDevices(Location vm) {
+    CommandCheckpoint checkpoint = CommandCheckpoint.current();
+    if (checkpoint.state().get(KEPT_DEVICES) instanceof Map<?, ?> kept) {
+      return (Map<String, String>) kept;
+    }
+    Map<String, String> devices = ProxmoxPassthrough.in(client.get(vm.path() + "/config"));
+    checkpoint.put(Map.of(KEPT_DEVICES, devices));
+    return devices;
+  }
+
+  private void giveBack(Location vm, Map<String, String> devices) {
+    Map<String, String> changes = new HashMap<>();
+    List<String> remove = new ArrayList<>();
+    ProxmoxPassthrough.restore(client.get(vm.path() + "/config"), devices, changes, remove);
+    if (!remove.isEmpty()) {
+      changes.put("delete", String.join(",", remove));
+    }
+    if (!changes.isEmpty()) {
+      client.putForm(vm.path() + "/config", changes);
+    }
   }
 
   private static String snapshotPath(Location vm, VmSnapshotRequest request) {

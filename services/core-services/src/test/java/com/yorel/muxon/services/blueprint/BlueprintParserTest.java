@@ -239,6 +239,12 @@ class BlueprintParserTest {
             "near", new BlueprintDefinition.PlacementGroup(GroupRule.Kind.TOGETHER, false)),
         blueprint.placementGroups());
     assertTrue(blueprint.needsEnterprise());
+    // Whether a device is a USB device is only known where it is deployed.
+    assertFalse(
+        BlueprintParser.parse(
+                "{formatVersion: 1, resources: {a: {type: vm, template: t,"
+                    + " devices: [{type: dongle}]}}}")
+            .needsEnterprise());
     assertFalse(BlueprintParser.parse(WEB_AND_DB).needsEnterprise());
     assertFalse(
         BlueprintParser.parse(

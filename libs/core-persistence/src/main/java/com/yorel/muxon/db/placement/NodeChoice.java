@@ -20,8 +20,10 @@ import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PolicyRule.Effect;
 import com.yorel.muxon.db.placement.Refusal.Broken;
 import com.yorel.muxon.db.placement.Refusal.Rule;
+import com.yorel.muxon.providers.UsbSource;
 import com.yorel.muxon.providers.usage.NodeDevices;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -120,6 +122,40 @@ public final class NodeChoice {
             });
   }
 
+  /**
+   * Checks that a VM can have one more device on the node where it is, and picks it.
+   *
+   * @param cluster with the VM and the devices that it has
+   * @throws NoNodeFitsException if the node has none free, or the device would break a rule that
+   *     the VM does not break already
+   */
+  public static HeldDevice checkAdded(
+      ClusterState cluster, UUID nodeId, PlacementRequest before, DeviceNeed added) {
+    NodeState node =
+        cluster.nodes().stream()
+            .filter(found -> found.id().equals(nodeId))
+            .findFirst()
+            .orElseThrow(() -> new IllegalArgumentException("The VM is not on one of the nodes"));
+    NodeChoice all = new NodeChoice(cluster);
+    NodeChoice others = new NodeChoice(cluster.without(before.vmId()));
+    PlacementRequest after = before.with(added);
+    List<Broken> broken = new ArrayList<>();
+    if (all.free(node, added) < added.count()) {
+      broken.add(new Broken(Rule.DEVICE_TYPE, added.name()));
+    }
+    List<Broken> already = others.brokenRules(node, before);
+    others.brokenRules(node, after).stream()
+        .filter(found -> !already.contains(found))
+        .forEach(broken::add);
+    others.capacity.broken(node, before, after).stream()
+        .filter(found -> !broken.contains(found))
+        .forEach(broken::add);
+    if (!broken.isEmpty()) {
+      throw new NoNodeFitsException(new Refusal(before.name(), Map.of(node.name(), broken), true));
+    }
+    return all.pick(node, added).getFirst();
+  }
+
   private List<NodeState> candidates() {
     List<NodeState> ready = cluster.nodes().stream().filter(NodeState::ready).toList();
     // With none ready, the hypervisor may still know better.
@@ -163,10 +199,20 @@ public final class NodeChoice {
   private List<Broken> broken(NodeState node, PlacementRequest vm) {
     List<Broken> broken = new ArrayList<>();
     for (DeviceNeed need : vm.devices()) {
-      if (free(node, need.source()) < need.count()) {
+      if (free(node, need) < need.count()) {
         broken.add(new Broken(Rule.DEVICE_TYPE, need.name()));
       }
     }
+    broken.addAll(brokenRules(node, vm));
+    capacity.broken(node, null, vm).stream()
+        .filter(found -> !broken.contains(found))
+        .forEach(broken::add);
+    return broken;
+  }
+
+  /** All but free devices and what the datacenter may give out. */
+  private List<Broken> brokenRules(NodeState node, PlacementRequest vm) {
+    List<Broken> broken = new ArrayList<>();
     if (vm.cpuType() != null && !vm.cpuType().fits(node.cpuVendor(), node.cpuFlags())) {
       broken.add(new Broken(Rule.CPU_TYPE, vm.cpuType().name()));
     }
@@ -187,13 +233,10 @@ public final class NodeChoice {
           .sorted()
           .forEach(storage -> broken.add(new Broken(Rule.STORAGE, storage)));
     }
-    // The memory of a VM with a device is taken as a whole when it starts.
-    if (!vm.devices().isEmpty() && !hasRoom(node, vm)) {
+    // The memory of a VM with a PCI device is taken as a whole when it starts.
+    if (vm.locksMemory() && !hasRoom(node, vm)) {
       broken.add(new Broken(Rule.MEMORY, null));
     }
-    capacity.broken(node, null, vm).stream()
-        .filter(found -> !broken.contains(found))
-        .forEach(broken::add);
     return broken;
   }
 
@@ -226,17 +269,39 @@ public final class NodeChoice {
         .toList();
   }
 
+  private int free(NodeState node, DeviceNeed need) {
+    return need.sources().stream().mapToInt(source -> free(node, source)).sum();
+  }
+
   private int free(NodeState node, String source) {
-    return free(node, source, held(node, source).size());
+    return free(node, source, held(node, source));
   }
 
   /**
-   * @param held how many VMs of Muxon have
+   * @param held what VMs of Muxon have
    */
-  public static int free(NodeState node, String source, int held) {
+  public static int free(NodeState node, String source, Collection<HeldDevice> held) {
     return devices(node, source)
-        .map(found -> Math.max(0, found.addresses().size() - found.taken() - held))
+        .map(
+            found -> {
+              long present = held.stream().filter(device -> !isMissing(found, device)).count();
+              return (int) Math.max(0, found.addresses().size() - found.taken() - present);
+            })
         .orElse(0);
+  }
+
+  /** Whether the server no longer has the device of a VM. Only USB devices are unplugged. */
+  public static boolean isMissing(NodeState node, HeldDevice device) {
+    return node.devices() != null
+        && UsbSource.isUsb(device.source())
+        && devices(node, device.source()).map(found -> isMissing(found, device)).orElse(true);
+  }
+
+  private static boolean isMissing(NodeDevices found, HeldDevice device) {
+    return UsbSource.isUsb(device.source())
+        && (device.address() == null
+            ? found.addresses().isEmpty()
+            : !found.addresses().contains(device.address()));
   }
 
   private static Optional<NodeDevices> devices(NodeState node, String source) {
@@ -248,14 +313,27 @@ public final class NodeChoice {
   private List<HeldDevice> pickDevices(NodeState node, PlacementRequest vm) {
     List<HeldDevice> picked = new ArrayList<>();
     for (DeviceNeed need : vm.devices()) {
-      NodeDevices found = devices(node, need.source()).orElseThrow();
+      picked.addAll(pick(node, need));
+    }
+    return picked;
+  }
+
+  private List<HeldDevice> pick(NodeState node, DeviceNeed need) {
+    List<HeldDevice> picked = new ArrayList<>();
+    for (String source : need.sources()) {
+      int free = Math.min(free(node, source), need.count() - picked.size());
+      if (free <= 0) {
+        continue;
+      }
+      NodeDevices found = devices(node, source).orElseThrow();
       Set<String> busy = new HashSet<>(found.takenAddresses());
-      held(node, need.source()).forEach(device -> busy.add(device.address()));
+      held(node, source).forEach(device -> busy.add(device.address()));
       List<String> addresses =
           found.addresses().stream().filter(address -> !busy.contains(address)).toList();
-      for (int i = 0; i < need.count(); i++) {
+      for (int i = 0; i < free; i++) {
         picked.add(
-            new HeldDevice(need.source(), cluster.recordsAddresses() ? addresses.get(i) : null));
+            new HeldDevice(
+                need.typeId(), source, cluster.recordsAddresses() ? addresses.get(i) : null));
       }
     }
     return picked;
@@ -267,7 +345,7 @@ public final class NodeChoice {
     List<NodeState> nodes = fitting;
     int fewest = nodes.stream().mapToInt(node -> brokenPreferences(node, vm)).min().orElse(0);
     nodes = nodes.stream().filter(node -> brokenPreferences(node, vm) == fewest).toList();
-    if (vm.devices().isEmpty()) {
+    if (!vm.locksMemory()) {
       nodes = preferring(nodes, node -> !hasFreeDevices(node) && hasRoom(node, vm));
     }
     long mostFree = nodes.stream().mapToLong(this::freeMemory).max().orElse(0);

@@ -197,7 +197,7 @@ class ProviderUsageRefresherTest {
     NodeEntity first = node("pve1", Node.StatusEnum.READY);
     when(nodes.findByProviderId(provider.getId())).thenReturn(List.of(first));
     ManagedVm moved =
-        new ManagedVm(UUID.randomUUID(), "web", "100", UUID.randomUUID(), false, false);
+        new ManagedVm(UUID.randomUUID(), "web", "100", UUID.randomUUID(), false, List.of());
     when(placements.managedVms(provider.getId())).thenReturn(List.of(moved));
     responseBody =
         """

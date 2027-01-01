@@ -16,11 +16,24 @@
 package com.yorel.muxon.providers;
 
 /**
- * A device that is passed through to a new VM.
+ * A device of the server that is passed through to a VM.
  *
  * @param typeName what Muxon calls the kind of device
- * @param source what the hypervisor calls it: a PCI resource mapping on Proxmox, or {@code
- *     vendor:product} on libvirt
- * @param address the PCI address, or null where the hypervisor picks the device
+ * @param source what the hypervisor calls it: a resource mapping on Proxmox, or {@code
+ *     vendor:product} on libvirt. See {@link UsbSource} for USB
+ * @param address the PCI address, or bus and port for USB, or null where the hypervisor picks the
+ *     device
+ * @param number which one it is among the devices of the VM on the same bus; null when it is being
+ *     added and has none yet
  */
-public record AttachedDevice(String typeName, String source, String address) {}
+public record AttachedDevice(String typeName, String source, String address, Integer number) {
+
+  public boolean isUsb() {
+    return UsbSource.isUsb(source);
+  }
+
+  /** What the hypervisor calls it, for USB and PCI. */
+  public String sourceName() {
+    return UsbSource.name(source);
+  }
+}

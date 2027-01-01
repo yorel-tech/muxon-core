@@ -260,6 +260,17 @@ public class TenantQuotaService {
             Map.of()));
   }
 
+  /**
+   * Checks that another device of this type fits within the grant's limits. Locks the grant row
+   * like {@link #checkVmFits}, so the caller must record the device in the same transaction.
+   *
+   * @throws QuotaExceededException if the limit for the type would be exceeded
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void checkDeviceFits(UUID grantId, String type) {
+    check(grantId, lockGrant(grantId), new Usage(0, 0, 0, 0, Map.of(), Map.of(type, 1)));
+  }
+
   /** Holds the grant's limits until the caller's transaction ends, so that changes take turns. */
   @Transactional(propagation = Propagation.MANDATORY)
   public TenantDatacenterGrantEntity lockGrant(UUID grantId) {
@@ -301,7 +312,7 @@ public class TenantQuotaService {
             after.memoryMb() - before.memoryMb(),
             after.storageMb() - before.storageMb(),
             byClass,
-            // The devices of a VM cannot change.
+            // A resize does not change the devices of a VM.
             Map.of()));
     checkGuarantees(grant, List.of(current), List.of(next));
   }

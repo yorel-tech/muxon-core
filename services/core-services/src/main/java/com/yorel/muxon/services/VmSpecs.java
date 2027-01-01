@@ -66,6 +66,15 @@ public final class VmSpecs {
     return !spec.path("devices").isEmpty();
   }
 
+  /** Gives {@code to} the devices of {@code from}, and no others. */
+  public static void copyDevices(JsonNode from, ObjectNode to) {
+    if (hasDevices(from)) {
+      to.set("devices", from.path("devices"));
+    } else {
+      to.remove("devices");
+    }
+  }
+
   /** Records what a resize applied. */
   public static void applyResize(
       ObjectNode spec, Integer cpus, Integer memoryMb, java.util.Map<Integer, Long> diskSizesMb) {

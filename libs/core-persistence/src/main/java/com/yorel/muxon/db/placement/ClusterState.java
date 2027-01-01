@@ -18,12 +18,13 @@ package com.yorel.muxon.db.placement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Everything that the choice of a node depends on.
  *
  * @param policies those of the datacenter
- * @param offeredSources what the device types of the datacenter stand for
+ * @param offeredSources what the PCI device types of the datacenter stand for
  * @param recordsAddresses whether Muxon picks the very device, because the hypervisor does not
  * @param rules how much the servers may give out
  */
@@ -42,6 +43,16 @@ public record ClusterState(
       Set<String> offeredSources,
       boolean recordsAddresses) {
     this(nodes, vms, policies, offeredSources, recordsAddresses, CapacityRules.NONE);
+  }
+
+  ClusterState without(UUID vmId) {
+    return new ClusterState(
+        nodes,
+        vms.stream().filter(vm -> !vm.id().equals(vmId)).toList(),
+        policies,
+        offeredSources,
+        recordsAddresses,
+        rules);
   }
 
   /** The same after one more VM got its node. */

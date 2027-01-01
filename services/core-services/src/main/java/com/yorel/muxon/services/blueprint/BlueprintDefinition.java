@@ -39,10 +39,12 @@ record BlueprintDefinition(
    */
   record PlacementGroup(GroupRule.Kind rule, boolean required) {}
 
-  /** Whether it has something that only the enterprise edition can do. */
+  /**
+   * Whether it has something that only the enterprise edition can do. Which devices those are is
+   * only known in the datacenter that it is deployed to.
+   */
   boolean needsEnterprise() {
-    return resources.values().stream()
-        .anyMatch(vm -> vm.hasNonNull("cpuType") || !vm.path("devices").isEmpty());
+    return resources.values().stream().anyMatch(vm -> vm.hasNonNull("cpuType"));
   }
 
   enum InputType {

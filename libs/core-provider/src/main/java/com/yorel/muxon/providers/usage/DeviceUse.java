@@ -19,6 +19,7 @@ package com.yorel.muxon.providers.usage;
  * A device in the configuration of a guest. Either is null.
  *
  * @param source the kind of device, when the guest has one of a kind
- * @param address the PCI address, when the guest has a certain device
+ * @param address the PCI address, when the guest has a certain device. For USB the bus and port, or
+ *     vendor and product, after {@code usb:}
  */
 public record DeviceUse(String source, String address) {}

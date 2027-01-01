@@ -18,10 +18,17 @@ package com.yorel.muxon.services.placement;
 import java.util.UUID;
 
 /**
- * Lets VMs, compute profiles and blueprints name a CPU type or devices. Only the Enterprise edition
- * has one, and also the endpoints that create these. Core follows the rules when it chooses a node.
+ * Lets VMs, compute profiles and blueprints name a CPU type or PCI devices. Only the Enterprise
+ * edition has one. Core follows the rules when it chooses a node.
  */
 public interface PlacementPolicy {
+
+  /**
+   * Called before a PCI device type is created, changed or deleted.
+   *
+   * @throws RuntimeException if the edition does not allow changes now
+   */
+  default void requirePciTypeChange() {}
 
   /**
    * Not called by Core, which checks the permission itself.

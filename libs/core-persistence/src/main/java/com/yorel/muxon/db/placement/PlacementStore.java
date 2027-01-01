@@ -20,6 +20,7 @@ import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PolicyRule.Effect;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.providers.AttachedDevice;
+import com.yorel.muxon.providers.UsbSource;
 import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.usage.NodeDevices;
@@ -27,6 +28,7 @@ import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -99,7 +101,8 @@ public class PlacementStore {
     Set<String> sources =
         new LinkedHashSet<>(
             db.queryForList(
-                "SELECT source FROM device_types WHERE datacenter_id = " + datacenter,
+                "SELECT source FROM device_types WHERE kind = 'PCI' AND datacenter_id = "
+                    + datacenter,
                 grant,
                 String.class));
     boolean libvirt =
@@ -270,7 +273,7 @@ public class PlacementStore {
             + EXISTS;
     Map<UUID, List<HeldDevice>> devices = new HashMap<>();
     db.query(
-        "SELECT h.vm_id, t.source, h.address FROM vm_devices h"
+        "SELECT h.vm_id, t.id, COALESCE(h.source, t.source) AS source, h.address FROM vm_devices h"
             + " JOIN device_types t ON t.id = h.device_type_id"
             + " WHERE h.vm_id IN (SELECT v.id"
             + from
@@ -279,7 +282,7 @@ public class PlacementStore {
         row -> {
           devices
               .computeIfAbsent(row.getObject("vm_id", UUID.class), id -> new ArrayList<>())
-              .add(new HeldDevice(row.getString("source"), row.getString("address")));
+              .add(held(row));
         });
     return db
         .query(
@@ -312,6 +315,11 @@ public class PlacementStore {
         .stream()
         .filter(vm -> !except.contains(vm.id()))
         .toList();
+  }
+
+  private static HeldDevice held(ResultSet row) throws SQLException {
+    return new HeldDevice(
+        row.getObject("id", UUID.class), row.getString("source"), row.getString("address"));
   }
 
   private static VmComputeSize size(String compute) {
@@ -359,19 +367,15 @@ public class PlacementStore {
     MapSqlParameterSource vms = new MapSqlParameterSource("vms", vmIds);
     Map<UUID, List<DeviceNeed>> devices = new HashMap<>();
     db.query(
-        "SELECT h.vm_id, t.id, t.name, t.source, count(*) AS wanted FROM vm_devices h"
+        "SELECT h.vm_id, t.id, t.name, t.source, t.more_sources, count(*) AS wanted"
+            + " FROM vm_devices h"
             + " JOIN device_types t ON t.id = h.device_type_id WHERE h.vm_id IN (:vms)"
             + " GROUP BY h.vm_id, t.id ORDER BY t.name",
         vms,
         row -> {
           devices
               .computeIfAbsent(row.getObject("vm_id", UUID.class), id -> new ArrayList<>())
-              .add(
-                  new DeviceNeed(
-                      row.getObject("id", UUID.class),
-                      row.getString("name"),
-                      row.getString("source"),
-                      row.getInt("wanted")));
+              .add(need(row, row.getInt("wanted")));
         });
     return db.query(
         "SELECT v.id, v.name, v.spec::text AS spec, v.content_item_id, g.tenant_id,"
@@ -396,6 +400,14 @@ public class PlacementStore {
             + " WHERE v.id IN (:vms)",
         vms,
         (row, i) -> request(row, devices));
+  }
+
+  private static DeviceNeed need(ResultSet row, int count) throws SQLException {
+    List<String> sources = new ArrayList<>();
+    sources.add(row.getString("source"));
+    sources.addAll(texts(row.getArray("more_sources")));
+    return new DeviceNeed(
+        row.getObject("id", UUID.class), row.getString("name"), List.copyOf(sources), count);
   }
 
   private PlacementRequest request(ResultSet row, Map<UUID, List<DeviceNeed>> devicesByVm)
@@ -454,38 +466,122 @@ public class PlacementStore {
 
   /** Writes down which device each slot of the VM got. */
   public void saveDevices(PlacedVm vm) {
-    Map<String, List<String>> addresses = new HashMap<>();
+    Map<UUID, List<HeldDevice>> byType = new HashMap<>();
     for (HeldDevice device : vm.devices()) {
-      if (device.address() != null) {
-        addresses
-            .computeIfAbsent(device.source(), source -> new ArrayList<>())
-            .add(device.address());
+      if (device.address() != null || UsbSource.isUsb(device.source())) {
+        byType.computeIfAbsent(device.typeId(), type -> new ArrayList<>()).add(device);
       }
     }
-    if (addresses.isEmpty()) {
+    if (byType.isEmpty()) {
       return;
     }
-    db.query(
-            "SELECT h.slot, t.source FROM vm_devices h JOIN device_types t"
-                + " ON t.id = h.device_type_id WHERE h.vm_id = :vm ORDER BY h.slot",
-            new MapSqlParameterSource("vm", vm.id()),
-            (row, i) -> Map.entry(row.getInt("slot"), row.getString("source")))
-        .forEach(
-            slot ->
-                db.update(
-                    "UPDATE vm_devices SET address = :address WHERE vm_id = :vm AND slot = :slot",
-                    new MapSqlParameterSource("vm", vm.id())
-                        .addValue("slot", slot.getKey())
-                        .addValue("address", addresses.get(slot.getValue()).removeFirst())));
+    for (VmDevice slot : vmDevices(List.of(vm.id()))) {
+      List<HeldDevice> picked = byType.getOrDefault(slot.typeId(), List.of());
+      if (!picked.isEmpty()) {
+        HeldDevice device = picked.removeFirst();
+        db.update(
+            "UPDATE vm_devices SET address = :address, source = :source"
+                + " WHERE vm_id = :vm AND slot = :slot",
+            new MapSqlParameterSource("vm", vm.id())
+                .addValue("slot", slot.slot())
+                .addValue("address", device.address())
+                .addValue("source", pickedSource(device)));
+      }
+    }
+  }
+
+  /** The type of a PCI device has only one source, which an administrator can correct. */
+  private static String pickedSource(HeldDevice device) {
+    return UsbSource.isUsb(device.source()) ? device.source() : null;
   }
 
   /** The devices of a VM in the order of its slots. */
   public List<AttachedDevice> devicesOf(UUID vmId) {
-    return db.query(
-        "SELECT t.name, t.source, h.address FROM vm_devices h JOIN device_types t"
-            + " ON t.id = h.device_type_id WHERE h.vm_id = :vm ORDER BY h.slot",
-        new MapSqlParameterSource("vm", vmId),
-        (row, i) -> new AttachedDevice(row.getString(1), row.getString(2), row.getString(3)));
+    return vmDevices(List.of(vmId)).stream().map(VmDevice::attached).toList();
+  }
+
+  /**
+   * A device of a VM.
+   *
+   * @param source null for a USB device before the VM has a node
+   * @param state {@code ADDING}, {@code REMOVING}, or null when nothing changes
+   */
+  public record VmDevice(
+      UUID vmId,
+      int slot,
+      UUID typeId,
+      String typeName,
+      boolean usb,
+      String source,
+      String address,
+      String state,
+      Integer number) {
+
+    public AttachedDevice attached() {
+      return new AttachedDevice(typeName, source, address, number);
+    }
+  }
+
+  /** In the order of their slots. */
+  public List<VmDevice> vmDevices(Collection<UUID> vmIds) {
+    return vmIds.isEmpty()
+        ? List.of()
+        : db.query(
+            "SELECT h.*, t.name, t.kind, t.source AS type_source FROM vm_devices h"
+                + " JOIN device_types t ON t.id = h.device_type_id WHERE h.vm_id IN (:vms)"
+                + " ORDER BY h.vm_id, h.slot",
+            new MapSqlParameterSource("vms", vmIds),
+            (row, i) -> {
+              boolean usb = "USB".equals(row.getString("kind"));
+              String state = row.getString("state");
+              Integer number = row.getObject("device_number", Integer.class);
+              return new VmDevice(
+                  row.getObject("vm_id", UUID.class),
+                  row.getInt("slot"),
+                  row.getObject("device_type_id", UUID.class),
+                  row.getString("name"),
+                  usb,
+                  usb ? row.getString("source") : row.getString("type_source"),
+                  row.getString("address"),
+                  state,
+                  number != null || "ADDING".equals(state) ? number : (Integer) row.getInt("slot"));
+            });
+  }
+
+  /** Reserves a device for a VM that has a node. */
+  public void addDevice(UUID vmId, int slot, HeldDevice device) {
+    db.update(
+        "INSERT INTO vm_devices (vm_id, slot, device_type_id, source, address, state)"
+            + " VALUES (:vm, :slot, :type, :source, :address, 'ADDING')",
+        new MapSqlParameterSource("vm", vmId)
+            .addValue("slot", slot)
+            .addValue("type", device.typeId())
+            .addValue("source", pickedSource(device))
+            .addValue("address", device.address()));
+  }
+
+  /**
+   * @param state null when nothing changes any more
+   */
+  public void setDeviceState(UUID vmId, int slot, String state) {
+    db.update(
+        "UPDATE vm_devices SET state = :state WHERE vm_id = :vm AND slot = :slot",
+        new MapSqlParameterSource("vm", vmId).addValue("slot", slot).addValue("state", state));
+  }
+
+  /** Writes down which number a new device got on the hypervisor. */
+  public void setDeviceNumber(UUID vmId, int slot, Integer number) {
+    db.update(
+        "UPDATE vm_devices SET device_number = :number WHERE vm_id = :vm AND slot = :slot",
+        new MapSqlParameterSource("vm", vmId)
+            .addValue("slot", slot)
+            .addValue("number", number, Types.INTEGER));
+  }
+
+  public void deleteDevice(UUID vmId, int slot) {
+    db.update(
+        "DELETE FROM vm_devices WHERE vm_id = :vm AND slot = :slot",
+        new MapSqlParameterSource("vm", vmId).addValue("slot", slot));
   }
 
   /** The CPU model of the VM's CPU type, or null. */
@@ -527,25 +623,37 @@ public class PlacementStore {
   /** The IDs of the device types of a datacenter, by name. */
   public Map<String, UUID> deviceTypes(UUID datacenterId) {
     Map<String, UUID> types = new HashMap<>();
+    offeredDevices(datacenterId).forEach((name, type) -> types.put(name, type.typeId()));
+    return types;
+  }
+
+  /** One device of each type of a datacenter, by the name of the type. */
+  public Map<String, DeviceNeed> offeredDevices(UUID datacenterId) {
+    Map<String, DeviceNeed> types = new HashMap<>();
     db.query(
-        "SELECT id, name FROM device_types WHERE datacenter_id = :datacenter",
+        "SELECT id, name, source, more_sources FROM device_types WHERE datacenter_id = :datacenter",
         new MapSqlParameterSource("datacenter", datacenterId),
         row -> {
-          types.put(row.getString("name"), row.getObject("id", UUID.class));
+          types.put(row.getString("name"), need(row, 1));
         });
     return types;
   }
 
   /**
-   * @param typeIds one for each device
+   * @param types one for each device
    */
-  public void addDevices(UUID vmId, List<UUID> typeIds) {
-    for (int slot = 0; slot < typeIds.size(); slot++) {
+  public void addDevices(UUID vmId, List<DeviceNeed> types) {
+    int usb = 0;
+    for (int slot = 0; slot < types.size(); slot++) {
+      DeviceNeed type = types.get(slot);
       db.update(
-          "INSERT INTO vm_devices (vm_id, slot, device_type_id) VALUES (:vm, :slot, :type)",
+          "INSERT INTO vm_devices (vm_id, slot, device_type_id, device_number)"
+              + " VALUES (:vm, :slot, :type, :number)",
           new MapSqlParameterSource("vm", vmId)
               .addValue("slot", slot)
-              .addValue("type", typeIds.get(slot)));
+              .addValue("type", type.typeId())
+              // The drivers number each kind on its own.
+              .addValue("number", type.isUsb() ? usb++ : slot - usb));
     }
   }
 
@@ -733,7 +841,9 @@ public class PlacementStore {
             "SELECT v.id, v.name, v.external_id, v.node_id, v.applied_tuning,"
                 + " v.spec #>> '{compute}' AS size, g.id AS grant_id, "
                 + SHARE
-                + ", EXISTS (SELECT 1 FROM vm_devices h WHERE h.vm_id = v.id) AS has_devices"
+                + ", EXISTS (SELECT 1 FROM vm_devices h JOIN device_types t"
+                + "   ON t.id = h.device_type_id WHERE h.vm_id = v.id AND t.kind = 'PCI')"
+                + " AS locks_memory"
                 + " FROM vms v JOIN tenant_datacenter_grants g"
                 + " ON g.id = v.tenant_datacenter_grant_id"
                 + " WHERE g.datacenter_id = :datacenter AND v.external_id IS NOT NULL"
@@ -764,7 +874,7 @@ public class PlacementStore {
                       guarantee,
                       size.cpus(),
                       size.memoryMb(),
-                      reclaims && !row.getBoolean("has_devices")));
+                      reclaims && !row.getBoolean("locks_memory")));
             })
         .stream()
         // A VM that was never touched has the defaults already.
@@ -791,22 +901,41 @@ public class PlacementStore {
    * @param name what Muxon calls it
    * @param externalId null while it is being created
    * @param adopted whether it was created outside Muxon
-   * @param hasDevices whether Muxon gave it devices
+   * @param devices what Muxon gave it
    */
   public record ManagedVm(
-      UUID id, String name, String externalId, UUID nodeId, boolean adopted, boolean hasDevices) {}
+      UUID id,
+      String name,
+      String externalId,
+      UUID nodeId,
+      boolean adopted,
+      List<HeldDevice> devices) {}
 
   public List<ManagedVm> managedVms(UUID providerId) {
-    return db.query(
-        "SELECT v.id, v.name, v.external_id, v.node_id, v.adopted_at IS NOT NULL AS adopted,"
-            + " EXISTS (SELECT 1 FROM vm_devices h WHERE h.vm_id = v.id) AS has_devices"
-            + " FROM vms v"
+    MapSqlParameterSource provider = new MapSqlParameterSource("provider", providerId);
+    String from =
+        " FROM vms v"
             + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
             + " JOIN datacenters d ON d.id = g.datacenter_id"
             + " JOIN node_clusters c ON c.id = d.node_cluster_id"
             + " WHERE c.provider_id = :provider AND"
-            + EXISTS,
-        new MapSqlParameterSource("provider", providerId),
+            + EXISTS;
+    Map<UUID, List<HeldDevice>> devices = new HashMap<>();
+    db.query(
+        "SELECT h.vm_id, t.id, COALESCE(h.source, t.source) AS source, h.address"
+            + " FROM vm_devices h JOIN device_types t ON t.id = h.device_type_id"
+            + " WHERE h.vm_id IN (SELECT v.id"
+            + from
+            + ")",
+        provider,
+        row -> {
+          devices
+              .computeIfAbsent(row.getObject("vm_id", UUID.class), id -> new ArrayList<>())
+              .add(held(row));
+        });
+    return db.query(
+        "SELECT v.id, v.name, v.external_id, v.node_id, v.adopted_at IS NOT NULL AS adopted" + from,
+        provider,
         (row, i) ->
             new ManagedVm(
                 row.getObject("id", UUID.class),
@@ -814,7 +943,7 @@ public class PlacementStore {
                 row.getString("external_id"),
                 row.getObject("node_id", UUID.class),
                 row.getBoolean("adopted"),
-                row.getBoolean("has_devices")));
+                devices.getOrDefault(row.getObject("id", UUID.class), List.of())));
   }
 
   /** Follows a VM that was moved outside Muxon. */

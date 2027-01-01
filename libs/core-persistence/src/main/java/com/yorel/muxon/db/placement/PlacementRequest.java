@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.db.placement;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -61,6 +63,31 @@ public record PlacementRequest(
         storages,
         null,
         Guarantee.NONE);
+  }
+
+  /** Whether the hypervisor takes all its memory when it starts, as it does for a PCI device. */
+  public boolean locksMemory() {
+    return devices.stream().anyMatch(device -> !device.isUsb());
+  }
+
+  /** The same VM with one more device. */
+  public PlacementRequest with(DeviceNeed device) {
+    List<DeviceNeed> all = new ArrayList<>(devices);
+    all.add(device);
+    Set<UUID> types = new HashSet<>(traits.deviceTypeIds());
+    types.add(device.typeId());
+    return new PlacementRequest(
+        vmId,
+        name,
+        memoryMb,
+        cpus,
+        new VmTraits(traits.os(), traits.tenantId(), traits.templateId(), types),
+        group,
+        cpuType,
+        all,
+        storages,
+        grantId,
+        guarantee);
   }
 
   /** The same VM with another size. */

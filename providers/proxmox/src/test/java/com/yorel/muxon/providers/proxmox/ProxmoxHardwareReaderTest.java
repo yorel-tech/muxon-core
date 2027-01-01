@@ -33,6 +33,7 @@ class ProxmoxHardwareReaderTest {
   private static final String STATUS = "/api2/json/nodes/pve1/status";
   private static final String MODELS = "/api2/json/nodes/pve1/capabilities/qemu/cpu";
   private static final String MAPPINGS = "/api2/json/cluster/mapping/pci";
+  private static final String USB_MAPPINGS = "/api2/json/cluster/mapping/usb";
   private static final String CONFIG = "/api2/json/nodes/pve1/qemu/900/config";
 
   private final MockPveServer server = new MockPveServer();
@@ -106,6 +107,64 @@ class ProxmoxHardwareReaderTest {
   void mappingsThatCannotBeReadAreUnknownAndNotGone() {
     server.enqueue("GET", MAPPINGS, 403, "{}");
     assertTrue(reader.mappedDevices().isEmpty());
+  }
+
+  @Test
+  void usbDevicesThatAreUnpluggedHaveNoAddress() {
+    String maps =
+        "\"map\":[\"node=pve1,id=0529:0001,path=1-2.4\",\"node=pve2,id=0529:0001,path=1-1\"]";
+    server.enqueueGet(
+        USB_MAPPINGS, "[{\"id\":\"dongle-a\"," + maps + "},{\"id\":\"scanner\",\"map\":[]}]");
+    server.enqueueGet(
+        USB_MAPPINGS,
+        "[{\"id\":\"dongle-a\",\"description\":\"CAD\","
+            + maps
+            + ",\"errors\":[]},"
+            + "{\"id\":\"scanner\",\"map\":[],"
+            + "\"errors\":[{\"severity\":\"warning\",\"message\":\"No mapping for node\"}]}]");
+    server.enqueueGet(
+        USB_MAPPINGS,
+        "[{\"id\":\"dongle-a\","
+            + maps
+            + ",\"errors\":"
+            + "[{\"severity\":\"error\",\"message\":\"Invalid configuration: not found\"}]}]");
+
+    assertEquals(
+        Map.of(
+            "pve1",
+            List.of(new NodeDevices("usb:dongle-a", "CAD", List.of("1-2.4/0529:0001"))),
+            "pve2",
+            List.of(new NodeDevices("usb:dongle-a", null, List.of())),
+            "pve3",
+            List.of()),
+        reader.mappedUsbDevices(List.of("pve1", "pve2", "pve3")));
+  }
+
+  @Test
+  void usbMappingsThatCannotBeReadAreUnknown() {
+    server.enqueue("GET", USB_MAPPINGS, 403, "{}");
+    assertEquals(Map.of(), reader.mappedUsbDevices(List.of("pve1")));
+  }
+
+  @Test
+  void readsTheUsbDevicesOfAGuest() {
+    server.enqueueGet(
+        CONFIG,
+        "{\"usb0\":\"mapping=dongle-a\",\"usb1\":\"host=1-2.4,usb3=1\",\"usb2\":\"spice\","
+            + "\"usb3\":\"0x0529:0x0001\",\"usb4\":\"host=1-2\"}");
+
+    List<DeviceUse> uses = reader.devicesOf("pve1", "900").orElseThrow();
+
+    NodeDevices dongle = new NodeDevices("usb:dongle-a", null, List.of("1-2.4/0529:0001"));
+    assertEquals(4, uses.size());
+    assertEquals(
+        List.of(
+            new DeviceUse("usb:dongle-a", null),
+            new DeviceUse(null, "usb:1-2.4"),
+            new DeviceUse(null, "usb:0529:0001")),
+        uses.stream().filter(dongle::isUsedBy).toList());
+    // A PCI mapping can have the same name.
+    assertFalse(new NodeDevices("dongle-a", null, List.of("01:00.0")).isUsedBy(uses.getFirst()));
   }
 
   @Test

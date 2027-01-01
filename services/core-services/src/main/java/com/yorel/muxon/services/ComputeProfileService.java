@@ -228,9 +228,8 @@ public class ComputeProfileService {
       return;
     }
     boolean hasCpuType = spec.getCpuType() != null && !spec.getCpuType().isBlank();
-    boolean hasDevices = spec.getDevices() != null && !spec.getDevices().isEmpty();
-    if (hasCpuType || hasDevices) {
-      placement.requireEdition();
+    if (hasCpuType) {
+      placement.requireEdition("CPU types");
     }
     if (hasCpuType
         && spec.getCpu() != null

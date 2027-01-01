@@ -133,8 +133,13 @@ class ProxmoxVmSizeTest {
 
   @Test
   void theCpuTypeAndDevicesArePassedToProxmox() {
-    AttachedDevice gpu = new AttachedDevice("gpu", "l40s", null);
-    Map<String, Object> params = paramsWith("{}", "x86-64-v3", List.of(gpu, gpu));
+    Map<String, Object> params =
+        paramsWith(
+            "{}",
+            "x86-64-v3",
+            List.of(
+                new AttachedDevice("gpu", "l40s", null, 0),
+                new AttachedDevice("gpu", "l40s", null, 1)));
 
     assertEquals("x86-64-v3", params.get("cpu"));
     assertEquals("q35", params.get("machine"));
@@ -147,8 +152,18 @@ class ProxmoxVmSizeTest {
   }
 
   @Test
+  void usbDevicesNeedNoOtherMachine() {
+    Map<String, Object> params =
+        paramsWith("{}", null, List.of(new AttachedDevice("dongle", "usb:dongle-a", null, 0)));
+
+    assertEquals("mapping=dongle-a", params.get("usb0"));
+    assertFalse(params.containsKey("machine"));
+    assertFalse(params.containsKey("hostpci0"));
+  }
+
+  @Test
   void aFailureWithDevicesSaysWhichPrivilegeIsMissing() {
-    List<AttachedDevice> gpu = List.of(new AttachedDevice("gpu", "l40s", null));
+    List<AttachedDevice> gpu = List.of(new AttachedDevice("gpu", "l40s", null, 0));
 
     assertEquals(
         "403 Permission check failed (/mapping/pci/l40s, Mapping.Use) The VM asks for devices of"

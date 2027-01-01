@@ -15,11 +15,18 @@
  */
 package com.yorel.muxon.db.placement;
 
+import com.yorel.muxon.providers.UsbSource;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Devices of one type that a VM asks for.
  *
- * @param source what the hypervisor calls the type
+ * @param sources what the hypervisor calls the type, for USB on Proxmox one name for each device
  */
-public record DeviceNeed(UUID typeId, String name, String source, int count) {}
+public record DeviceNeed(UUID typeId, String name, List<String> sources, int count) {
+
+  public boolean isUsb() {
+    return UsbSource.isUsb(sources.getFirst());
+  }
+}

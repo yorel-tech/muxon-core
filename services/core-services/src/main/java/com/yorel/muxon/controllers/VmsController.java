@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmConsoleResponse;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
+import com.yorel.muxon.api.model.VmDeviceAddRequest;
 import com.yorel.muxon.api.model.VmDiskAddRequest;
 import com.yorel.muxon.api.model.VmIsoAttachRequest;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
@@ -215,6 +216,21 @@ public class VmsController implements VmManagementApi {
   @RequiresPermission(Permission.Actions.VM_MANAGE)
   public ResponseEntity<VmOperationResponse> removeVmNic(UUID tenantId, UUID vmId, Integer slot) {
     return ResponseEntity.accepted().body(vmHardwareService.removeNic(tenantId, vmId, slot));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> addVmDevice(
+      UUID tenantId, UUID vmId, VmDeviceAddRequest vmDeviceAddRequest) {
+    return ResponseEntity.accepted()
+        .body(vmHardwareService.addDevice(tenantId, vmId, vmDeviceAddRequest));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.VM_MANAGE)
+  public ResponseEntity<VmOperationResponse> removeVmDevice(
+      UUID tenantId, UUID vmId, Integer slot) {
+    return ResponseEntity.accepted().body(vmHardwareService.removeDevice(tenantId, vmId, slot));
   }
 
   @Override

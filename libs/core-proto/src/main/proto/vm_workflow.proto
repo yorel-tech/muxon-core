@@ -126,7 +126,7 @@ message PublishVMTemplateRequest {
 message ChangeVMDeviceRequest {
   string vm_id          = 1;
   string grant_id       = 2;
-  string device_kind    = 3;  // "disk" or "nic"
+  string device_kind    = 3;  // "disk", "nic" or "device"
   string action         = 4;  // "add" or "remove"
   int32  slot           = 5;
   string correlation_id = 6;

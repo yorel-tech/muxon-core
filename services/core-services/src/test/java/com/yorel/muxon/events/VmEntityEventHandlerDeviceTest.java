@@ -18,15 +18,19 @@ package com.yorel.muxon.events;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -122,11 +126,39 @@ class VmEntityEventHandlerDeviceTest {
   }
 
   private EntityEventMessage event(String kind, String action, int slot) {
+    return event(Map.of("device_kind", kind, "action", action, "slot", String.valueOf(slot)));
+  }
+
+  private EntityEventMessage event(Map<String, Object> payload) {
     return EntityEventMessage.builder()
         .entityType(EntityType.VM)
         .entityId(vm.getId())
         .eventType(EntityEventTypes.VM_DEVICE_CHANGED)
-        .payload(Map.of("device_kind", kind, "action", action, "slot", String.valueOf(slot)))
+        .payload(payload)
         .build();
+  }
+
+  @Test
+  void devicesOfTheServerAreKeptOrFreed() {
+    VmPlacement placement = mock(VmPlacement.class);
+    handler.setPlacement(placement);
+    vm.setSpec("{\"devices\":[{\"type\":\"gpu\",\"count\":1}]}");
+    when(placement.specDevices(vm.getId()))
+        .thenReturn(List.of(new DeviceRequest().type("gpu").count(2)), (List<DeviceRequest>) null);
+    EntityEventMessage added =
+        event(Map.of("device_kind", "device", "action", "add", "slot", "1", "number", "4"));
+
+    handler.onDeviceChanged(added);
+    verify(placement).finish(vm.getId(), 1, true, 4);
+    assertEquals(2, spec().getDevices().getFirst().getCount());
+
+    handler.onDeviceChangeFailed(event("device", "add", 1));
+    verify(placement).finish(vm.getId(), 1, false, null);
+    assertEquals(true, spec().getDevices() == null || spec().getDevices().isEmpty());
+
+    handler.onDeviceChanged(event("device", "remove", 2));
+    verify(placement).finish(vm.getId(), 2, false, null);
+    handler.onDeviceChangeFailed(event("device", "remove", 3));
+    verify(placement).finish(vm.getId(), 3, true, null);
   }
 }

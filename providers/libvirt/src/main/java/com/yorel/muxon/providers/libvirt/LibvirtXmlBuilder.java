@@ -15,7 +15,6 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
-import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.VmComputeSize;
@@ -141,6 +140,7 @@ public class LibvirtXmlBuilder {
    * As above, with the hardware that the VM asks for.
    *
    * @param cpuModel null for the CPU of the host
+   * @param hostDevices the elements from {@link LibvirtDeviceXml#hostDevices}
    */
   public static String buildDomainXml(
       UUID vmId,
@@ -151,7 +151,7 @@ public class LibvirtXmlBuilder {
       boolean enableGuestAgent,
       List<ResolvedNicAttachment> nics,
       String cpuModel,
-      List<AttachedDevice> devices) {
+      List<String> hostDevices) {
     List<IsoAttachment> isos = isoAttachments == null ? List.of() : isoAttachments;
     boolean anyBootableIso = isos.stream().anyMatch(IsoAttachment::bootable);
 
@@ -164,7 +164,8 @@ public class LibvirtXmlBuilder {
     xml.append("  <vcpu>").append(size.cpus()).append("</vcpu>\n");
     xml.append("  <os>\n");
     // Passing a device through as PCI Express needs q35.
-    String machine = devices.isEmpty() ? "pc" : "q35";
+    String machine =
+        hostDevices.stream().anyMatch(device -> device.contains("type='pci'")) ? "q35" : "pc";
     xml.append("    <type arch='x86_64' machine='").append(machine).append("'>hvm</type>\n");
     boolean installs = isos.stream().anyMatch(i -> INSTALL_ISO_DEVICE.equals(i.deviceName()));
     if (installs) {
@@ -249,8 +250,12 @@ public class LibvirtXmlBuilder {
       xml.append("    ").append(LibvirtDeviceXml.nic(nic)).append("\n");
     }
 
-    for (AttachedDevice device : devices) {
-      xml.append("    ").append(LibvirtDeviceXml.hostDevice(device.address())).append("\n");
+    if (hostDevices.stream().anyMatch(device -> device.contains("type='usb'"))) {
+      // The default controller has two slow ports.
+      xml.append("    <controller type='usb' model='qemu-xhci' ports='15'/>\n");
+    }
+    for (String device : hostDevices) {
+      xml.append("    ").append(device).append("\n");
     }
 
     xml.append("    <console type='pty'>\n");

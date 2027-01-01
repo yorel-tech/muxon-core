@@ -133,6 +133,8 @@ class ClosedVmActionsTest extends StorageIntegrationTestBase {
             call("POST", vm + "/snapshots", "{\"name\": \"a\"}", admin),
             call("POST", vm + "/disks", "{\"sizeMb\": 1024}", admin),
             call("DELETE", vm + "/nics/1", null, admin),
+            call("POST", vm + "/devices", "{\"type\": \"dongle\"}", admin),
+            call("DELETE", vm + "/devices/0", null, admin),
             call("DELETE", vm, null, admin))) {
       assertEquals(403, refused.statusCode(), refused.body());
       assertEquals(

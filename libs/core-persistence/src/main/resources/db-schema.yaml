@@ -622,6 +622,9 @@ tables:
       slot: { type: integer, nullable: false, primary_key: true }
       device_type_id: { type: uuid, nullable: false, references: device_types.id }
       address: { type: text, nullable: true }
+      source: { type: text, nullable: true }
+      state: { type: text, nullable: true }
+      device_number: { type: integer, nullable: true }
 
   placement_groups:
     columns:
@@ -668,6 +671,8 @@ tables:
       name: { type: varchar(63), nullable: false }
       description: { type: text, nullable: true }
       source: { type: text, nullable: false }
+      kind: { type: text, nullable: false }
+      more_sources: { type: text[], nullable: false }
       created_at: { type: timestamptz, nullable: false }
       updated_at: { type: timestamptz, nullable: false }
 

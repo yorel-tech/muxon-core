@@ -91,6 +91,7 @@ public final class LibvirtUsageReader {
     List<StorageUsage> pools = new ArrayList<>();
     List<String> poolNames = new ArrayList<>();
     readPools(connection, nodeKey, pools, poolNames);
+    List<LibvirtUsb> usb = LibvirtHardware.usb(connection);
     return new NodeUsage(
         true,
         cpus,
@@ -99,9 +100,9 @@ public final class LibvirtUsageReader {
         memoryKib * 1024,
         pools,
         poolNames,
-        LibvirtHardware.guests(connection),
+        LibvirtHardware.guests(connection, usb),
         LibvirtHardware.read(connection, LibvirtNodeInventorySupport.sockets(info)),
-        LibvirtHardware.devices(connection));
+        LibvirtHardware.devices(connection, usb));
   }
 
   private static Map<Integer, DomainInfo> runningDomains(Connect connection)

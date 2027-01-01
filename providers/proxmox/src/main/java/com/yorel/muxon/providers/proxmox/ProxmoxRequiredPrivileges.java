@@ -119,15 +119,26 @@ public final class ProxmoxRequiredPrivileges {
               false));
 
   /**
-   * Rights that only devices such as GPUs need, which are an Enterprise feature. The readiness
-   * check only warns about them.
+   * Rights that only USB devices and GPUs for VMs need. The readiness check only warns about them.
    */
   public static final List<CapabilityProbe> DEVICE_PROBES =
       List.of(
           new CapabilityProbe(
               "audit-devices", "Mapping.Audit", "/mapping/pci", "see PCI resource mappings", false),
           new CapabilityProbe(
-              "use-devices", "Mapping.Use", "/mapping/pci", "give VMs mapped PCI devices", false));
+              "use-devices", "Mapping.Use", "/mapping/pci", "give VMs mapped PCI devices", false),
+          new CapabilityProbe(
+              "audit-usb-devices",
+              "Mapping.Audit",
+              "/mapping/usb",
+              "see USB resource mappings",
+              false),
+          new CapabilityProbe(
+              "use-usb-devices",
+              "Mapping.Use",
+              "/mapping/usb",
+              "give VMs mapped USB devices",
+              false));
 
   /** Example least-privilege role; see the token-roles doc for {@code pveum} commands. */
   public record ExampleRole(String name, List<String> privileges) {}

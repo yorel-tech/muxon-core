@@ -110,6 +110,14 @@ public final class FakePveCluster implements AutoCloseable {
 
   private final Map<String, List<String>> pciMappings = new ConcurrentHashMap<>();
 
+  /** The entry of each USB mapping, and those whose device is not plugged in. */
+  private final Map<String, String> usbMappings = new ConcurrentHashMap<>();
+
+  private final Set<String> unplugged = ConcurrentHashMap.newKeySet();
+
+  /** The entries {@code hostpciN} and {@code usbN} of each VM. */
+  private final Map<Integer, Map<String, String>> passedThrough = new ConcurrentHashMap<>();
+
   private final Set<Integer> beingBackedUp = ConcurrentHashMap.newKeySet();
   private final Set<String> unknownRequests = ConcurrentHashMap.newKeySet();
   private final AtomicLong nextTask = new AtomicLong();
@@ -244,6 +252,24 @@ public final class FakePveCluster implements AutoCloseable {
   /** Removes a PCI resource mapping. */
   public void unmapPciDevices(String mapping) {
     pciMappings.remove(mapping);
+  }
+
+  /** Adds a USB resource mapping, whose device is plugged in. */
+  public void mapUsbDevice(String mapping, String node, String port) {
+    usbMappings.put(mapping, "id=0529:0001,node=" + node + ",path=" + port);
+  }
+
+  public void unplugUsbDevice(String mapping) {
+    unplugged.add(mapping);
+  }
+
+  public void plugUsbDevice(String mapping) {
+    unplugged.remove(mapping);
+  }
+
+  /** The devices that are passed through to a VM now, by their name in its configuration. */
+  public Map<String, String> devicesOf(String externalId) {
+    return Map.copyOf(passedThrough.getOrDefault(Integer.valueOf(externalId), Map.of()));
   }
 
   /** Moves a VM as an administrator of Proxmox can. */
@@ -422,6 +448,7 @@ public final class FakePveCluster implements AutoCloseable {
         Map<String, String> options = new HashMap<>(query);
         options.putAll(form);
         created.put(vmid, options);
+        passedThrough.put(vmid, devicesIn(options));
       }
       return previous == null
           ? ok(task)
@@ -526,6 +553,11 @@ public final class FakePveCluster implements AutoCloseable {
               pciMappings.entrySet().stream()
                   .map(entry -> Map.of("id", entry.getKey(), "map", entry.getValue()))
                   .toList());
+        case "/cluster/mapping/usb":
+          return ok(
+              usbMappings.entrySet().stream()
+                  .map(entry -> usbMapping(entry.getKey(), entry.getValue(), query))
+                  .toList());
         case "/cluster/nextid":
           return ok(String.valueOf(lowestFreeVmid()));
         case "/cluster/status":
@@ -542,6 +574,20 @@ public final class FakePveCluster implements AutoCloseable {
     }
     unknownRequests.add(method + " " + path);
     return new Answer(501, null);
+  }
+
+  /** Only says whether the device is plugged in when it is asked about a node. */
+  private Map<String, Object> usbMapping(String id, String entry, Map<String, String> query) {
+    String node = query.get("check-node");
+    boolean missing =
+        node != null && entry.contains("node=" + node + ",") && unplugged.contains(id);
+    return Map.of(
+        "id",
+        id,
+        "map",
+        List.of(entry),
+        "errors",
+        missing ? List.of(Map.of("severity", "error", "message", "not found")) : List.of());
   }
 
   /** Proxmox hands out the lowest free number and does not hold it for the caller. */
@@ -609,6 +655,10 @@ public final class FakePveCluster implements AutoCloseable {
         return new Answer(500, null);
       case "PUT /config", "POST /config":
         tunings.put(vmid, tuned(tunings.getOrDefault(vmid, Map.of()), form));
+        Map<String, String> devices =
+            passedThrough.computeIfAbsent(vmid, id -> new ConcurrentHashMap<>());
+        devices.putAll(devicesIn(form));
+        List.of(form.getOrDefault("delete", "").split(",")).forEach(devices::remove);
         if ("unused0".equals(form.get("delete"))) {
           addedDisks.remove(vmid);
         }
@@ -624,7 +674,19 @@ public final class FakePveCluster implements AutoCloseable {
                   vm.running()));
         }
         return ok(null);
+      case "GET /pending":
+        return ok(List.of());
       case "POST /status/start":
+        for (String mapping : unplugged) {
+          if (passedThrough.getOrDefault(vmid, Map.of()).containsValue("mapping=" + mapping)) {
+            return ok(
+                task(
+                    vm.node(),
+                    "qmstart",
+                    vmid,
+                    "PCI/USB mapping invalid (hardware probably changed)"));
+          }
+        }
         vms.put(vmid, vm.withPower(true));
         return ok(task(vm.node(), "qmstart", vmid));
       case "POST /status/stop", "POST /status/shutdown":
@@ -641,13 +703,17 @@ public final class FakePveCluster implements AutoCloseable {
 
   private Map<String, String> settings(Vm vm) {
     Map<String, String> settings = new HashMap<>(addedDisks.getOrDefault(vm.vmid(), Map.of()));
-    created.getOrDefault(vm.vmid(), Map.of()).entrySet().stream()
-        .filter(option -> option.getKey().startsWith("hostpci"))
-        .forEach(option -> settings.put(option.getKey(), option.getValue()));
+    settings.putAll(passedThrough.getOrDefault(vm.vmid(), Map.of()));
     settings.putAll(tunings.getOrDefault(vm.vmid(), Map.of()));
     settings.put("name", vm.name());
     settings.put("description", vm.notes());
     return settings;
+  }
+
+  private static Map<String, String> devicesIn(Map<String, String> options) {
+    Map<String, String> devices = new ConcurrentHashMap<>(options);
+    devices.keySet().removeIf(option -> !option.matches("(hostpci|usb)\\d+"));
+    return devices;
   }
 
   private static Map<String, String> tuned(Map<String, String> before, Map<String, String> form) {

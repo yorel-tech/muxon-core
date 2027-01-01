@@ -318,7 +318,7 @@ class CapacityTest {
             99 * GIB,
             1,
             null,
-            List.of(new HeldDevice("gpu", null)),
+            List.of(new HeldDevice(UUID.randomUUID(), "gpu", null)),
             B,
             Guarantee.NONE));
     fits(plain(2 * GIB));

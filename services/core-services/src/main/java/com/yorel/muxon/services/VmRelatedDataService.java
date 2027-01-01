@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmBackupSummary;
+import com.yorel.muxon.api.model.VmDevice;
 import com.yorel.muxon.api.model.VmGuarantee;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmTask;
@@ -112,11 +113,13 @@ public class VmRelatedDataService {
     Map<UUID, VmBackupSummary> backedUp = backups.summaries(vms.stream().map(Vm::getId).toList());
 
     Map<UUID, VmPlacementGroup> groups = placement.groupsOf(vms.stream().map(Vm::getId).toList());
+    Map<UUID, List<VmDevice>> devices = placement.devicesOf(vms.stream().map(Vm::getId).toList());
 
     Map<UUID, GrantShare> shares = findShares(vms);
 
     for (Vm vm : vms) {
       vm.setPlacementGroup(groups.get(vm.getId()));
+      vm.setDevices(devices.getOrDefault(vm.getId(), List.of()));
       vm.setGuarantee(guarantee(shares.get(vm.getTenantDatacenterGrantId()), vm));
       vm.setBackup(backedUp.get(vm.getId()));
       JobEntity task = tasks.get(vm.getId());

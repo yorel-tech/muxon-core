@@ -102,7 +102,7 @@ class RoleRegistryTest {
   }
 
   @Test
-  void placementGroupsAreInCoreAndTheOtherPlacementActionsAreNot() {
+  void onlyPlacementPoliciesAreNotInCore() {
     PermissionRegistry registry = PermissionRegistry.coreOnly();
     registry.register(
         "enterprise",
@@ -127,8 +127,8 @@ class RoleRegistryTest {
             "manageGroups", true,
             "viewPolicies", false,
             "managePolicies", false,
-            "viewHardware", false,
-            "manageHardware", false),
+            "viewHardware", true,
+            "manageHardware", true),
         roles.getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN)).get("placement"));
   }
 

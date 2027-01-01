@@ -21,6 +21,7 @@ import com.yorel.muxon.api.model.VmPowerState;
 import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.repository.NodeRepository;
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.GuestAgentInfo;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderCapabilities;
@@ -35,6 +36,7 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDeviceRequest;
 import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
@@ -54,6 +56,7 @@ import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -145,6 +148,7 @@ public class LibvirtVmProvider implements VmProvider {
 
             connection = multiNodeManager.getConnection(nodeId);
 
+            List<String> hostDevices = LibvirtDeviceXml.hostDevices(connection, request.devices());
             List<String> diskPaths = createDisks(connection, request);
             if (diskPaths == null) {
               return VmCreationResult.failure(
@@ -223,7 +227,7 @@ public class LibvirtVmProvider implements VmProvider {
                         ? request.nicAttachments()
                         : resolvedNic == null ? List.of() : List.of(resolvedNic),
                     request.cpuModel(),
-                    request.devices());
+                    hostDevices);
 
             logger.debug("Libvirt domain XML for VM {}: {}", request.vmId(), domainXml);
 
@@ -388,6 +392,9 @@ public class LibvirtVmProvider implements VmProvider {
 
   private static final int VIR_DOMAIN_AFFECT_LIVE = 1;
   private static final int VIR_DOMAIN_AFFECT_CONFIG = 2;
+  private static final int VIR_DOMAIN_XML_INACTIVE = 2;
+
+  private static final String KEPT_DEVICES = "keptDevices";
 
   private String createDiskFromTemplate(
       Connect connection,
@@ -1126,7 +1133,9 @@ public class LibvirtVmProvider implements VmProvider {
         "revert",
         request,
         domain -> {
+          List<String> devices = keptDevices(domain);
           domain.revertToSnapshot(domain.snapshotLookupByName(request.snapshotName()));
+          giveBack(domain, devices);
           return getVmInfoFromDomain(domain);
         });
   }
@@ -1134,6 +1143,39 @@ public class LibvirtVmProvider implements VmProvider {
   @FunctionalInterface
   private interface DomainAction {
     VmInfo apply(Domain domain) throws LibvirtException;
+  }
+
+  /**
+   * The devices that the VM has before it is reverted. The snapshot has those of its day, which
+   * another VM may have by now.
+   */
+  @SuppressWarnings("unchecked")
+  private static List<String> keptDevices(Domain domain) throws LibvirtException {
+    CommandCheckpoint checkpoint = CommandCheckpoint.current();
+    if (checkpoint.state().get(KEPT_DEVICES) instanceof List<?> kept) {
+      return (List<String>) kept;
+    }
+    List<String> devices =
+        LibvirtDeviceXml.hostDevicesIn(domain.getXMLDesc(VIR_DOMAIN_XML_INACTIVE));
+    checkpoint.put(Map.of(KEPT_DEVICES, devices));
+    return devices;
+  }
+
+  private static void giveBack(Domain domain, List<String> devices) throws LibvirtException {
+    List<String> now = LibvirtDeviceXml.hostDevicesIn(domain.getXMLDesc(VIR_DOMAIN_XML_INACTIVE));
+    for (String device : without(now, devices)) {
+      domain.detachDeviceFlags(device, deviceFlags(domain));
+    }
+    for (String device : without(devices, now)) {
+      domain.attachDeviceFlags(device, deviceFlags(domain));
+    }
+  }
+
+  private static List<String> without(List<String> devices, List<String> others) {
+    List<String> sources = others.stream().map(LibvirtDeviceXml::hostDeviceSource).toList();
+    return devices.stream()
+        .filter(device -> !sources.contains(LibvirtDeviceXml.hostDeviceSource(device)))
+        .toList();
   }
 
   private CompletableFuture<VmOperationResult> snapshotOperation(
@@ -1316,6 +1358,50 @@ public class LibvirtVmProvider implements VmProvider {
   }
 
   /** A stopped domain has no live devices to change. */
+  @Override
+  public CompletableFuture<VmOperationResult> addDevice(VmDeviceRequest request) {
+    return deviceOperation(
+        "Device add",
+        request.vmId(),
+        (connection, domain) -> {
+          // An earlier attempt may have added it.
+          if (LibvirtDeviceXml.findHostDevice(
+                  domain.getXMLDesc(VIR_DOMAIN_XML_INACTIVE),
+                  request.device(),
+                  LibvirtHardware.usb(connection))
+              .isEmpty()) {
+            domain.attachDeviceFlags(
+                LibvirtDeviceXml.hostDevices(connection, List.of(request.device())).getFirst(),
+                deviceFlags(domain));
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeDevice(VmDeviceRequest request) {
+    return deviceOperation(
+        "Device removal",
+        request.vmId(),
+        (connection, domain) -> {
+          List<LibvirtUsb> usb = LibvirtHardware.usb(connection);
+          // The running VM describes a USB device otherwise than its stored configuration.
+          if (domain.isActive() == 1) {
+            detach(domain, request.device(), usb, 0, VIR_DOMAIN_AFFECT_LIVE);
+          }
+          detach(domain, request.device(), usb, VIR_DOMAIN_XML_INACTIVE, VIR_DOMAIN_AFFECT_CONFIG);
+        });
+  }
+
+  private static void detach(
+      Domain domain, AttachedDevice device, List<LibvirtUsb> usb, int description, int flags)
+      throws LibvirtException {
+    Optional<String> element =
+        LibvirtDeviceXml.findHostDevice(domain.getXMLDesc(description), device, usb);
+    if (element.isPresent()) {
+      domain.detachDeviceFlags(element.get(), flags);
+    }
+  }
+
   private static int deviceFlags(Domain domain) throws LibvirtException {
     return domain.isActive() == 1
         ? VIR_DOMAIN_AFFECT_LIVE | VIR_DOMAIN_AFFECT_CONFIG

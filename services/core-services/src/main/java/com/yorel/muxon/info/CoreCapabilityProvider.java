@@ -64,6 +64,7 @@ public class CoreCapabilityProvider
   @Override
   public Set<String> getCapabilities() {
     Set<String> capabilities = new HashSet<>();
+    capabilities.add("compute.device_types");
     capabilities.add("compute.placement_groups");
     capabilities.add("monitoring.metrics");
     return capabilities;

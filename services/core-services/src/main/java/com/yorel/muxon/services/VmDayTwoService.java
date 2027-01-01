@@ -138,6 +138,7 @@ public class VmDayTwoService {
           requireIdle(vm);
           ObjectNode current = spec(vm.getSpec());
           requireNoDeviceChange(current);
+          placement.requireNoDeviceChange(vm.getId());
 
           Integer cpus = changed(request.getCpus(), current, "cpus");
           Integer memoryMb = changed(request.getMemorySizeMb(), current, "memorySizeMb");
@@ -304,6 +305,7 @@ public class VmDayTwoService {
                     "Wait until the VM's first-boot setup or install has finished");
               }
               requireNoDeviceChange(spec(vm.getSpec()));
+              placement.requireNoDeviceChange(vm.getId());
               if (snapshotRepository.existsByVmIdAndName(vm.getId(), name)) {
                 throw new IllegalStateException("The VM already has a snapshot named " + name);
               }
@@ -370,7 +372,14 @@ public class VmDayTwoService {
               }
               ObjectNode current = spec(vm.getSpec());
               requireNoDeviceChange(current);
+              placement.requireNoDeviceChange(vm.getId());
+              if (found.isIncludeMemory() && VmSpecs.hasDevices(current)) {
+                throw new IllegalStateException(
+                    "This snapshot includes the memory of the VM from a time without devices."
+                        + " Remove the devices of the VM first.");
+              }
               ObjectNode next = spec(found.getVmSpec());
+              VmSpecs.copyDevices(current, next);
               // A revert gives the VM the size it had, which the grant may no longer have room for.
               quotaService.checkChangeFits(
                   vm.getTenantDatacenterGrantId(), read(current), read(next));
@@ -433,7 +442,8 @@ public class VmDayTwoService {
 
   static void requireNoDeviceChange(ObjectNode spec) {
     if (VmSpecs.hasDeviceChange(spec)) {
-      throw new IllegalStateException("Wait until the disks and network cards have been changed");
+      throw new IllegalStateException(
+          "Wait until the disks, network cards and devices have been changed");
     }
   }
 

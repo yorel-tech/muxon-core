@@ -58,6 +58,8 @@ class ProxmoxBackupsTest {
       net0: virtio=BC:24:11:00:00:01,bridge=vmbr0
       net1: virtio=BC:24:11:00:00:02,bridge=vmbr1
       ostype: l26
+      hostpci0: mapping=old-gpu,pcie=1
+      usb0: mapping=old-dongle
       scsi0: local-lvm:vm-105-disk-0,size=32G
       scsi1: local-lvm:vm-105-disk-1,backup=0,size=100G
       scsi2: local-lvm:vm-105-disk-2,size=8G
@@ -358,6 +360,8 @@ class ProxmoxBackupsTest {
     assertEquals("web-old", config.get("name"));
     assertEquals("virtio,bridge=vnet7,firewall=1", config.get("net0"));
     assertFalse(config.containsKey("net1"));
+    assertFalse(config.containsKey("hostpci0"), "devices belong to the VM that had them");
+    assertFalse(config.containsKey("usb0"));
     assertEquals("none,media=cdrom", config.get("ide2"));
     assertTrue(config.get("description").toString().contains("0000-000000000001"));
     assertTrue(pve.rules.get(101).isEmpty(), "rules in the backup are for its own cards");
@@ -402,11 +406,16 @@ class ProxmoxBackupsTest {
   @Test
   void aVmThatIsReplacedKeepsNameCardsAndRules() {
     vmToReplace();
+    pve.configs.get(105).put("usb0", "mapping=dongle-b");
+    pve.configs.get(105).put("usb2", "mapping=dongle-c");
 
     SavedCheckpoint saved = new SavedCheckpoint(Map.of());
     saved.run(() -> backups.restoreOver(105, VOLUME));
 
     Map<String, Object> config = pve.configs.get(105);
+    assertEquals("mapping=dongle-b", config.get("usb0"));
+    assertEquals("mapping=dongle-c", config.get("usb2"));
+    assertFalse(config.containsKey("hostpci0"), "another VM can have the device of the backup");
     assertEquals("4096", config.get("memory"));
     assertEquals("web-now", config.get("name"));
     assertEquals("mine", config.get("description"));

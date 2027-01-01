@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.db.model.NodeEntity;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.providers.usage.DeviceUse;
 import com.yorel.muxon.providers.usage.Guest;
@@ -38,14 +39,14 @@ class GuestsOnNodesTest {
   private final GuestsOnNodes guests =
       new GuestsOnNodes(
           List.of(
-              vm("100", false, true),
-              vm("101", true, false),
-              new ManagedVm(newVm, "web", null, null, false, true)));
+              vm("100", false, new HeldDevice(null, "l40s", null)),
+              vm("101", true),
+              new ManagedVm(newVm, "web", null, null, false, List.of())));
   private final NodeEntity node = new NodeEntity("pve1");
 
-  private static ManagedVm vm(String externalId, boolean adopted, boolean hasDevices) {
+  private static ManagedVm vm(String externalId, boolean adopted, HeldDevice... devices) {
     return new ManagedVm(
-        UUID.randomUUID(), "vm" + externalId, externalId, null, adopted, hasDevices);
+        UUID.randomUUID(), "vm" + externalId, externalId, null, adopted, List.of(devices));
   }
 
   private static Guest guest(String id, String name, DeviceUse... devices) {
@@ -94,6 +95,34 @@ class GuestsOnNodesTest {
                     guest("200", "nas", new DeviceUse(null, "0000:01:00.0")))));
 
     assertEquals(List.of(GPUS.withTaken(1, List.of("0000:42:00.0"))), devices);
+  }
+
+  @Test
+  void anAdoptedVmCanHaveDevicesOfItsOwnAndOfMuxon() {
+    NodeDevices dongles = new NodeDevices("usb:0529:0001", "", List.of("1-1", "1-2", "1-3"));
+    GuestsOnNodes adopted =
+        new GuestsOnNodes(
+            List.of(
+                vm(
+                    "101",
+                    true,
+                    new HeldDevice(null, "l40s", null),
+                    new HeldDevice(null, "usb:0529:0001", "1-2"))));
+
+    List<DeviceUse> uses =
+        List.of(
+            new DeviceUse("l40s", null),
+            new DeviceUse("l40s", null),
+            new DeviceUse(null, "usb:1-1"),
+            new DeviceUse(null, "usb:1-2"));
+    NodeUsage reading =
+        NodeUsage.offline()
+            .withGuests(List.of(new Guest("101", "adopted", 4, 8192, uses)))
+            .withDevices(List.of(GPUS, dongles));
+
+    assertEquals(
+        List.of(GPUS.withTaken(1, List.of()), dongles.withTaken(1, List.of("1-1"))),
+        adopted.withUse(node, reading));
   }
 
   @Test

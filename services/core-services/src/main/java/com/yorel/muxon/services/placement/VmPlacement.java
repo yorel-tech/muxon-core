@@ -16,7 +16,9 @@
 package com.yorel.muxon.services.placement;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceKind;
 import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.DeviceState;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.auth.AuthorizationService;
@@ -25,13 +27,16 @@ import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.placement.ClusterState;
+import com.yorel.muxon.db.placement.DeviceNeed;
 import com.yorel.muxon.db.placement.GrantShare;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NodeChoice;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementRequest;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.GroupView;
 import com.yorel.muxon.db.placement.PlacementStore.NamedType;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
 import com.yorel.muxon.db.placement.Strength;
 import com.yorel.muxon.services.capacity.GuaranteeEdition;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
@@ -42,6 +47,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -62,6 +68,12 @@ import org.springframework.web.server.ResponseStatusException;
 public class VmPlacement {
 
   public static final int MAX_DEVICES = 16;
+
+  /** As many as Proxmox numbers: usb0 to usb13. */
+  public static final int MAX_USB_DEVICES = 14;
+
+  private static final String PCI_DEVICES = "GPUs and other PCI devices";
+  private static final String REMOVING = "REMOVING";
 
   /** Knows no node and no rule. */
   public static final VmPlacement NONE = new VmPlacement(null, null, null);
@@ -89,17 +101,29 @@ public class VmPlacement {
     this.guarantees = guarantees;
   }
 
+  /** Whether this edition has CPU types and PCI devices. */
+  public boolean hasEdition() {
+    return policy != null && policy.getIfAvailable() != null;
+  }
+
   /**
-   * @throws ResponseStatusException with 422 if this edition has no CPU types and devices
+   * @param what in the plural
+   * @throws ResponseStatusException with 422 if this edition has no CPU types and PCI devices
    */
-  public void requireEdition() {
-    if (policy == null || policy.getIfAvailable() == null) {
-      throw unprocessable("CPU types and devices need the Enterprise edition");
+  public void requireEdition(String what) {
+    if (!hasEdition()) {
+      throw unprocessable(what + " need the Enterprise edition");
     }
   }
 
+  /** Also asks the edition whether it allows changes now. */
+  void requirePciTypeChange() {
+    requireEdition(PCI_DEVICES);
+    policy.getObject().requirePciTypeChange();
+  }
+
   /** Who is calling, or null when Muxon acts on its own. */
-  static UserPrincipal caller() {
+  public static UserPrincipal caller() {
     Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
     return authentication != null && authentication.getPrincipal() instanceof UserPrincipal user
         ? user
@@ -176,7 +200,7 @@ public class VmPlacement {
     boolean nested = Boolean.TRUE.equals(compute.getNestedVirtualization());
     String name = compute.getCpuType();
     if (name != null && !name.isBlank()) {
-      requireEdition();
+      requireEdition("CPU types");
       if (nested) {
         throw new IllegalArgumentException(
             "A VM with nested virtualization has the CPU of its server, so it cannot have a CPU"
@@ -209,25 +233,42 @@ public class VmPlacement {
       spec.setDevices(null);
       return;
     }
-    requireEdition();
-    if (wanted.values().stream().mapToInt(Integer::intValue).sum() > MAX_DEVICES) {
+    Map<String, DeviceNeed> offered = offeredDevices(datacenterId);
+    int all = 0;
+    int usb = 0;
+    for (Map.Entry<String, Integer> entry : wanted.entrySet()) {
+      DeviceNeed type = offer(offered, entry.getKey());
+      all += entry.getValue();
+      usb += type.isUsb() ? entry.getValue() : 0;
+    }
+    requireCount(all, usb);
+    // One entry for each type, as the limits and the other readers of the spec expect.
+    spec.setDevices(toRequests(wanted));
+  }
+
+  private Map<String, DeviceNeed> offeredDevices(UUID datacenterId) {
+    return store == null ? Map.of() : store.offeredDevices(datacenterId);
+  }
+
+  private DeviceNeed offer(Map<String, DeviceNeed> offered, String name) {
+    DeviceNeed type = offered.get(name);
+    if (type == null) {
+      throw unprocessable("The datacenter does not offer devices of the type \"" + name + "\"");
+    }
+    if (!type.isUsb()) {
+      requireEdition(PCI_DEVICES);
+    }
+    return type;
+  }
+
+  private static void requireCount(int all, int usb) {
+    if (all > MAX_DEVICES) {
       throw new IllegalArgumentException("A VM can have at most " + MAX_DEVICES + " devices");
     }
-    Map<String, UUID> offered = store.deviceTypes(datacenterId);
-    wanted
-        .keySet()
-        .forEach(
-            name -> {
-              if (!offered.containsKey(name)) {
-                throw unprocessable(
-                    "The datacenter does not offer devices of the type \"" + name + "\"");
-              }
-            });
-    // One entry for each type, as the limits and the other readers of the spec expect.
-    spec.setDevices(
-        wanted.entrySet().stream()
-            .map(entry -> new DeviceRequest().type(entry.getKey()).count(entry.getValue()))
-            .toList());
+    if (usb > MAX_USB_DEVICES) {
+      throw new IllegalArgumentException(
+          "A VM can have at most " + MAX_USB_DEVICES + " USB devices");
+    }
   }
 
   /** How many devices of each type a spec asks for. */
@@ -248,8 +289,8 @@ public class VmPlacement {
     if (wanted.isEmpty() || store == null) {
       return;
     }
-    Map<String, UUID> offered = store.deviceTypes(datacenterId);
-    List<UUID> slots = new ArrayList<>();
+    Map<String, DeviceNeed> offered = store.offeredDevices(datacenterId);
+    List<DeviceNeed> slots = new ArrayList<>();
     wanted.forEach((name, count) -> slots.addAll(Collections.nCopies(count, offered.get(name))));
     store.addDevices(vmId, slots);
   }
@@ -309,6 +350,131 @@ public class VmPlacement {
                     vm.getNodeId(),
                     PlacementStore.withSpec(stored, share, before),
                     PlacementStore.withSpec(stored, share, after)));
+  }
+
+  // Devices of a VM that is there already
+
+  /**
+   * Checks that a VM can have one more device of a type, as far as this is known without its
+   * server.
+   *
+   * @param running whether the VM runs
+   */
+  public DeviceNeed requireDevice(UUID datacenterId, UUID vmId, String typeName, boolean running) {
+    DeviceNeed type = offer(offeredDevices(datacenterId), typeName);
+    if (running && !type.isUsb()) {
+      throw new IllegalStateException(
+          "Stop the VM before you add a device of the type \"" + typeName + "\"");
+    }
+    List<VmDevice> devices = store.vmDevices(List.of(vmId));
+    int usb = (int) devices.stream().filter(VmDevice::usb).count();
+    requireCount(devices.size() + 1, usb + (type.isUsb() ? 1 : 0));
+    return type;
+  }
+
+  /**
+   * Picks a free device on the server of a VM. The caller must hold the lock of the grant and call
+   * {@link #reserve} in the same transaction, so that no other VM gets the device.
+   *
+   * @throws com.yorel.muxon.db.placement.NoNodeFitsException if the server cannot give it one
+   */
+  public HeldDevice pickDevice(VmEntity vm, DeviceNeed type) {
+    UUID grantId = vm.getTenantDatacenterGrantId();
+    List<UUID> nodes = store.nodesOf(grantId);
+    if (!nodes.contains(vm.getNodeId())) {
+      throw new IllegalStateException(
+          "Muxon does not know yet on which server the VM is. Try again in a minute.");
+    }
+    store.lockCapacityOfGrant(grantId);
+    return NodeChoice.checkAdded(
+        store.load(grantId, nodes, List.of()),
+        vm.getNodeId(),
+        store.requests(List.of(vm.getId())).getFirst(),
+        type);
+  }
+
+  /**
+   * Gives the device to the VM, before the hypervisor has added it.
+   *
+   * @return its slot
+   */
+  public int reserve(UUID vmId, HeldDevice device) {
+    List<Integer> taken = devicesOf(vmId).stream().map(VmDevice::slot).toList();
+    int slot = 0;
+    while (taken.contains(slot)) {
+      slot++;
+    }
+    store.addDevice(vmId, slot, device);
+    return slot;
+  }
+
+  /** In the order of their slots. */
+  public List<VmDevice> devicesOf(UUID vmId) {
+    return store == null ? List.of() : store.vmDevices(List.of(vmId));
+  }
+
+  public void removing(UUID vmId, int slot) {
+    store.setDeviceState(vmId, slot, REMOVING);
+  }
+
+  /**
+   * Ends a change of a device: it stays with the VM, or is free for others.
+   *
+   * @param number which number it got on the hypervisor; null when nothing was added
+   */
+  public void finish(UUID vmId, int slot, boolean keep, Integer number) {
+    if (!keep) {
+      store.deleteDevice(vmId, slot);
+      return;
+    }
+    store.setDeviceState(vmId, slot, null);
+    if (number != null) {
+      store.setDeviceNumber(vmId, slot, number);
+    }
+  }
+
+  /** The devices of a VM as its spec has them, or null. */
+  public List<DeviceRequest> specDevices(UUID vmId) {
+    Map<String, Integer> counts = new LinkedHashMap<>();
+    devicesOf(vmId).forEach(device -> counts.merge(device.typeName(), 1, Integer::sum));
+    return counts.isEmpty() ? null : toRequests(counts);
+  }
+
+  public static List<DeviceRequest> toRequests(Map<String, Integer> counts) {
+    return counts.entrySet().stream()
+        .map(entry -> new DeviceRequest().type(entry.getKey()).count(entry.getValue()))
+        .toList();
+  }
+
+  /**
+   * @throws IllegalStateException if a device of the VM is being added or removed
+   */
+  public void requireNoDeviceChange(UUID vmId) {
+    if (devicesOf(vmId).stream().anyMatch(device -> device.state() != null)) {
+      throw new IllegalStateException("Wait until the devices of the VM have been changed");
+    }
+  }
+
+  /** The devices of VMs as their tenant sees them. A VM without one is not in the map. */
+  public Map<UUID, List<com.yorel.muxon.api.model.VmDevice>> devicesOf(Collection<UUID> vmIds) {
+    Map<UUID, List<com.yorel.muxon.api.model.VmDevice>> byVm = new HashMap<>();
+    if (store != null) {
+      for (VmDevice device : store.vmDevices(vmIds)) {
+        byVm.computeIfAbsent(device.vmId(), id -> new ArrayList<>()).add(toApi(device));
+      }
+    }
+    return byVm;
+  }
+
+  private static com.yorel.muxon.api.model.VmDevice toApi(VmDevice device) {
+    return new com.yorel.muxon.api.model.VmDevice()
+        .slot(device.slot())
+        .type(device.typeName())
+        .kind(device.usb() ? DeviceKind.USB : DeviceKind.PCI)
+        .state(
+            device.state() == null
+                ? null
+                : DeviceState.fromValue(device.state().toLowerCase(Locale.ROOT)));
   }
 
   /** Creates a group that belongs to a stack. */

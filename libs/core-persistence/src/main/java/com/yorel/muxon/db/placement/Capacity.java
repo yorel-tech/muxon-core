@@ -81,8 +81,7 @@ public final class Capacity {
     for (PlacedVm vm : cluster.vms()) {
       Load load = byNode.get(vm.nodeId());
       if (load != null) {
-        load.add(
-            size(vm.grantId(), vm.memoryMb(), vm.cpus(), vm.guarantee(), !vm.devices().isEmpty()));
+        load.add(size(vm.grantId(), vm.memoryMb(), vm.cpus(), vm.guarantee(), vm.locksMemory()));
         if (vm.grantId() != null) {
           byGrant.merge(vm.grantId(), vm.guarantee(), Guarantee::plus);
         }
@@ -91,21 +90,21 @@ public final class Capacity {
   }
 
   private static Size size(
-      UUID grantId, long memoryMb, int cpus, Guarantee guarantee, boolean hasDevices) {
+      UUID grantId, long memoryMb, int cpus, Guarantee guarantee, boolean locksMemory) {
     return new Size(
-        grantId, memoryMb, cpus, guarantee, leastMemoryMb(memoryMb, guarantee, hasDevices));
+        grantId, memoryMb, cpus, guarantee, leastMemoryMb(memoryMb, guarantee, locksMemory));
   }
 
   /** The memory that a VM keeps when the hypervisor takes back what it can. */
-  public static long leastMemoryMb(long memoryMb, Guarantee guarantee, boolean hasDevices) {
-    // The memory of a VM with a device is taken as a whole when it starts.
-    return hasDevices ? memoryMb : Math.max(guarantee.memoryMb(), (memoryMb + 1) / 2);
+  public static long leastMemoryMb(long memoryMb, Guarantee guarantee, boolean locksMemory) {
+    // The memory of a VM with a PCI device is taken as a whole when it starts.
+    return locksMemory ? memoryMb : Math.max(guarantee.memoryMb(), (memoryMb + 1) / 2);
   }
 
   private static Size size(PlacementRequest vm) {
     return vm == null
         ? Size.NONE
-        : size(vm.grantId(), vm.memoryMb(), vm.cpus(), vm.guarantee(), !vm.devices().isEmpty());
+        : size(vm.grantId(), vm.memoryMb(), vm.cpus(), vm.guarantee(), vm.locksMemory());
   }
 
   // Checks

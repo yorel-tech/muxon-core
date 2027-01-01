@@ -241,4 +241,17 @@ class VmEntityEventHandlerDayTwoTest {
         .payload(payload)
         .build();
   }
+
+  @Test
+  void aRevertDoesNotBringDevicesBackOrTakeThemAway() {
+    snapshot.setVmSpec("{\"devices\":[{\"type\":\"gpu\",\"count\":1}]}");
+    handler.onSnapshotReverted(snapshotEvent(Map.of("power_state", "OFF")));
+    assertEquals(0, objectMapper.readTree(vm.getSpec()).path("devices").size());
+
+    vm.setSpec("{\"devices\":[{\"type\":\"dongle\",\"count\":1}]}");
+    handler.onSnapshotReverted(snapshotEvent(Map.of("power_state", "OFF")));
+    assertEquals(
+        "dongle",
+        objectMapper.readTree(vm.getSpec()).path("devices").path(0).path("type").asString());
+  }
 }

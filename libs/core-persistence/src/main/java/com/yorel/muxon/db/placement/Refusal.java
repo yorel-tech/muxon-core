@@ -26,8 +26,13 @@ import java.util.stream.Collectors;
  * Why no node can take a VM.
  *
  * @param byNode the rules that each node breaks, by its name. A tenant must not see this.
+ * @param addedDevice whether the VM is there already and asks for one more device of its node
  */
-public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
+public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean addedDevice) {
+
+  public Refusal(String vmName, Map<String, List<Broken>> byNode) {
+    this(vmName, byNode, false);
+  }
 
   /** Every text for tenants starts like this. */
   public static final String PREFIX = "No server can run the VM ";
@@ -78,6 +83,16 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
         case GUARANTEE -> "the datacenter has no room to guarantee this much to a VM";
         case CAPACITY -> "the datacenter has no room for a VM of this size";
         case NOT_READY -> "no server is ready";
+      };
+    }
+
+    private String ofItsServer() {
+      return switch (rule) {
+        case DEVICE_TYPE -> "it has no free device of the type \"" + name + "\"";
+        case POLICY -> "a policy of the platform does not allow it there";
+        case MEMORY, GUARANTEE, CAPACITY ->
+            "it has no room for all the memory of the VM, which this device needs";
+        default -> sentence();
       };
     }
 
@@ -170,6 +185,13 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
   /** Names no node, policy or storage. */
   public String textForTenant() {
     List<Broken> rules = rules();
+    if (addedDevice) {
+      return "The server of the VM \""
+          + vmName
+          + "\" cannot give it this device: "
+          + rules.stream().map(Broken::ofItsServer).collect(Collectors.joining(", and "))
+          + ". Ask an administrator to move the VM to another server.";
+    }
     String reason =
         rules.isEmpty()
             ? "no server is ready"

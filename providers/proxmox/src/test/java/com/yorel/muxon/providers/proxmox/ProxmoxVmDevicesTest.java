@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.providers.AttachedDevice;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -140,6 +141,90 @@ class ProxmoxVmDevicesTest {
 
     assertEquals(1, pve.countRequests("DELETE", RULES + "/1"));
     assertEquals(0, pve.countRequests("DELETE", RULES + "/0"));
+  }
+
+  private static final AttachedDevice DONGLE =
+      new AttachedDevice("dongle", "usb:dongle-a", null, null);
+  private static final AttachedDevice GPU = new AttachedDevice("gpu", "l40s", null, null);
+
+  private String add(String config, AttachedDevice device, int number) {
+    pve.enqueueGet(VM + "/config", config);
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    assertEquals(number, devices.addDevice("pve", 101, device));
+    return pve.lastRequest("PUT", VM + "/config").body();
+  }
+
+  @Test
+  void aDeviceGetsTheLowestFreeNumber() {
+    assertEquals(
+        "usb1=mapping%3Ddongle-a", add("{\"usb0\":\"spice\",\"usb2\":\"mapping=x\"}", DONGLE, 1));
+  }
+
+  @Test
+  void onlyAVmWithAModernMachineGetsPciExpress() {
+    assertEquals("hostpci0=mapping%3Dl40s", add("{}", GPU, 0));
+    assertEquals(
+        "hostpci0=mapping%3Dl40s%2Cpcie%3D1", add("{\"machine\":\"pc-q35-10.1\"}", GPU, 0));
+  }
+
+  @Test
+  void aVmCanBeFull() {
+    String full =
+        java.util.stream.IntStream.range(0, 14)
+            .mapToObj(i -> "\"usb" + i + "\":\"mapping=m" + i + "\"")
+            .collect(java.util.stream.Collectors.joining(",", "{", "}"));
+    pve.enqueueGet(VM + "/config", full);
+
+    assertThrows(IllegalStateException.class, () -> devices.addDevice("pve", 101, DONGLE));
+    assertEquals(0, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void aUsbDeviceThatTheRunningVmCannotTakeIsTakenBack() {
+    pve.enqueueGet(VM + "/config", "{}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[{\"key\":\"usb0\",\"pending\":\"mapping=dongle-a\"}]");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    assertThrows(IllegalStateException.class, () -> devices.addDevice("pve", 101, DONGLE));
+    assertEquals("revert=usb0", pve.lastRequest("PUT", VM + "/config").body());
+  }
+
+  @Test
+  void aRepeatedAddOfADeviceKeepsItsNumber() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    saved.run(() -> add("{}", DONGLE, 0));
+    pve.enqueueGet(VM + "/config", "{\"usb0\":\"mapping=dongle-a\"}");
+    pve.enqueueGet(VM + "/pending", "[]");
+
+    saved.run(() -> assertEquals(0, devices.addDevice("pve", 101, DONGLE)));
+
+    assertEquals(1, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void onlyTheRightDeviceIsRemoved() {
+    String config =
+        "{\"hostpci0\":\"mapping=l40s\",\"hostpci1\":\"mapping=l40s,pcie=1\","
+            + "\"usb3\":\"mapping=dongle-a\"}";
+    pve.enqueueGet(VM + "/config", config);
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    devices.removeDevice("pve", 101, new AttachedDevice("gpu", "l40s", null, 1));
+    assertEquals("delete=hostpci1", pve.lastRequest("PUT", VM + "/config").body());
+
+    // Somebody moved it in Proxmox. A USB mapping is there only once.
+    pve.enqueueGet(VM + "/config", config);
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    pve.enqueueGet(VM + "/pending", "[]");
+    devices.removeDevice("pve", 101, new AttachedDevice("dongle", "usb:dongle-a", null, 0));
+    assertEquals("delete=usb3", pve.lastRequest("PUT", VM + "/config").body());
+
+    // It is gone, and its number belongs to another device.
+    pve.enqueueGet(VM + "/config", config);
+    devices.removeDevice("pve", 101, new AttachedDevice("nic", "x710", null, 0));
+    assertEquals(2, pve.countRequests("PUT", VM + "/config"));
   }
 
   @Test

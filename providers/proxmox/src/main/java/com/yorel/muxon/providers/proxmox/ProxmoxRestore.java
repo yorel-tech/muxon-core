@@ -102,9 +102,14 @@ final class ProxmoxRestore {
         nics.put(i, request.nics().get(i));
       }
       String notes = ProxmoxVmBuild.ownerNote(request.vmId());
+      // The devices in the backup belong to the VM it is of, and a new one must ask for its own.
       configure(
-          node, vmid, ProxmoxVmProvider.proxmoxName(request.name(), request.vmId()), notes, nics);
-      removeDevices(node, vmid);
+          node,
+          vmid,
+          ProxmoxVmProvider.proxmoxName(request.name(), request.vmId()),
+          notes,
+          nics,
+          Map.of());
       // The rules in the backup are for the network cards that it had.
       deleteRules(node, vmid);
       return new RestoredVm(vmid, node);
@@ -220,6 +225,7 @@ final class ProxmoxRestore {
         kept.put(key, value);
       }
     }
+    kept.putAll(ProxmoxPassthrough.in(config));
     List<Map<String, String>> rules =
         new ProxmoxFirewallAdmin(client)
             .listVmRules(node, vmid).stream()
@@ -258,7 +264,13 @@ final class ProxmoxRestore {
                 Collectors.toMap(
                     entry -> Integer.valueOf(entry.getKey().substring("net".length())),
                     Map.Entry::getValue));
-    configure(node, vmid, config.get("name"), config.get("description"), nics);
+    configure(
+        node,
+        vmid,
+        config.get("name"),
+        config.get("description"),
+        nics,
+        ProxmoxPassthrough.in(config));
     deleteRules(node, vmid);
     // Proxmox puts a new rule before the others.
     for (int i = rules.size() - 1; i >= 0; i--) {
@@ -311,9 +323,14 @@ final class ProxmoxRestore {
 
   // Both
 
-  /** Sets name, notes and network cards, and empties the CD drives. */
+  /** Sets name, notes, network cards and devices, and empties the CD drives. */
   private void configure(
-      String node, int vmid, String name, String notes, Map<Integer, String> nics) {
+      String node,
+      int vmid,
+      String name,
+      String notes,
+      Map<Integer, String> nics,
+      Map<String, String> devices) {
     JsonNode config = client.get(vmPath(node, vmid) + "/config");
     Map<String, String> changes = new LinkedHashMap<>();
     List<String> remove = new ArrayList<>();
@@ -330,6 +347,7 @@ final class ProxmoxRestore {
       }
     }
     nics.forEach((slot, device) -> changes.put("net" + slot, device));
+    ProxmoxPassthrough.restore(config, devices, changes, remove);
     if (name != null) {
       changes.put("name", name);
     }
@@ -342,17 +360,6 @@ final class ProxmoxRestore {
       changes.put("delete", String.join(",", remove));
     }
     client.putForm(vmPath(node, vmid) + "/config", changes);
-  }
-
-  /** The devices of the VM in the backup belong to that VM, and a new one must ask for its own. */
-  private void removeDevices(String node, int vmid) {
-    List<String> devices =
-        client.get(vmPath(node, vmid) + "/config").propertyNames().stream()
-            .filter(key -> key.matches("hostpci\\d+"))
-            .toList();
-    if (!devices.isEmpty()) {
-      client.putForm(vmPath(node, vmid) + "/config", Map.of("delete", String.join(",", devices)));
-    }
   }
 
   private void deleteRules(String node, int vmid) {
