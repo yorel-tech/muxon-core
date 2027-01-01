@@ -34,12 +34,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** The groups that a tenant keeps on different servers, or on one. */
 @Service
+@ConditionalOnMissingClass("com.yorel.muxon.ent.controllers.PlacementGroupsController")
 public class PlacementGroupService {
 
   private final PlacementStore placements;

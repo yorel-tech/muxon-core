@@ -23,12 +23,19 @@ import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.services.placement.PlacementGroupService;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingClass;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
-/** The placement groups of a tenant's VMs. */
+/**
+ * The placement groups of a tenant's VMs.
+ *
+ * <p>An older Enterprise build has this controller and its service itself. The conditions on both
+ * can go when no such build is left.
+ */
 @RestController
+@ConditionalOnMissingClass("com.yorel.muxon.ent.controllers.PlacementGroupsController")
 public class PlacementGroupsController implements PlacementGroupsApi {
 
   private final PlacementGroupService service;

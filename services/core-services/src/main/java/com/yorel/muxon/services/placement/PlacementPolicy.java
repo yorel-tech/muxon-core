@@ -15,8 +15,19 @@
  */
 package com.yorel.muxon.services.placement;
 
+import java.util.UUID;
+
 /**
  * Lets VMs, compute profiles and blueprints name a CPU type or devices. Only the Enterprise edition
  * has one, and also the endpoints that create these. Core follows the rules when it chooses a node.
  */
-public interface PlacementPolicy {}
+public interface PlacementPolicy {
+
+  /**
+   * Not called by Core, which checks the permission itself.
+   *
+   * @deprecated for Enterprise builds that still have placement groups of their own
+   */
+  @Deprecated(forRemoval = true)
+  default void requireGroupAccess(UUID tenantId) {}
+}
