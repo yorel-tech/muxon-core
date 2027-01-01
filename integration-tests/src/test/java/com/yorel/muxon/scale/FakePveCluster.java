@@ -36,8 +36,10 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -114,6 +116,9 @@ public final class FakePveCluster implements AutoCloseable {
   private volatile Consumer<String> beforeRequest = request -> {};
   private volatile Consumer<String> afterRequest = request -> {};
   private final HttpsServer server;
+  private final String clusterName = "cluster-" + UUID.randomUUID();
+  private final SSLContext tls;
+  private final List<HttpsServer> listeners = new CopyOnWriteArrayList<>();
   private final String fingerprint;
   private final Set<String> deletedVolumes = ConcurrentHashMap.newKeySet();
   private volatile boolean agentsAnswer;
@@ -131,16 +136,36 @@ public final class FakePveCluster implements AutoCloseable {
       KeyManagerFactory managers =
           KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
       managers.init(keys, STORE_PASSWORD);
-      SSLContext tls = SSLContext.getInstance("TLS");
+      tls = SSLContext.getInstance("TLS");
       tls.init(managers.getKeyManagers(), null, null);
-      server = HttpsServer.create(new InetSocketAddress("0.0.0.0", 0), 0);
-      server.setHttpsConfigurator(new HttpsConfigurator(tls));
     } catch (IOException | GeneralSecurityException e) {
       throw new IllegalStateException("Unable to start the fake Proxmox cluster", e);
     }
-    server.createContext("/api2/json", this::handle);
-    server.setExecutor(executor);
-    server.start();
+    server = listen();
+  }
+
+  private HttpsServer listen() {
+    try {
+      HttpsServer listener = HttpsServer.create(new InetSocketAddress("0.0.0.0", 0), 0);
+      listener.setHttpsConfigurator(new HttpsConfigurator(tls));
+      listener.createContext("/api2/json", this::handle);
+      listener.setExecutor(executor);
+      listener.start();
+      listeners.add(listener);
+      return listener;
+    } catch (IOException e) {
+      throw new IllegalStateException("Unable to listen for the fake Proxmox cluster", e);
+    }
+  }
+
+  /** Opens another address of this cluster, as each node has one, and returns its port. */
+  public int openAnotherAddress() {
+    return listen().getAddress().getPort();
+  }
+
+  /** Nothing answers at the first address any more. Its open requests are cut off. */
+  public void closeFirstAddress() {
+    server.stop(0);
   }
 
   public int port() {
@@ -274,7 +299,7 @@ public final class FakePveCluster implements AutoCloseable {
 
   @Override
   public void close() {
-    server.stop(0);
+    listeners.forEach(listener -> listener.stop(0));
     executor.shutdownNow();
   }
 
@@ -420,6 +445,25 @@ public final class FakePveCluster implements AutoCloseable {
     if (method.equals("DELETE") && path.matches("/nodes/[^/]+/storage/[^/]+/content/.+")) {
       deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
       return ok(null);
+    }
+    if (method.equals("GET") && path.equals("/cluster/status")) {
+      List<Map<String, Object>> rows = new ArrayList<>();
+      rows.add(Map.of("type", "cluster", "name", clusterName));
+      for (int i = 0; i < NODES.size(); i++) {
+        rows.add(
+            Map.of(
+                "type",
+                "node",
+                "name",
+                NODES.get(i),
+                "ip",
+                "10.0.0." + (i + 1),
+                "online",
+                1,
+                "local",
+                i == 0 ? 1 : 0));
+      }
+      return ok(rows);
     }
     if (method.equals("GET")) {
       if (path.matches("/nodes/[^/]+/tasks/[^/]+/status")) {

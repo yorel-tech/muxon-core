@@ -116,7 +116,9 @@ public class NetworkTaskExecutor {
                 provider.getId(),
                 () ->
                     new ProxmoxNetworkProvider(
-                        provider.getEndpoint(), provider.getCredentials(), exclusiveWork)),
+                        provider.getEndpoint(),
+                        provider.getConnectionCredentials(),
+                        exclusiveWork)),
         vlanReservations);
   }
 

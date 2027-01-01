@@ -80,7 +80,7 @@ public class ProxmoxFabricReadinessService {
         fabricNetworkId,
         provider.getId());
     ProxmoxNetworkProvider network =
-        new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getCredentials());
+        new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getConnectionCredentials());
     FabricValidationRequest request =
         new FabricValidationRequest(
             provider.getId(),

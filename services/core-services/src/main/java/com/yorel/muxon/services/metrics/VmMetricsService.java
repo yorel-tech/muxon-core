@@ -90,7 +90,8 @@ public class VmMetricsService {
   }
 
   List<VmUsageSample> readProxmox(ProviderEntity provider, int vmid, String range) {
-    return ProxmoxVmMetricsReader.connect(provider.getEndpoint(), provider.getCredentials())
+    return ProxmoxVmMetricsReader.connect(
+            provider.getEndpoint(), provider.getConnectionCredentials())
         .read(vmid, range);
   }
 

@@ -370,7 +370,7 @@ public class ProxmoxVmProvider implements VmProvider {
             }
             ProxmoxVmPowerControl power =
                 ProxmoxVmPowerControl.connect(
-                    provider.get().getEndpoint(), provider.get().getCredentials());
+                    provider.get().getEndpoint(), provider.get().getConnectionCredentials());
             VmInfo vmInfo = action.apply(power, Integer.parseInt(externalId.trim()));
             logger.info(
                 "VM {} {} finished on Proxmox provider {}", request.vmId(), operation, providerId);
@@ -480,7 +480,7 @@ public class ProxmoxVmProvider implements VmProvider {
         providerRepository
             .findById(providerId)
             .orElseThrow(() -> new IllegalStateException("Provider not found"));
-    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getCredentials());
+    return ProxmoxVmDayTwo.connect(provider.getEndpoint(), provider.getConnectionCredentials());
   }
 
   private static int vmid(String externalId) {
@@ -1214,7 +1214,11 @@ public class ProxmoxVmProvider implements VmProvider {
               throw new IllegalStateException("Proxmox VNC proxy returned no vncticket");
             }
             int vncPort = proxy.getPort();
-            String endpoint = provider.getEndpoint();
+            // The node that issued the ticket, or another one that works by now.
+            String endpoint =
+                ProxmoxAddresses.of(provider.getEndpoint(), ctx.getCredentials())
+                    .current()
+                    .endpoint();
             String apiHost = resolveConsoleHost(provider, nodeName);
             String wsUrl =
                 ProxmoxStorageUploader.buildQemuVncWebSocketUrl(

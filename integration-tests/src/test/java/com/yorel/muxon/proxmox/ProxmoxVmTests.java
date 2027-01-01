@@ -258,7 +258,9 @@ public class ProxmoxVmTests extends BaseIntegrationTest {
     String node = proxmox.nodeOf(vmid);
     JsonNode before = proxmox.config(node, vmid);
     String unmanaged = "items.findAll { it.externalId == '" + vmid + "' }.name";
-    assertEquals(List.of(name), adoption("unmanaged-vms").getList(unmanaged));
+    // Proxmox gives the ID of a deleted VM away again, and lists the old name for some seconds.
+    waitFor(
+        "new VM listed", () -> List.of(name).equals(adoption("unmanaged-vms").getList(unmanaged)));
 
     String released = adopt(vmid);
     assertEquals(List.of(), adoption("unmanaged-vms").getList(unmanaged));
