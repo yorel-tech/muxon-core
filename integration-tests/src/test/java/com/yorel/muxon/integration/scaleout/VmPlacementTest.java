@@ -23,7 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.CoreServicesApplication;
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DatacenterSettings;
 import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.DiskSpec;
+import com.yorel.muxon.api.model.StorageSpec;
+import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.VmEntity;
@@ -38,6 +42,8 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.scale.FakePveCluster;
+import com.yorel.muxon.services.DatacentersService;
+import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.spi.work.ExclusiveWork;
 import com.yorel.muxon.worker.usage.ProviderUsageRefresher;
@@ -58,6 +64,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** Placement rules on PostgreSQL, from the check of the API to a simulated Proxmox cluster. */
 @SpringBootTest(
@@ -329,6 +336,50 @@ class VmPlacementTest extends StorageIntegrationTestBase {
     assertTrue(
         store.settledVms(datacenter.datacenterId).stream()
             .noneMatch(vm -> policy.isViolatedBy(vm.traits(), vm.nodeId(), List.of(policy))));
+  }
+
+  @Test
+  void theDefaultStorageClassDecidesWhereProxmoxPutsTheDisk() {
+    String storageClass = "shared-" + UUID.randomUUID();
+    db.update(
+        "INSERT INTO storage_classes (name, type, tier, features, capabilities, constraints)"
+            + " VALUES (?, 'block', 'standard', '{}', '{}', '{}')",
+        storageClass);
+    db.update(
+        "INSERT INTO storage_overrides (storage_class_name, provider_type, provider_storage_names)"
+            + " VALUES (?, 'proxmox', '{local}')",
+        storageClass);
+    UUID before = newVm("before");
+    core.getBean(DatacentersService.class)
+        .updateDatacenterSettings(
+            datacenter.datacenterId, new DatacenterSettings().defaultStorageClass(storageClass));
+    UUID after = newVm("after");
+    create(before);
+    create(after);
+    awaitStatus(List.of(before, after), "ACTIVE");
+
+    assertTrue(proxmox.createdWith("before").get("scsi0").startsWith("local-lvm:"));
+    assertTrue(proxmox.createdWith("after").get("scsi0").startsWith("local:"));
+  }
+
+  /** As the API saves it, without an orchestrator to call. */
+  private UUID newVm(String name) {
+    VmCreateRequest request =
+        new VmCreateRequest()
+            .name(name)
+            .tenantDatacenterGrantId(datacenter.grantId)
+            .spec(
+                new VmSpec()
+                    .compute(new ComputeSpec().cpus(1).memorySizeMb(512))
+                    .storage(new StorageSpec().addDisksItem(new DiskSpec().sizeMb(1024))));
+    return new TransactionTemplate(core.getBean(PlatformTransactionManager.class))
+        .execute(
+            status ->
+                core.getBean(VmsService.class)
+                    .saveVms(datacenter.tenantId, datacenter.grantId, List.of(request))
+                    .getFirst()
+                    .entity()
+                    .getId());
   }
 
   @Test

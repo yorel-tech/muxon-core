@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -60,6 +61,7 @@ import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.placement.VmPlacement;
+import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -94,6 +96,7 @@ class VmsServiceCreateQuotaTest {
   private final TenantQuotaService quota = mock(TenantQuotaService.class);
   private final StorageClassValidationService storageClasses =
       mock(StorageClassValidationService.class);
+  private final DefaultStorageClassService defaults = mock(DefaultStorageClassService.class);
   private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
   private final VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub workflow =
       mock(VMWorkflowServiceGrpc.VMWorkflowServiceBlockingStub.class);
@@ -124,6 +127,7 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "vmRepository", vms);
     ReflectionTestUtils.setField(service, "tenantQuotaService", quota);
     ReflectionTestUtils.setField(service, "storageClassValidationService", storageClasses);
+    service.defaultStorageClasses = defaults;
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());
@@ -166,6 +170,30 @@ class VmsServiceCreateQuotaTest {
     order.verify(vms).save(any());
     order.verify(transactions).commit(any());
     order.verify(workflow).createVM(any());
+  }
+
+  @Test
+  void theLimitsAndTheWorkerSeeTheDefaultStorageClass() {
+    when(workflow.createVM(any())).thenReturn(job);
+    doAnswer(
+            call -> {
+              call.getArgument(1, VmSpec.class)
+                  .setStorage(new StorageSpec().vmStorageClass("standard"));
+              return null;
+            })
+        .when(defaults)
+        .fillIn(eq(grant), any());
+    when(storageClasses.getEffectiveStorageClasses(tenantId, datacenterId))
+        .thenReturn(List.of("standard"));
+
+    service.createVm(tenantId, request);
+
+    ArgumentCaptor<VmEntity> saved = ArgumentCaptor.forClass(VmEntity.class);
+    verify(vms).save(saved.capture());
+    assertTrue(saved.getValue().getSpec().contains("\"vmStorageClass\":\"standard\""));
+    InOrder order = inOrder(defaults, quota);
+    order.verify(defaults).fillIn(eq(grant), any());
+    order.verify(quota).checkVmFits(eq(grantId), any());
   }
 
   @Test

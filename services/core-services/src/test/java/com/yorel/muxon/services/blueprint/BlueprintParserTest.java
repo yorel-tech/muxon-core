@@ -238,8 +238,16 @@ class BlueprintParserTest {
             "db", new BlueprintDefinition.PlacementGroup(GroupRule.Kind.APART, true),
             "near", new BlueprintDefinition.PlacementGroup(GroupRule.Kind.TOGETHER, false)),
         blueprint.placementGroups());
-    assertTrue(blueprint.hasPlacementRules());
-    assertFalse(BlueprintParser.parse(WEB_AND_DB).hasPlacementRules());
+    assertTrue(blueprint.needsEnterprise());
+    assertFalse(BlueprintParser.parse(WEB_AND_DB).needsEnterprise());
+    assertFalse(
+        BlueprintParser.parse(
+                """
+                formatVersion: 1
+                placementGroups: {db: {rule: apart}}
+                resources: {db: {type: vm, count: 3, template: t, placementGroup: db}}
+                """)
+            .needsEnterprise());
   }
 
   @Test

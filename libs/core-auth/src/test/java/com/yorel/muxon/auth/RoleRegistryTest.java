@@ -102,14 +102,11 @@ class RoleRegistryTest {
   }
 
   @Test
-  void workloadRolesHaveTheirPlacementActionsOnlyWhereTheyExist() {
+  void placementGroupsAreInCoreAndTheOtherPlacementActionsAreNot() {
     PermissionRegistry registry = PermissionRegistry.coreOnly();
     registry.register(
         "enterprise",
-        List.of(
-            new PermissionDefinition("placement_group:read", "", Permission.Scope.TENANT),
-            new PermissionDefinition("placement_group:manage", "", Permission.Scope.TENANT),
-            new PermissionDefinition("placement_policy:read", "", Permission.Scope.SYSTEM)));
+        List.of(new PermissionDefinition("placement_policy:read", "", Permission.Scope.SYSTEM)));
     RoleRegistry withEnterprise = new RoleRegistry(registry);
     var operator =
         withEnterprise
@@ -124,11 +121,15 @@ class RoleRegistryTest {
     assertEquals(false, operator.get("viewPolicies"));
     assertEquals(true, user.get("viewGroups"));
     assertEquals(false, user.get("manageGroups"));
-    assertFalse(
-        roles
-            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
-            .get("placement")
-            .containsValue(true));
+    assertEquals(
+        Map.of(
+            "viewGroups", true,
+            "manageGroups", true,
+            "viewPolicies", false,
+            "managePolicies", false,
+            "viewHardware", false,
+            "manageHardware", false),
+        roles.getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN)).get("placement"));
   }
 
   @Test
@@ -169,6 +170,8 @@ class RoleRegistryTest {
             "stack:edit",
             "stack:manage",
             "blueprint:read",
+            "placement_group:read",
+            "placement_group:manage",
             "tenant:datacenter:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR));
   }
@@ -184,6 +187,7 @@ class RoleRegistryTest {
             "vpc:read",
             "stack:read",
             "blueprint:read",
+            "placement_group:read",
             "tenant:datacenter:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_USER));
   }

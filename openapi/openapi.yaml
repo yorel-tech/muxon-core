@@ -39,6 +39,8 @@ tags:
   description: Virtual machine management operations
 - name: Blueprints
   description: Blueprints, and deploying them as stacks
+- name: PlacementGroups
+  description: VMs that run on different servers, or on one
 - name: ComputeProfiles
   description: Compute profile (VM spec template) management
 - name: System Settings
@@ -509,6 +511,14 @@ paths:
     $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}'
   /api/v1/tenants/{tenantId}/blueprints/{blueprintId}/deploy:
     $ref: './blueprints.yaml#/paths/~1tenants~1{tenantId}~1blueprints~1{blueprintId}~1deploy'
+
+  # Placement groups
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups:
+    $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1placement-groups'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}:
+    $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1placement-groups~1{groupId}'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}/vms/{vmId}:
+    $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1placement-groups~1{groupId}~1vms~1{vmId}'
 
   # VPCs and Subnets
   /api/v1/tenants/{tenantId}/vpcs:

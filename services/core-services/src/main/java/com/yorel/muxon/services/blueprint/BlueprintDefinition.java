@@ -40,10 +40,9 @@ record BlueprintDefinition(
   record PlacementGroup(GroupRule.Kind rule, boolean required) {}
 
   /** Whether it has something that only the enterprise edition can do. */
-  boolean hasPlacementRules() {
-    return !placementGroups.isEmpty()
-        || resources.values().stream()
-            .anyMatch(vm -> vm.hasNonNull("cpuType") || !vm.path("devices").isEmpty());
+  boolean needsEnterprise() {
+    return resources.values().stream()
+        .anyMatch(vm -> vm.hasNonNull("cpuType") || !vm.path("devices").isEmpty());
   }
 
   enum InputType {

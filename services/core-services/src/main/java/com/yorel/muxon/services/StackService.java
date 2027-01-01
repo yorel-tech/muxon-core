@@ -77,7 +77,8 @@ public class StackService {
     entity.setDescription(description);
     entity.setMetadata(metadata);
     entity.setStatus(StackStatus.ACTIVE);
-    StackEntity created = stackRepository.save(entity);
+    // Placement groups point to the row, and are added with SQL.
+    StackEntity created = stackRepository.saveAndFlush(entity);
     leaseService.created(LeaseTarget.stack(created.getId(), tenantId), leaseEnd);
     return created;
   }

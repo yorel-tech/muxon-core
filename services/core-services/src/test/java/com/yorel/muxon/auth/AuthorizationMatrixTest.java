@@ -177,6 +177,33 @@ class AuthorizationMatrixTest {
     {"PUT", "/api/v1/tenants/{tenantId}/vms/{vmId}/lease", NOT_USER},
     {"DELETE", "/api/v1/tenants/{tenantId}/vms/{vmId}/lease", NOT_USER},
     {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/stacks/{stackId}/vms", EVERYONE},
+    {"GET", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups", EVERYONE},
+    {"POST", "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups", NOT_USER},
+    {
+      "GET",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}",
+      EVERYONE
+    },
+    {
+      "PUT",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}",
+      NOT_USER
+    },
+    {
+      "DELETE",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}",
+      NOT_USER
+    },
+    {
+      "PUT",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}/vms/{vmId}",
+      NOT_USER
+    },
+    {
+      "DELETE",
+      "/api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}/vms/{vmId}",
+      NOT_USER
+    },
     {"GET", "/api/v1/tenants/{tenantId}/blueprints", EVERYONE},
     {"POST", "/api/v1/tenants/{tenantId}/blueprints", ADMINS},
     {"PUT", "/api/v1/tenants/{tenantId}/blueprints/{blueprintId}", ADMINS},
