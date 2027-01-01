@@ -18,13 +18,18 @@ package com.yorel.muxon.tests;
 import io.restassured.RestAssured;
 import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeAll;
 import org.testcontainers.containers.Container;
 
 public abstract class BaseIntegrationTest {
+
+  private static final int CURL_HOST_NOT_FOUND = 6;
 
   protected static String accessToken;
   protected static String baseUrl;
@@ -76,6 +81,21 @@ public abstract class BaseIntegrationTest {
   }
 
   /**
+   * Call again while the result is one to retry, at most {@code attempts} times.
+   *
+   * @return the last result, also when it is still one to retry
+   */
+  static <T> T retryWhile(Predicate<T> retry, Callable<T> call, int attempts, Duration pause)
+      throws Exception {
+    T result = call.call();
+    for (int attempt = 1; attempt < attempts && retry.test(result); attempt++) {
+      Thread.sleep(pause);
+      result = call.call();
+    }
+    return result;
+  }
+
+  /**
    * Call Keycloak from inside the core-services container, so that the issuer in the tokens is the
    * address core-services knows.
    *
@@ -89,7 +109,14 @@ public abstract class BaseIntegrationTest {
 
     Container.ExecResult result;
     try {
-      result = environment.getCoreServices().execInContainer(command.toArray(String[]::new));
+      // The name service of the containers sometimes gives no answer for a moment. Nothing has been
+      // sent then, so asking again is safe.
+      result =
+          retryWhile(
+              r -> r.getExitCode() == CURL_HOST_NOT_FOUND,
+              () -> environment.getCoreServices().execInContainer(command.toArray(String[]::new)),
+              10,
+              Duration.ofSeconds(3));
     } catch (Exception e) {
       throw new RuntimeException(e);
     }
