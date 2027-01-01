@@ -986,6 +986,7 @@ public class VmTaskExecutor {
               () -> commandQueue.markCompleted(entry),
               TaskEventTypes.CANCELLED,
               buildTaskPayload(entry, Map.of()));
+      default -> throw new IllegalStateException("Unknown ending " + outcome.ending());
     }
   }
 
