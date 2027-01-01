@@ -44,6 +44,8 @@ tasks.test {
     useJUnitPlatform { excludeTags("proxmox", "compose", "scale", "kubernetes") }
     // Only for the tests that start Core inside the test JVM. The database it opens is thrown away.
     environment("MUXON_PASSPHRASE", "integration-test-passphrase")
+    // Each different set of mocks and settings keeps a Core of its own in this JVM until the end.
+    maxHeapSize = "2g"
     // The tests with several workers start each one as a process of its own.
     dependsOn(":services:orchestrator:bootJar")
     systemProperty(
