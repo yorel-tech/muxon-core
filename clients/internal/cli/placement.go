@@ -141,7 +141,7 @@ func (a *app) placementGroupCmd() *cobra.Command {
 			return setGroup(ctx, s, tenantID, args[0], "")
 		}))
 
-	return needsDatacenter(group("placement-group", "Groups of VMs that stay on different servers, or on one (Enterprise)",
+	return needsDatacenter(group("placement-group", "Groups of VMs that stay on different servers, or on one; the datacenter needs at least three servers",
 		list, create, update, remove, join, leave))
 }
 

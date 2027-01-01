@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -52,11 +53,14 @@ public class StorageClassesService {
 
   private final StorageClassRepository storageClassRepository;
   private final StorageOverrideRepository storageOverrideRepository;
+  private final DefaultStorageClassService defaults;
 
   public StorageClassesService(
       StorageClassRepository storageClassRepository,
-      StorageOverrideRepository storageOverrideRepository) {
+      StorageOverrideRepository storageOverrideRepository,
+      DefaultStorageClassService defaults) {
     this.storageClassRepository = storageClassRepository;
+    this.defaults = defaults;
     this.storageOverrideRepository = storageOverrideRepository;
   }
 
@@ -109,6 +113,7 @@ public class StorageClassesService {
     if (!storageClassRepository.existsById(name)) {
       throw new EntityNotFoundException("Storage class not found: " + name);
     }
+    defaults.requireNotDefault(name);
     storageClassRepository.deleteById(name);
   }
 
@@ -148,6 +153,15 @@ public class StorageClassesService {
       throw new IllegalArgumentException(
           "Duplicate providerType entries are not allowed for one storage class.");
     }
+
+    Set<String> withoutStorage =
+        storageOverrideRepository.findByStorageClassName(name).stream()
+            .map(StorageOverrideEntity::getProviderType)
+            .collect(Collectors.toSet());
+    body.getOverrides().stream()
+        .filter(o -> !o.getProviderStorageNames().isEmpty())
+        .forEach(o -> withoutStorage.remove(o.getProviderType().getValue().toLowerCase()));
+    defaults.requireNotDefault(name, withoutStorage);
 
     storageOverrideRepository.deleteByStorageClassName(name);
 

@@ -17,6 +17,7 @@ package com.yorel.muxon.db.repository;
 
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,4 +50,25 @@ public interface DatacenterRepository extends JpaRepository<DatacenterEntity, ja
   @Query(
       "SELECT d FROM DatacenterEntity d JOIN FETCH d.nodeCluster nc JOIN FETCH nc.provider WHERE d.id = :id")
   Optional<DatacenterEntity> findByIdWithNodeClusterAndProvider(@Param("id") UUID id);
+
+  @Query(
+      value =
+          "SELECT name FROM datacenters WHERE settings ->> 'defaultStorageClass' = :storageClass"
+              + " ORDER BY name",
+      nativeQuery = true)
+  List<String> findNamesByDefaultStorageClass(@Param("storageClass") String storageClass);
+
+  /**
+   * @param providerTypes in lower case, not empty
+   */
+  @Query(
+      value =
+          "SELECT d.name FROM datacenters d JOIN node_clusters c ON c.id = d.node_cluster_id"
+              + " JOIN providers p ON p.id = c.provider_id"
+              + " WHERE d.settings ->> 'defaultStorageClass' = :storageClass"
+              + " AND lower(CAST(p.type AS text)) IN (:providerTypes) ORDER BY d.name",
+      nativeQuery = true)
+  List<String> findNamesByDefaultStorageClass(
+      @Param("storageClass") String storageClass,
+      @Param("providerTypes") Collection<String> providerTypes);
 }

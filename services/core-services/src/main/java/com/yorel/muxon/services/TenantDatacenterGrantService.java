@@ -33,9 +33,11 @@ import com.yorel.muxon.db.model.TenantEntity;
 import com.yorel.muxon.db.placement.GrantShare;
 import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
 import com.yorel.muxon.services.capacity.DatacenterCapacityService;
+import com.yorel.muxon.services.placement.VmPlacement;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -71,6 +73,8 @@ public class TenantDatacenterGrantService {
       storageClassValidationService;
 
   @Autowired private TenantQuotaService tenantQuotaService;
+
+  @Autowired private NodeRepository nodeRepository;
 
   @Autowired private GrantRemovalService grantRemovalService;
 
@@ -331,6 +335,8 @@ public class TenantDatacenterGrantService {
     grant.setEnabledFeatures(featuresFromStrings(entity.getEnabledFeatures()));
     grant.setOverrideSettings(entity.getOverrideSettings());
     grant.setGuarantee(guarantee(entity));
+    grant.setPlacementGroupsAvailable(
+        nodeRepository.countByDatacenter(dc.getId()) >= VmPlacement.MIN_NODES_FOR_GROUPS);
     if (entity.getCreatedAt() != null) {
       grant.setCreatedAt(entity.getCreatedAt().atOffset(ZoneOffset.UTC));
     }

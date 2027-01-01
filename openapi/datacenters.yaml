@@ -133,6 +133,12 @@ components:
           items:
             type: string
           description: Available storage classes
+        defaultStorageClass:
+          type: string
+          maxLength: 255
+          description: >
+            The storage class of new VMs that name none. One of the available classes, with a storage for the
+            type of the provider. An empty text removes it. It has no effect in the settings of a tenant's grant.
         networkDomains:
           type: array
           items:
@@ -542,6 +548,10 @@ components:
           $ref: '#/components/schemas/DatacenterSettings'
         guarantee:
           $ref: '#/components/schemas/GrantGuarantee'
+        placementGroupsAvailable:
+          type: boolean
+          readOnly: true
+          description: Whether placement groups can be created, which takes at least three servers
         createdAt:
           type: string
           format: date-time
@@ -1184,6 +1194,9 @@ paths:
     patch:
       tags: [Datacenters]
       summary: Partially update datacenter settings
+      description: >
+        A setting that is left out keeps its value, and so does a list that is empty. To empty a list, replace
+        the settings with PUT.
       operationId: updateDatacenterSettings
       security:
         - BearerAuth: []

@@ -30,7 +30,7 @@ type vmServer struct {
 	held bool
 	// policies turns it into Enterprise, where new VMs get the first one.
 	policies []string
-	// groups turns it into Enterprise with placement groups. The one of the test gets the ID "g1".
+	// groups adds placement groups. The one of the test gets the ID "g1".
 	groups map[string]map[string]any
 	// refusal is the answer to every new VM.
 	refusal string
@@ -92,8 +92,6 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return map[string]any{"status": "WAITING", "policy_id": policy}
 	}
 	switch {
-	case path == "/api/v1/info" && s.groups != nil:
-		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["compute.placement"]}`)
 	case s.groups != nil && s.placement(w, r, path):
 	case r.Method == http.MethodPost && path == "/vms" && s.refusal != "":
 		w.WriteHeader(http.StatusUnprocessableEntity)

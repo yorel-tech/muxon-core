@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -66,7 +67,9 @@ import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import jakarta.validation.Validation;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +82,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
@@ -569,7 +573,7 @@ class BlueprintDeployServiceTest {
   }
 
   @Test
-  void aBlueprintWithPlacementRulesIsNotSavedWithoutTheEnterpriseEdition() {
+  void aBlueprintWithHardwareIsNotSavedWithoutTheEnterpriseEdition() {
     BlueprintService saving = new BlueprintService(blueprints);
     BlueprintWrite write =
         new BlueprintWrite()
@@ -579,5 +583,48 @@ class BlueprintDeployServiceTest {
     ResponseStatusException refused =
         assertThrows(ResponseStatusException.class, () -> saving.create(tenantId, write));
     assertEquals(422, refused.getStatusCode().value());
+  }
+
+  @Test
+  void aBlueprintWithPlacementGroupsNeedsNoEnterpriseEdition() {
+    BlueprintService saving = new BlueprintService(blueprints);
+    when(blueprints.saveAndFlush(any()))
+        .thenAnswer(
+            call -> {
+              BlueprintEntity saved = call.getArgument(0);
+              ReflectionTestUtils.setField(saved, "createdAt", Instant.now());
+              ReflectionTestUtils.setField(saved, "updatedAt", Instant.now());
+              return saved;
+            });
+
+    saving.create(
+        tenantId,
+        new BlueprintWrite()
+            .name("db")
+            .definition(
+                "{formatVersion: 1, placementGroups: {db: {rule: apart}},"
+                    + " resources: {a: {type: vm, template: t, placementGroup: db}}}"));
+
+    verify(blueprints).saveAndFlush(any());
+  }
+
+  @Test
+  void nothingIsDeployedWhenTheDatacenterIsTooSmallForItsGroups() {
+    VmPlacement placement = mock(VmPlacement.class);
+    when(placement.createGroup(any(), any(), any(), any(), any(), anyBoolean()))
+        .thenThrow(new TooFewNodesForGroupsException());
+    service.setPlacement(placement);
+    blueprint.setDefinition(
+        """
+        formatVersion: 1
+        placementGroups: {db: {rule: apart}}
+        resources:
+          a: {type: vm, template: ubuntu, placementGroup: db}
+        """);
+    request.setInputs(Map.of());
+
+    assertThrows(TooFewNodesForGroupsException.class, this::deploy);
+
+    verify(vms, never()).dispatchCreate(any(), any());
   }
 }

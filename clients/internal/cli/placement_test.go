@@ -1,11 +1,8 @@
 package cli
 
 import (
-	"errors"
 	"strings"
 	"testing"
-
-	"github.com/yorel-tech/muxon-core/clients/muxon"
 )
 
 const groupUUID = "44444444-4444-4444-4444-444444444444"
@@ -16,7 +13,6 @@ func placementServer(t *testing.T) *fake {
 	db := `{"id":"` + groupUUID + `","name":"db","rule":"APART","strength":"REQUIRED","state":"NOT_MET","vms":[{"id":"a","name":"db1"},{"id":"b","name":"db2"}]}`
 	vm := `{"id":"` + vmUUID + `","name":"web","status":"ACTIVE","tenant_datacenter_grant_id":"grant","placement_group":{"id":"` + groupUUID + `","name":"db"}}`
 	return newFake(t, map[string]string{
-		"GET /info":                                             `{"edition":"enterprise","capabilities":["compute.placement"]}`,
 		"GET " + base + "/datacenters":                          `{"total":1,"items":[{"id":"grant","datacenter":{"id":"dc","name":"east"}}]}`,
 		"GET " + base + "/vms":                                  `{"total":1,"items":[` + vm + `]}`,
 		"GET " + base + "/vms/" + vmUUID:                        vm,
@@ -97,14 +93,5 @@ func TestParseDevice(t *testing.T) {
 		if _, err := parseDevice(value); err == nil {
 			t.Errorf("%q was accepted", value)
 		}
-	}
-}
-
-func TestPlacementGroupsInCore(t *testing.T) {
-	f := placementServer(t)
-	f.answers["GET /info"] = `{"edition":"core","capabilities":[]}`
-	delete(f.answers, "GET /tenants/"+tenantID+"/datacenters/dc/placement-groups")
-	if _, err := run(t, env(f), "", "placement-group", "--datacenter", "east", "list"); !errors.Is(err, muxon.ErrNoPlacement) {
-		t.Errorf("unexpected error %v", err)
 	}
 }

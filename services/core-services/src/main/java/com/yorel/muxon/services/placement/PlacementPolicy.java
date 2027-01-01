@@ -18,11 +18,16 @@ package com.yorel.muxon.services.placement;
 import java.util.UUID;
 
 /**
- * Lets new VMs name a placement group, a CPU type or devices. Only the Enterprise edition has one,
- * and also the endpoints that create these. The rules themselves are kept by Core.
+ * Lets VMs, compute profiles and blueprints name a CPU type or devices. Only the Enterprise edition
+ * has one, and also the endpoints that create these. Core follows the rules when it chooses a node.
  */
 public interface PlacementPolicy {
 
-  /** Throws if the caller may not see the placement groups of the tenant. */
-  void requireGroupAccess(UUID tenantId);
+  /**
+   * Not called by Core, which checks the permission itself.
+   *
+   * @deprecated for Enterprise builds that still have placement groups of their own
+   */
+  @Deprecated(forRemoval = true)
+  default void requireGroupAccess(UUID tenantId) {}
 }

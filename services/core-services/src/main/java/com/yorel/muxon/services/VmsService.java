@@ -97,6 +97,7 @@ import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.leases.LeaseTarget;
 import com.yorel.muxon.services.placement.VmPlacement;
+import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -159,6 +160,7 @@ public class VmsService {
   @Autowired private TenantDatacenterGrantRepository tenantDatacenterGrantRepository;
   @Autowired private TenantQuotaService tenantQuotaService;
   @Autowired private StorageClassValidationService storageClassValidationService;
+  @Autowired private DefaultStorageClassService defaultStorageClasses;
   @Autowired private CommandQueue commandQueue; // kept for console-resolve polling flow
   @Autowired private JobRepository jobRepository;
 
@@ -322,6 +324,11 @@ public class VmsService {
     }
   }
 
+  /** Gives a new VM the default class of its datacenter if it names none. */
+  void fillInStorageClass(TenantDatacenterGrantEntity grant, VmSpec spec) {
+    defaultStorageClasses.fillIn(grant, spec);
+  }
+
   private NewVm prepareVm(UUID tenantId, VmCreateRequest request) {
     TenantDatacenterGrantEntity grant =
         tenantDatacenterGrantRepository
@@ -415,6 +422,7 @@ public class VmsService {
     }
     requireComputeSize(finalSpec);
     requireDiskCount(finalSpec);
+    fillInStorageClass(grant, finalSpec);
     requireAllowedStorageClasses(tenantId, grant, finalSpec);
     placement.prepare(
         tenantId,

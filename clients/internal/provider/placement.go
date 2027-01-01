@@ -30,7 +30,7 @@ func (r *placementGroupResource) Metadata(_ context.Context, req resource.Metada
 
 func (r *placementGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "VMs that stay on different servers, or on one (Enterprise).",
+		Description: "VMs that stay on different servers, or on one. The datacenter needs at least three servers.",
 		Attributes: map[string]schema.Attribute{
 			"id":            idAttr(),
 			"tenant_id":     fixed("Tenant ID."),

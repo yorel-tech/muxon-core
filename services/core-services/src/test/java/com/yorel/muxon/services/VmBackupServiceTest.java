@@ -280,6 +280,7 @@ class VmBackupServiceTest {
     assertEquals(8, asked.vms().getFirst().after().getCompute().getCpus());
     assertEquals("please", asked.note());
     verify(vmsService).validatePlacement(eq(tenantId), eq(grant.getId()), any(), any());
+    verify(vmsService).fillInStorageClass(eq(grant), any());
     verify(vmsService).requireAllowedStorageClasses(eq(tenantId), eq(grant), any());
     verify(vmsService).requireFreeNames(grant.getId(), List.of("copy"));
     verify(quota).checkVmFits(eq(grant.getId()), any());

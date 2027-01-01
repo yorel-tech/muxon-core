@@ -543,7 +543,7 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&req.Description, "description", "", "description")
 	f.StringVar(&req.ApprovalNote, "approval-note", "", "note for the approver, if the VM needs approval (Enterprise)")
 	f.StringVar(&backupPolicy, "backup-policy", "", "backup policy name or ID instead of the tenant's default (Enterprise)")
-	f.StringVar(&placementGroup, "placement-group", "", "placement group name or ID (Enterprise)")
+	f.StringVar(&placementGroup, "placement-group", "", "placement group name or ID")
 	f.StringVar(&cpuType, "cpu-type", "", "name of a CPU type of the datacenter (Enterprise)")
 	f.StringVar(&guaranteedCPUs, "guaranteed-cpus", "", "CPUs that the VM always gets; the share of the tenant when not given (Enterprise)")
 	f.StringVar(&guaranteedMemory, "guaranteed-memory-mb", "", "memory in MB that the VM always gets; the share of the tenant when not given (Enterprise)")

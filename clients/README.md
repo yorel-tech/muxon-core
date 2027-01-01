@@ -51,8 +51,8 @@ muxon backup restore-over web BACKUP_ID   # asks for the name of the VM; scripts
 muxon backup deleted-vms
 ```
 
-`muxon placement-group` (Enterprise) keeps VMs on different servers, or on one. New VMs can name a group, a CPU
-type and devices of the server:
+`muxon placement-group` keeps VMs on different servers, or on one, in a datacenter with at least three servers.
+New VMs can name a group and, with Enterprise, a CPU type and devices of the server:
 
 ```bash
 muxon placement-group create db --datacenter east --apart --required
@@ -113,8 +113,9 @@ state. After approval, `muxon approval get ID` shows the ID of the VM. Import it
 Without `backup_policy_id`, a VM gets the default policy of its tenant (Enterprise) and keeps the one that it
 has. An empty text means no backups.
 
-`placement_group_id`, `cpu_type` and `device` blocks need Enterprise. Another group does not move a VM, and another
-CPU type or device replaces it. `max_devices` of a grant says how many devices the tenant can use.
+`placement_group_id` needs a datacenter with at least three servers, and `cpu_type` and `device` blocks need
+Enterprise. Another group does not move a VM, and another CPU type or device replaces it. `max_devices` of a
+grant says how many devices the tenant can use.
 
 `guaranteed_cpu_percent` and `guaranteed_memory_percent` of a grant, and `guaranteed_cpus` and `guaranteed_memory_mb` of a
 VM need Enterprise. A VM without them gets the percentage of its tenant.

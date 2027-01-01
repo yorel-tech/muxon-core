@@ -28,6 +28,7 @@ import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import com.yorel.muxon.web.exceptions.ResourceNotFoundException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -288,6 +289,19 @@ public class GlobalExceptionHandler {
                 refusal.textForTenant(),
                 System.currentTimeMillis(),
                 details));
+  }
+
+  /** The datacenter is too small for placement groups. */
+  @ExceptionHandler(TooFewNodesForGroupsException.class)
+  public ResponseEntity<ErrorResponse> handleTooFewNodesForGroups(
+      TooFewNodesForGroupsException ex, WebRequest request) {
+
+    logError("Too few servers for placement groups", ex, request);
+
+    return ResponseEntity.unprocessableEntity()
+        .body(
+            new ErrorResponse(
+                TooFewNodesForGroupsException.CODE, ex.getMessage(), System.currentTimeMillis()));
   }
 
   /** Handle illegal argument / business validation exceptions. Returns HTTP 400 Bad Request. */

@@ -89,7 +89,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				Description:   "Backup policy (Enterprise). New VMs get the default of the tenant when unset, and an empty text means no backups.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"placement_group_id": schema.StringAttribute{Optional: true,
-				Description: "Placement group (Enterprise). A change does not move the VM."},
+				Description: "Placement group. A change does not move the VM."},
 			"cpu_type": schema.StringAttribute{Optional: true, Computed: true,
 				Description:   "Name of a CPU type of the datacenter (Enterprise). The default of the datacenter when unset.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplaceIfConfigured()}},

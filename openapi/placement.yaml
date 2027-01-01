@@ -1,0 +1,204 @@
+openapi: 3.0.3
+info:
+  title: Placement Groups API
+  version: 2027-01-01
+  description: >-
+    Groups of VMs that Muxon keeps on different servers (anti-affinity) or on one (affinity) when it chooses the server
+    of a new VM. It does not move VMs that exist.
+
+components:
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DatacenterId:
+      name: datacenterId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    GroupId:
+      name: groupId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    VmId:
+      name: vmId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    NamedItem:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, nullable: true }
+
+    PlacementGroupRequest:
+      type: object
+      required: [name, rule]
+      properties:
+        name: { type: string, maxLength: 320, pattern: "^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9])?$" }
+        rule: { type: string, enum: [APART, TOGETHER], description: "Whether its VMs run on different servers or on one" }
+        strength: { type: string, enum: [REQUIRED, PREFERRED], default: PREFERRED, description: "REQUIRED refuses a new VM that cannot follow the rule" }
+
+    PlacementGroup:
+      type: object
+      required: [id, name, rule, strength, state, vms]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        rule: { type: string, enum: [APART, TOGETHER] }
+        strength: { type: string, enum: [REQUIRED, PREFERRED] }
+        state: { type: string, enum: [MET, NOT_MET, UNKNOWN], description: "UNKNOWN while the server of a VM is not known" }
+        stack: { type: object, allOf: [{ $ref: "#/components/schemas/NamedItem" }], nullable: true, description: "The stack that it is deleted with" }
+        vms: { type: array, items: { $ref: "#/components/schemas/NamedItem" } }
+
+paths:
+  /tenants/{tenantId}/datacenters/{datacenterId}/placement-groups:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/DatacenterId"
+    get:
+      operationId: listPlacementGroups
+      tags: [PlacementGroups]
+      summary: List the placement groups of a tenant in a datacenter
+      description: >-
+        Requires placement_group:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PlacementGroup" } }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+    post:
+      operationId: createPlacementGroup
+      tags: [PlacementGroups]
+      summary: Create a placement group
+      description: >-
+        Requires placement_group:manage, and a datacenter with at least three servers. Servers that are down count.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlacementGroupRequest" }
+      responses:
+        "201":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlacementGroup" }
+        "400":
+          description: A value is out of range or missing
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: The name is taken
+        "422":
+          description: >-
+            The datacenter has fewer than three servers. The code is PLACEMENT_GROUP_NEEDS_THREE_NODES.
+  /tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/DatacenterId"
+      - $ref: "#/components/parameters/GroupId"
+    get:
+      operationId: getPlacementGroup
+      tags: [PlacementGroups]
+      summary: Get a placement group
+      description: >-
+        Requires placement_group:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlacementGroup" }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+    put:
+      operationId: updatePlacementGroup
+      tags: [PlacementGroups]
+      summary: Replace a placement group
+      description: >-
+        Requires placement_group:manage. VMs stay where they are. Another rule or strength needs a datacenter with at
+        least three servers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PlacementGroupRequest" }
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlacementGroup" }
+        "400":
+          description: A value is out of range or missing
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: The name is taken
+        "422":
+          description: >-
+            The datacenter has fewer than three servers. The code is PLACEMENT_GROUP_NEEDS_THREE_NODES.
+    delete:
+      operationId: deletePlacementGroup
+      tags: [PlacementGroups]
+      summary: Delete a placement group
+      description: >-
+        Requires placement_group:manage.
+      responses:
+        "204":
+          description: Done
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: It has VMs
+  /tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}/vms/{vmId}:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/DatacenterId"
+      - $ref: "#/components/parameters/GroupId"
+      - $ref: "#/components/parameters/VmId"
+    put:
+      operationId: joinPlacementGroup
+      tags: [PlacementGroups]
+      summary: Put a VM into a placement group
+      description: >-
+        Requires vm:manage and placement_group:read. The VM leaves its other group, and stays on its server.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlacementGroup" }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: The group or the VM does not exist, or they are in different datacenters
+    delete:
+      operationId: leavePlacementGroup
+      tags: [PlacementGroups]
+      summary: Take a VM out of a placement group
+      description: >-
+        Requires vm:manage and placement_group:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlacementGroup" }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: The group does not exist, or the VM is not in it

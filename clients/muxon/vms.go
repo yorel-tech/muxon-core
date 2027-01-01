@@ -90,8 +90,7 @@ type VMCreate struct {
 	// ApprovalNote is for whoever approves the request, if an approval rule holds it.
 	ApprovalNote string `json:"approval_note,omitempty"`
 	// BackupPolicyID needs Enterprise. The default of the tenant applies when it is empty.
-	BackupPolicyID string `json:"backup_policy_id,omitempty"`
-	// PlacementGroupID needs Enterprise.
+	BackupPolicyID   string `json:"backup_policy_id,omitempty"`
 	PlacementGroupID string `json:"placement_group_id,omitempty"`
 }
 

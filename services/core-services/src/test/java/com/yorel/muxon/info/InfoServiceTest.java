@@ -44,7 +44,7 @@ class InfoServiceTest {
 
     assertEquals("core", info.getLicense().getType());
     assertNull(info.getLicense().getExpires());
-    assertEquals(List.of("monitoring.metrics"), info.getCapabilities());
+    assertEquals(List.of("compute.placement_groups", "monitoring.metrics"), info.getCapabilities());
   }
 
   @Test
