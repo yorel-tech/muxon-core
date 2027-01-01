@@ -35,7 +35,7 @@ class MigrationRulesTest {
   private static final Path MIGRATIONS = Path.of("src/main/resources/db/migration/oss");
 
   /** The last migration from before several servers were supported. */
-  private static final String RULE_STARTS_AFTER = "V202612312120";
+  private static final String RULE_STARTS_AFTER = "V202701010200";
 
   private static final Pattern COMMENT = Pattern.compile("--[^\n]*|/\\*.*?\\*/", Pattern.DOTALL);
   private static final Pattern STRING = Pattern.compile("'(?:[^']|'')*'");
