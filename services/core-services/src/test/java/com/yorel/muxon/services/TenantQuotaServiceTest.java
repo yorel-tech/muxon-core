@@ -17,6 +17,7 @@ package com.yorel.muxon.services;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -30,6 +31,7 @@ import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.web.exceptions.CapacityException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -56,6 +58,7 @@ class TenantQuotaServiceTest {
   @BeforeEach
   void setUp() {
     service = new TenantQuotaService(vmRepository, objectMapper);
+    grant.setId(grantId);
     ReflectionTestUtils.setField(service, "entityManager", entityManager);
     when(entityManager.find(TenantDatacenterGrantEntity.class, grantId)).thenReturn(grant);
   }
@@ -193,5 +196,88 @@ class TenantQuotaServiceTest {
     grant.setLimits(Map.of("devices", Map.of("gpu", 3)));
     assertDoesNotThrow(() -> service.checkVmFits(grantId, two));
     assertDoesNotThrow(() -> service.checkVmFits(grantId, vm(1, 512)));
+  }
+
+  // Guarantees
+
+  private void guaranteed(int percent, int maxCpus, int maxMemoryGb) {
+    grant.setLimits(Map.of("maxCpus", maxCpus, "maxMemoryGb", maxMemoryGb));
+    grant.setGuaranteedCpuPercent(percent);
+    grant.setGuaranteedMemoryPercent(percent);
+  }
+
+  private static VmSpec own(VmSpec spec, Double cpus, Long memoryMb) {
+    spec.getCompute().setGuaranteedCpus(cpus);
+    spec.getCompute().setGuaranteedMemoryMb(memoryMb);
+    return spec;
+  }
+
+  private CapacityException refusedGuarantee(VmSpec spec) {
+    CapacityException refused =
+        assertThrows(CapacityException.class, () -> service.checkVmFits(grantId, spec));
+    assertEquals("GUARANTEE_EXCEEDED", refused.getCode());
+    return refused;
+  }
+
+  @Test
+  void theShareOfTheLimitsCoversEveryVm() {
+    guaranteed(50, 8, 8);
+    existing(vm(4, 4096));
+
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, vm(4, 4096)));
+  }
+
+  @Test
+  void aVmCanHaveMoreWhileSomeIsLeft() {
+    guaranteed(50, 100, 100);
+    existing(own(vm(4, 40960), 4.0, 40960L));
+
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, own(vm(10, 10240), 10.0, 10240L)));
+    assertTrue(
+        refusedGuarantee(own(vm(10, 10241), 10.0, 10241L))
+            .getMessage()
+            .contains("10 GB of memory."));
+  }
+
+  @Test
+  void aUsedUpGuaranteeRefusesTheDefaultAndAllowsNone() {
+    guaranteed(50, 8, 8);
+    existing(own(vm(4, 4096), 4.0, 4096L));
+
+    refusedGuarantee(vm(2, 1024));
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, own(vm(2, 1024), 0.0, 0L)));
+  }
+
+  @Test
+  void withoutAShareNothingCanBeGuaranteed() {
+    grant.setLimits(Map.of());
+    existing();
+
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, vm(2, 1024)));
+    refusedGuarantee(own(vm(2, 1024), 1.0, null));
+  }
+
+  @Test
+  void aChangeIsCheckedOnlyInTheGuaranteeThatGrows() {
+    guaranteed(10, 10, 10);
+    VmSpec now = own(vm(4, 8192), 4.0, 4096L);
+    existing(now);
+
+    assertDoesNotThrow(() -> service.checkChangeFits(grantId, now, own(vm(4, 8192), 3.0, 4096L)));
+    assertThrows(
+        CapacityException.class,
+        () -> service.checkChangeFits(grantId, now, own(vm(4, 8192), 3.0, 4097L)));
+  }
+
+  @Test
+  void aVmThatIsAdoptedGetsWhatIsLeft() {
+    guaranteed(50, 8, 8);
+    existing(own(vm(4, 4096), 3.5, 1024L));
+    VmSpec adopted = vm(4, 4096);
+    service.fitGuarantee(grantId, adopted);
+
+    assertEquals(0.5, adopted.getCompute().getGuaranteedCpus());
+    assertNull(adopted.getCompute().getGuaranteedMemoryMb());
+    assertDoesNotThrow(() -> service.checkVmFits(grantId, adopted));
   }
 }

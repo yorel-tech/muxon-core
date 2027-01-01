@@ -51,9 +51,11 @@ public final class NodeChoice {
 
   private final ClusterState cluster;
   private final Map<UUID, Load> loads = new HashMap<>();
+  private final Capacity capacity;
 
   private NodeChoice(ClusterState cluster) {
     this.cluster = cluster;
+    this.capacity = new Capacity(cluster);
     for (NodeState node : cluster.nodes()) {
       Load load = new Load();
       load.memoryMb = node.otherMemoryMb();
@@ -156,10 +158,11 @@ public final class NodeChoice {
     if (!node.ready()) {
       against.add(new Broken(Rule.NOT_READY, null));
     }
-    against.addAll(broken(node, move.vm()));
-    // For a new VM too little memory is only a drawback. Nobody should move a VM into it.
-    if (move.vm().devices().isEmpty() && !hasRoom(node, move.vm())) {
-      against.add(new Broken(Rule.MEMORY, null));
+    against.addAll(brokenRules(node, move.vm()));
+    addNew(against, capacity.brokenOnNode(node, move.vm()));
+    // For a new VM too little memory can be only a drawback. Nobody should move a VM into it.
+    if (!hasRoom(node, move.vm())) {
+      addNew(against, List.of(new Broken(Rule.MEMORY, null)));
     }
     if (move.hostCpu() != null && !move.hostCpu().isSameAs(node.cpuVendor(), node.cpuFlags())) {
       against.add(new Broken(Rule.SAME_CPU, null));
@@ -168,6 +171,27 @@ public final class NodeChoice {
         .getOrDefault(node.id(), List.of())
         .forEach(text -> against.add(new Broken(Rule.HYPERVISOR, text)));
     return against;
+  }
+
+  /**
+   * Checks that a VM can have another size on the node where it is.
+   *
+   * @param cluster without the VM
+   * @throws NoNodeFitsException if the datacenter may not give it that much
+   */
+  public static void checkGrowth(
+      ClusterState cluster, UUID nodeId, PlacementRequest before, PlacementRequest after) {
+    cluster.nodes().stream()
+        .filter(node -> node.id().equals(nodeId))
+        .findFirst()
+        .ifPresent(
+            node -> {
+              List<Broken> broken = new Capacity(cluster).broken(node, before, after);
+              if (!broken.isEmpty()) {
+                throw new NoNodeFitsException(
+                    new Refusal(after.name(), Map.of(node.name(), broken)));
+              }
+            });
   }
 
   private List<NodeState> candidates() {
@@ -195,7 +219,9 @@ public final class NodeChoice {
         vm.memoryMb(),
         vm.cpus(),
         vm.group() == null ? null : vm.group().id(),
-        pickDevices(node, vm));
+        pickDevices(node, vm),
+        vm.grantId(),
+        vm.guarantee());
   }
 
   private Refusal refusal(PlacementRequest vm) {
@@ -212,6 +238,16 @@ public final class NodeChoice {
   // Filter
 
   private List<Broken> broken(NodeState node, PlacementRequest vm) {
+    List<Broken> broken = brokenRules(node, vm);
+    addNew(broken, capacity.broken(node, null, vm));
+    return broken;
+  }
+
+  private static void addNew(List<Broken> broken, List<Broken> more) {
+    more.stream().filter(found -> !broken.contains(found)).forEach(broken::add);
+  }
+
+  private List<Broken> brokenRules(NodeState node, PlacementRequest vm) {
     List<Broken> broken = new ArrayList<>();
     for (DeviceNeed need : vm.devices()) {
       if (free(node, need.source()) < need.count()) {

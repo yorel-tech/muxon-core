@@ -25,6 +25,7 @@ import com.yorel.muxon.api.model.VmPowerState;
 import com.yorel.muxon.providers.VmResizeRequest;
 import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
+import com.yorel.muxon.providers.VmTuning;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
@@ -74,6 +75,7 @@ class ProxmoxVmDayTwoTest {
   void resizesAStoppedVmAndGrowsItsDisks() {
     located();
     status("stopped");
+    pve.enqueueGet(VM + "/config", "{\"memory\":\"2048\"}");
     pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
     pve.enqueueGet(VM + "/config", "{\"scsi3\":\"local-lvm:vm-101-disk-1,size=10G\"}");
     task("PUT", VM + "/resize", "OK");
@@ -105,6 +107,7 @@ class ProxmoxVmDayTwoTest {
   void reportsWhatWasAppliedWhenADiskFails() {
     located();
     status("stopped");
+    pve.enqueueGet(VM + "/config", "{\"memory\":\"2048\"}");
     pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
     pve.enqueueGet(VM + "/config", "{\"scsi0\":\"local-lvm:vm-101-disk-0,size=10G\"}");
     task("PUT", VM + "/resize", "no space left");
@@ -212,5 +215,34 @@ class ProxmoxVmDayTwoTest {
 
     assertEquals(2, pve.countRequests("GET", "/api2/json/nodes/pve2/tasks/" + UPID + "/status"));
     assertEquals(0, pve.countRequests("POST", VM + "/snapshot"));
+  }
+
+  @Test
+  void lessMemoryLowersTheMinimumToo() {
+    located();
+    status("stopped");
+    pve.enqueueGet(VM + "/config", "{\"memory\":\"8192\",\"balloon\":4096}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    assertTrue(vms.resize(101, resize(null, 2048, Map.of())).succeeded());
+
+    String config = pve.lastRequest("PUT", VM + "/config").body();
+    assertTrue(config.contains("memory=2048") && config.contains("balloon=2048"), config);
+  }
+
+  @Test
+  void tellsProxmoxWhatIsGuaranteed() {
+    located();
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    vms.tune(101, new VmTuning(404, 2048L));
+    String config = pve.lastRequest("PUT", VM + "/config").body();
+    assertTrue(config.contains("cpuunits=404") && config.contains("balloon=2048"), config);
+    assertFalse(config.contains("delete"), config);
+
+    located();
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    vms.tune(101, VmTuning.DEFAULT);
+    assertTrue(
+        pve.lastRequest("PUT", VM + "/config").body().matches("delete=cpuunits(,|%2C)balloon"));
   }
 }

@@ -17,6 +17,7 @@ package com.yorel.muxon.providers;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -151,6 +152,16 @@ public interface VmProvider {
   default CompletableFuture<VmResizeResult> resizeVm(VmResizeRequest request) {
     return CompletableFuture.completedFuture(
         VmResizeResult.failure("Resize is not supported by this provider"));
+  }
+
+  /**
+   * Sets how much of its server the VM gets when others want it too. Works on running and stopped
+   * VMs, and keeps what is not part of the tuning.
+   */
+  default CompletableFuture<VmOperationResult> tuneVm(
+      UUID vmId, String externalVmId, VmTuning tuning) {
+    return CompletableFuture.completedFuture(
+        VmOperationResult.failure("This provider cannot give VMs a part of their server"));
   }
 
   /** Take a snapshot of the VM's disks and, when asked, its memory. */

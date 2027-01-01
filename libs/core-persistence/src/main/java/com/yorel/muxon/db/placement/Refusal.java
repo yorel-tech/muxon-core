@@ -48,6 +48,9 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
     SAME_CPU,
     /** The hypervisor has something against the server, which the name says. */
     HYPERVISOR,
+    CPU,
+    GUARANTEE,
+    CAPACITY,
     NOT_READY
   }
 
@@ -76,9 +79,12 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
                     + "\" keeps its VMs on different servers, and no other server is left";
         case POLICY -> "a policy of the platform allows no server";
         case STORAGE -> "no server has the storage that its disks and image need";
-        case MEMORY -> "no server has enough free memory for it";
         case SAME_CPU -> "no server has the same CPU, which it needs while it runs";
         case HYPERVISOR -> "the hypervisor allows no server";
+        case MEMORY -> "the datacenter has no room for a VM with this much memory";
+        case CPU -> "the datacenter has no room for a VM with this many CPUs";
+        case GUARANTEE -> "the datacenter has no room to guarantee this much to a VM";
+        case CAPACITY -> "the datacenter has no room for a VM of this size";
         case NOT_READY -> "no server is ready";
       };
     }
@@ -94,6 +100,9 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
         case MEMORY -> "memory";
         case SAME_CPU -> "sameCpu";
         case HYPERVISOR -> "hypervisor";
+        case CPU -> "cpu";
+        case GUARANTEE -> "guarantee";
+        case CAPACITY -> "capacity";
         case NOT_READY -> "server";
       };
     }
@@ -116,6 +125,9 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
         case MEMORY -> "enough free memory";
         case SAME_CPU -> "the same CPU";
         case HYPERVISOR -> "the consent of the hypervisor";
+        case CPU -> "enough free CPUs";
+        case GUARANTEE -> "room for its guarantee";
+        case CAPACITY -> "room in the datacenter";
         case NOT_READY -> "being ready";
       };
     }
@@ -131,6 +143,9 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode) {
         case MEMORY -> "not enough free memory";
         case SAME_CPU -> "another CPU";
         case HYPERVISOR -> name;
+        case CPU -> "not enough free CPUs";
+        case GUARANTEE -> "cannot guarantee this much";
+        case CAPACITY -> "the rest of the datacenter is kept for guarantees and spare servers";
         case NOT_READY -> "not ready";
       };
     }

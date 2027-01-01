@@ -341,6 +341,22 @@ func TestCLI(t *testing.T) {
 		t.Errorf("a device in Core: %v\n%s", err, out)
 	}
 
+	ok("datacenter", "set-capacity", dc, "--memory-overcommit=false", "--host-memory-mb", "4096")
+	var capacity muxon.CapacitySummary
+	if err := json.Unmarshal([]byte(ok("datacenter", "capacity", dc, "-o", "json")), &capacity); err != nil ||
+		capacity.Memory.Ratio == nil || *capacity.Memory.Ratio != 1 || capacity.Memory.Given == 0 || capacity.Memory.Guaranteed != nil {
+		t.Errorf("capacity %+v %v", capacity, err)
+	}
+	for _, args := range [][]string{{"datacenter", "guarantee", dc, "--cpu-percent", "10"}, {"vm", "guarantee", "web", "--cpus", "1"}} {
+		if out, err := run(args...); err == nil || !strings.Contains(err.Error(), "need Muxon Enterprise") {
+			t.Errorf("%v in Core: %v\n%s", args, err, out)
+		}
+	}
+	if out, err := run("vm", "create", "sure", "--datacenter", dc, "--compute-profile", "Small", "--disk", "10", "--guaranteed-cpus", "1"); err == nil ||
+		!strings.Contains(err.Error(), "422") {
+		t.Errorf("a guarantee in Core: %v\n%s", err, out)
+	}
+
 	ok("stack", "delete", "app", "--datacenter", dc)
 	ok("security-group", "delete", "web", "--vpc", "net")
 	ok("subnet", "delete", "front", "--vpc", "net")

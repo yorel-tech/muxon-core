@@ -21,12 +21,14 @@ import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmResizeRequest;
 import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
+import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.Task;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskOutcome;
 import com.yorel.muxon.providers.proxmox.ProxmoxTaskPoller.TaskResult;
 import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +42,9 @@ final class ProxmoxVmDayTwo {
 
   /** Snapshots with memory, and rollbacks to them, copy the whole guest memory. */
   private static final Duration SNAPSHOT_TIMEOUT = Duration.ofMinutes(15);
+
+  private static final String CPU_WEIGHT = "cpuunits";
+  private static final String MINIMUM_MEMORY = "balloon";
 
   private final ProxmoxApiClient client;
   private final ProxmoxTaskPoller tasks;
@@ -86,6 +91,11 @@ final class ProxmoxVmDayTwo {
         }
         if (request.memoryMb() != null) {
           config.put("memory", String.valueOf(request.memoryMb()));
+          // Proxmox refuses less memory than the minimum that was set for a guarantee.
+          if (client.get(vm.path() + "/config").path(MINIMUM_MEMORY).asLong(0)
+              > request.memoryMb()) {
+            config.put(MINIMUM_MEMORY, String.valueOf(request.memoryMb()));
+          }
         }
         client.putForm(vm.path() + "/config", config);
         cpus = request.cpus();
@@ -101,6 +111,27 @@ final class ProxmoxVmDayTwo {
       throw e;
     } catch (RuntimeException e) {
       return new VmResizeResult(cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
+    }
+  }
+
+  /** Sets the CPU weight and the memory that Proxmox leaves the VM, also while it runs. */
+  void tune(int vmid, VmTuning tuning) {
+    Map<String, String> config = new HashMap<>();
+    List<String> defaults = new ArrayList<>();
+    set(config, defaults, CPU_WEIGHT, tuning.cpuWeight());
+    set(config, defaults, MINIMUM_MEMORY, tuning.minimumMemoryMb());
+    if (!defaults.isEmpty()) {
+      config.put("delete", String.join(",", defaults));
+    }
+    client.putForm(locate(vmid).path() + "/config", config);
+  }
+
+  private static void set(
+      Map<String, String> config, List<String> defaults, String option, Number value) {
+    if (value == null) {
+      defaults.add(option);
+    } else {
+      config.put(option, value.toString());
     }
   }
 

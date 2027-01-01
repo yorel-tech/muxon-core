@@ -99,6 +99,7 @@ class VmEntityEventHandlerMoveTest {
     assertEquals(VmStatus.STOPPED, vm.getStatus());
     verify(store).saveDevices(new PlacedVm(vm.getId(), to, 0, 0, null, devices));
     verify(moves).end(moveId, VmMove.State.DONE, null);
+    verify(vms).forgetTuning(vm.getId());
   }
 
   @Test
@@ -111,5 +112,6 @@ class VmEntityEventHandlerMoveTest {
     assertEquals(VmStatus.ACTIVE, vm.getStatus());
     verify(store, never()).saveDevices(any());
     verify(moves).end(moveId, VmMove.State.FAILED, "aborted");
+    verify(vms, never()).forgetTuning(any());
   }
 }

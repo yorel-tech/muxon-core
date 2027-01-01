@@ -15,12 +15,15 @@
  */
 package com.yorel.muxon.db.placement;
 
+import com.yorel.muxon.db.claims.VmPlacements;
 import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PolicyRule.Effect;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.VmComputeSize;
+import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.usage.NodeDevices;
+import java.math.BigDecimal;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -61,6 +64,12 @@ public class PlacementStore {
   /** The operating system of a VM: that of its template, or else the one it was created with. */
   private static final String OS =
       " lower(COALESCE(i.template_spec #>> '{metadata,osFamily}', v.spec #>> '{os,type}')) ";
+
+  /** What {@link GrantShare} needs of a grant g. */
+  private static final String SHARE =
+      "g.guaranteed_cpu_percent, g.guaranteed_memory_percent,"
+          + " (g.limits ->> 'maxCpus')::bigint AS max_cpus,"
+          + " (g.limits ->> 'maxMemoryGb')::bigint * 1024 AS max_memory_mb";
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -104,7 +113,129 @@ public class PlacementStore {
             .contains("LIBVIRT");
     List<PlacedVm> vms = new ArrayList<>(vmsOn(nodeIds, except));
     vms.addAll(arriving(nodeIds, except));
-    return new ClusterState(nodes(nodeIds), vms, policies(datacenter, grant), sources, libvirt);
+    return new ClusterState(
+        nodes(nodeIds),
+        vms,
+        policies(datacenter, grant),
+        sources,
+        libvirt,
+        rules(datacenter, grant));
+  }
+
+  /** The servers and VMs of a datacenter, without the rules about where a VM may go. */
+  public ClusterState capacityOf(UUID datacenterId) {
+    MapSqlParameterSource datacenter = new MapSqlParameterSource("datacenter", datacenterId);
+    List<UUID> nodeIds =
+        db.queryForList(
+            "SELECT n.id FROM nodes n JOIN datacenters d ON d.node_cluster_id = n.cluster_id"
+                + " WHERE d.id = :datacenter",
+            datacenter,
+            UUID.class);
+    return new ClusterState(
+        nodes(nodeIds),
+        nodeIds.isEmpty() ? List.of() : vmsOn(nodeIds, List.of()),
+        List.of(),
+        Set.of(),
+        false,
+        rules(":datacenter", datacenter));
+  }
+
+  /** Whether the hypervisor of a datacenter is libvirt. */
+  public boolean isLibvirt(UUID datacenterId) {
+    return db.queryForList(
+            "SELECT p.type::text FROM datacenters d"
+                + " JOIN node_clusters c ON c.id = d.node_cluster_id"
+                + " JOIN providers p ON p.id = c.provider_id WHERE d.id = :id",
+            new MapSqlParameterSource("id", datacenterId),
+            String.class)
+        .contains("LIBVIRT");
+  }
+
+  /** What counts for a VM with this compute part of its spec, as the JSON of the whole spec. */
+  public static PlacementRequest withSpec(PlacementRequest vm, GrantShare share, String spec) {
+    VmComputeSize size = VmComputeSize.fromSpec(spec);
+    return vm.withSize(
+        size.memoryMb(),
+        size.cpus(),
+        Guarantee.of(share, size.cpus(), size.memoryMb(), JSON.readTree(spec).path("compute")));
+  }
+
+  private CapacityRules rules(String datacenter, MapSqlParameterSource parameters) {
+    List<GrantShare> shares =
+        db.query(
+            "SELECT g.id, "
+                + SHARE
+                + " FROM tenant_datacenter_grants g WHERE g.datacenter_id = "
+                + datacenter,
+            parameters,
+            (row, i) -> share(row.getObject("id", UUID.class), row));
+    return db
+        .query(
+            "SELECT memory_ratio, cpu_ratio, spare_nodes, host_memory_mb FROM datacenters"
+                + " WHERE id = "
+                + datacenter,
+            parameters,
+            (row, i) ->
+                new CapacityRules(
+                    number(row, "memory_ratio"),
+                    number(row, "cpu_ratio"),
+                    row.getInt("spare_nodes"),
+                    row.getObject("host_memory_mb", Long.class),
+                    shares))
+        .stream()
+        .findFirst()
+        .orElse(CapacityRules.NONE);
+  }
+
+  private static Double number(ResultSet row, String column) throws SQLException {
+    BigDecimal value = row.getBigDecimal(column);
+    return value == null ? null : value.doubleValue();
+  }
+
+  private static GrantShare share(UUID grantId, ResultSet row) throws SQLException {
+    return new GrantShare(
+        grantId,
+        row.getInt("guaranteed_cpu_percent"),
+        row.getInt("guaranteed_memory_percent"),
+        row.getObject("max_cpus", Long.class),
+        row.getObject("max_memory_mb", Long.class));
+  }
+
+  /** The limits and guarantee of a tenant in a datacenter. */
+  public Optional<GrantShare> share(UUID grantId) {
+    return db
+        .query(
+            "SELECT g.id, " + SHARE + " FROM tenant_datacenter_grants g WHERE g.id = :grant",
+            new MapSqlParameterSource("grant", grantId),
+            (row, i) -> share(grantId, row))
+        .stream()
+        .findFirst();
+  }
+
+  /**
+   * Waits until nobody else chooses a node in the datacenter of this grant or changes what it may
+   * give out, and keeps others waiting until the transaction ends. Take the lock of a grant first.
+   */
+  public void lockCapacityOfGrant(UUID grantId) {
+    lockCapacity(
+        "SELECT d.node_cluster_id FROM datacenters d JOIN tenant_datacenter_grants g"
+            + " ON g.datacenter_id = d.id WHERE g.id = :id",
+        grantId);
+  }
+
+  /** Like {@link #lockCapacityOfGrant}, for a datacenter. */
+  public void lockCapacity(UUID datacenterId) {
+    lockCapacity("SELECT node_cluster_id FROM datacenters WHERE id = :id", datacenterId);
+  }
+
+  private void lockCapacity(String clusterQuery, UUID id) {
+    db.queryForList(clusterQuery, new MapSqlParameterSource("id", id), UUID.class)
+        .forEach(
+            cluster ->
+                db.query(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))",
+                    new MapSqlParameterSource("name", VmPlacements.lockName(cluster)),
+                    row -> {}));
   }
 
   public List<NodeState> nodes(Collection<UUID> nodeIds) {
@@ -138,6 +269,7 @@ public class PlacementStore {
     MapSqlParameterSource nodes = new MapSqlParameterSource("nodes", nodeIds);
     String from =
         " FROM vms v LEFT JOIN vm_placements p ON p.vm_id = v.id"
+            + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
             + " WHERE COALESCE(v.node_id, p.node_id) IN (:nodes) AND"
             + EXISTS;
     Map<UUID, List<HeldDevice>> devices = new HashMap<>();
@@ -156,19 +288,26 @@ public class PlacementStore {
     return db
         .query(
             "SELECT v.id, COALESCE(v.node_id, p.node_id) AS node, v.placement_group_id,"
-                + " v.spec #>> '{compute}' AS size"
+                // A VM that is being resized counts with the larger size.
+                + " COALESCE(v.reserved_spec, v.spec) #>> '{compute}' AS size,"
+                + " v.tenant_datacenter_grant_id AS grant_id, "
+                + SHARE
                 + from,
             nodes,
             (row, i) -> {
               UUID id = row.getObject("id", UUID.class);
-              VmComputeSize size = size(row.getString("size"));
+              String compute = row.getString("size");
+              VmComputeSize size = size(compute);
+              UUID grantId = row.getObject("grant_id", UUID.class);
               return new PlacedVm(
                   id,
                   row.getObject("node", UUID.class),
                   size.memoryMb(),
                   size.cpus(),
                   row.getObject("placement_group_id", UUID.class),
-                  devices.getOrDefault(id, List.of()));
+                  devices.getOrDefault(id, List.of()),
+                  grantId,
+                  guarantee(share(grantId, row), size, compute));
             })
         .stream()
         .filter(vm -> !except.contains(vm.id()))
@@ -180,13 +319,17 @@ public class PlacementStore {
     return db
         .query(
             "SELECT v.id, m.to_node_id, m.devices::text AS devices, v.placement_group_id,"
-                + " v.spec #>> '{compute}' AS size"
+                + " v.spec #>> '{compute}' AS size, g.id AS grant_id, "
+                + SHARE
                 + " FROM vm_moves m JOIN vms v ON v.id = m.vm_id"
+                + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
                 + " WHERE m.state = 'RUNNING' AND m.to_node_id IN (:nodes)"
                 + " AND m.to_node_id IS DISTINCT FROM v.node_id",
             new MapSqlParameterSource("nodes", nodeIds),
             (row, i) -> {
-              VmComputeSize size = size(row.getString("size"));
+              String compute = row.getString("size");
+              VmComputeSize size = size(compute);
+              UUID grantId = row.getObject("grant_id", UUID.class);
               return new PlacedVm(
                   row.getObject("id", UUID.class),
                   row.getObject("to_node_id", UUID.class),
@@ -194,11 +337,18 @@ public class PlacementStore {
                   size.cpus(),
                   row.getObject("placement_group_id", UUID.class),
                   JSON.readValue(
-                      row.getString("devices"), new TypeReference<List<HeldDevice>>() {}));
+                      row.getString("devices"), new TypeReference<List<HeldDevice>>() {}),
+                  grantId,
+                  guarantee(share(grantId, row), size, compute));
             })
         .stream()
         .filter(vm -> !except.contains(vm.id()))
         .toList();
+  }
+
+  private static Guarantee guarantee(GrantShare share, VmComputeSize size, String compute) {
+    return Guarantee.of(
+        share, size.cpus(), size.memoryMb(), compute == null ? null : JSON.readTree(compute));
   }
 
   private static VmComputeSize size(String compute) {
@@ -262,6 +412,9 @@ public class PlacementStore {
         });
     return db.query(
         "SELECT v.id, v.name, v.spec::text AS spec, v.content_item_id, g.tenant_id,"
+            + " g.id AS grant_id, "
+            + SHARE
+            + ","
             + OS
             + " AS os, p.type::text AS provider_type,"
             + " (v.content_item_id IS NOT NULL OR v.install IS NOT NULL"
@@ -314,7 +467,9 @@ public class PlacementStore {
                       vm.group(),
                       vm.cpuType(),
                       vm.devices(),
-                      Set.of()),
+                      Set.of(),
+                      vm.grantId(),
+                      vm.guarantee()),
                   row.getObject("node_id", UUID.class),
                   running && hostCpu
                       ? new MoveRequest.HostCpu(
@@ -331,6 +486,8 @@ public class PlacementStore {
     UUID id = row.getObject("id", UUID.class);
     String spec = row.getString("spec");
     VmComputeSize size = VmComputeSize.fromSpec(spec);
+    JsonNode parsed = JSON.readTree(spec);
+    UUID grantId = row.getObject("grant_id", UUID.class);
     List<DeviceNeed> devices = devicesByVm.getOrDefault(id, List.of());
     UUID group = row.getObject("group_id", UUID.class);
     return new PlacementRequest(
@@ -358,8 +515,9 @@ public class PlacementStore {
                 Set.copyOf(texts(row.getArray("flags"))),
                 row.getString("vendor")),
         devices,
-        storages(
-            JSON.readTree(spec), row.getString("provider_type"), row.getBoolean("has_images")));
+        storages(parsed, row.getString("provider_type"), row.getBoolean("has_images")),
+        grantId,
+        Guarantee.of(share(grantId, row), size.cpus(), size.memoryMb(), parsed.path("compute")));
   }
 
   private Set<String> storages(JsonNode spec, String providerType, boolean hasImages) {
@@ -610,6 +768,97 @@ public class PlacementStore {
                     row.getObject("tenant_id", UUID.class),
                     row.getObject("content_item_id", UUID.class),
                     ids(row.getArray("device_types")))));
+  }
+
+  // What the hypervisor knows about guarantees
+
+  /**
+   * A VM that the hypervisor must treat otherwise than it does.
+   *
+   * @param applied what it was told last; null for nothing
+   */
+  public record VmToTune(
+      UUID id,
+      String name,
+      String externalId,
+      UUID grantId,
+      UUID nodeId,
+      String applied,
+      VmTuning wanted) {}
+
+  /** The VMs whose weight or minimum memory is not what their guarantees ask for. */
+  public List<VmToTune> vmsToTune() {
+    return db
+        .query(
+            "SELECT d.id, p.type::text AS provider_type FROM datacenters d"
+                + " JOIN node_clusters c ON c.id = d.node_cluster_id"
+                + " JOIN providers p ON p.id = c.provider_id"
+                + " WHERE EXISTS (SELECT 1 FROM tenant_datacenter_grants g"
+                + "   LEFT JOIN vms v ON v.tenant_datacenter_grant_id = g.id"
+                + "     AND v.applied_tuning <> :default"
+                + "   WHERE g.datacenter_id = d.id AND (v.id IS NOT NULL"
+                + "     OR g.guaranteed_cpu_percent + g.guaranteed_memory_percent > 0))",
+            new MapSqlParameterSource("default", VmTuning.DEFAULT.key()),
+            (row, i) ->
+                vmsToTune(
+                    row.getObject("id", UUID.class),
+                    "PROXMOX".equals(row.getString("provider_type"))))
+        .stream()
+        .flatMap(List::stream)
+        .toList();
+  }
+
+  private List<VmToTune> vmsToTune(UUID datacenterId, boolean reclaims) {
+    MapSqlParameterSource datacenter = new MapSqlParameterSource("datacenter", datacenterId);
+    CapacityRules rules = rules(":datacenter", datacenter);
+    return db
+        .query(
+            "SELECT v.id, v.name, v.external_id, v.node_id, v.applied_tuning,"
+                + " v.spec #>> '{compute}' AS size, g.id AS grant_id, "
+                + SHARE
+                + ", EXISTS (SELECT 1 FROM vm_devices h WHERE h.vm_id = v.id) AS has_devices"
+                + " FROM vms v JOIN tenant_datacenter_grants g"
+                + " ON g.id = v.tenant_datacenter_grant_id"
+                + " WHERE g.datacenter_id = :datacenter AND v.external_id IS NOT NULL"
+                + " AND v.status::text IN ('ACTIVE', 'STOPPED', 'SUSPENDED')"
+                // Its size or settings may be about to change.
+                + " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.target_entity_id = v.id"
+                + "   AND j.status::text IN ('PENDING', 'RUNNING'))"
+                + " ORDER BY v.node_id, v.name",
+            datacenter,
+            (row, i) -> {
+              UUID grantId = row.getObject("grant_id", UUID.class);
+              String compute = row.getString("size");
+              VmComputeSize size = size(compute);
+              Guarantee guarantee = guarantee(share(grantId, row), size, compute);
+              return new VmToTune(
+                  row.getObject("id", UUID.class),
+                  row.getString("name"),
+                  row.getString("external_id"),
+                  grantId,
+                  row.getObject("node_id", UUID.class),
+                  row.getString("applied_tuning"),
+                  rules.tuning(
+                      guarantee,
+                      size.cpus(),
+                      size.memoryMb(),
+                      reclaims && !row.getBoolean("has_devices")));
+            })
+        .stream()
+        // A VM that was never touched has the defaults already.
+        .filter(vm -> !(vm.applied() == null && vm.wanted().equals(VmTuning.DEFAULT)))
+        .filter(vm -> !vm.wanted().key().equals(vm.applied()))
+        .toList();
+  }
+
+  /** Writes down what the hypervisor got, unless the VM was put back to an older state since. */
+  public void tuned(VmToTune vm) {
+    db.update(
+        "UPDATE vms SET applied_tuning = :tuning WHERE id = :vm"
+            + " AND applied_tuning IS NOT DISTINCT FROM CAST(:before AS text)",
+        new MapSqlParameterSource("vm", vm.id())
+            .addValue("tuning", vm.wanted().key())
+            .addValue("before", vm.applied()));
   }
 
   // The hypervisor's own reading

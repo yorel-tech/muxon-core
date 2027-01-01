@@ -35,4 +35,47 @@ public record PlacementRequest(
     GroupRule group,
     CpuNeed cpuType,
     List<DeviceNeed> devices,
-    Set<String> storages) {}
+    Set<String> storages,
+    UUID grantId,
+    Guarantee guarantee) {
+
+  public PlacementRequest(
+      UUID vmId,
+      String name,
+      long memoryMb,
+      int cpus,
+      VmTraits traits,
+      GroupRule group,
+      CpuNeed cpuType,
+      List<DeviceNeed> devices,
+      Set<String> storages) {
+    this(
+        vmId,
+        name,
+        memoryMb,
+        cpus,
+        traits,
+        group,
+        cpuType,
+        devices,
+        storages,
+        null,
+        Guarantee.NONE);
+  }
+
+  /** The same VM with another size. */
+  public PlacementRequest withSize(long newMemoryMb, int newCpus, Guarantee newGuarantee) {
+    return new PlacementRequest(
+        vmId,
+        name,
+        newMemoryMb,
+        newCpus,
+        traits,
+        group,
+        cpuType,
+        devices,
+        storages,
+        grantId,
+        newGuarantee);
+  }
+}

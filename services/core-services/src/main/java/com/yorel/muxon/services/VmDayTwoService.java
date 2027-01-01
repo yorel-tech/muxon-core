@@ -29,6 +29,7 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.model.VmSnapshotStatus;
+import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VmSnapshotRepository;
@@ -39,6 +40,7 @@ import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.placement.VmPlacement;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.time.Duration;
@@ -103,6 +105,13 @@ public class VmDayTwoService {
     this.approvals = approvals;
   }
 
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
   private VmActions actions = VmActions.NONE;
 
   @Autowired
@@ -143,6 +152,7 @@ public class VmDayTwoService {
           ObjectNode next = current.deepCopy();
           VmSpecs.applyResize(next, cpus, memoryMb, disks);
           quotaService.checkChangeFits(vm.getTenantDatacenterGrantId(), read(current), read(next));
+          placement.checkSize(vm, current.toString(), next.toString());
           approvals.admit(
               new GovernedChange(
                   GovernedChange.Kind.VM_RESIZE,
@@ -197,6 +207,49 @@ public class VmDayTwoService {
       }
     }
     return grown;
+  }
+
+  // ── Guarantee ─────────────────────────────────────────────────────────────
+
+  /**
+   * Sets what the VM always gets. The hypervisor is told within a minute, without a job. Only the
+   * Enterprise edition has an endpoint for this.
+   *
+   * @param cpus null for the share of the tenant
+   * @param memoryMb null for the share of the tenant
+   */
+  public VmSpec changeGuarantee(UUID tenantId, UUID vmId, Double cpus, Long memoryMb) {
+    VmEntity vm = requireVm(tenantId, vmId);
+    actions.check(vm, VmAction.RESIZE);
+    return transaction.execute(
+        status -> {
+          quotaService.lockGrant(vm.getTenantDatacenterGrantId());
+          refresh(vm);
+          requireStatus(
+              vm, "given another guarantee", VmStatus.ACTIVE, VmStatus.STOPPED, VmStatus.SUSPENDED);
+          requireIdle(vm);
+          ObjectNode current = spec(vm.getSpec());
+          ObjectNode next = current.deepCopy();
+          ObjectNode compute = next.withObjectProperty("compute");
+          if (cpus == null) {
+            compute.remove(Guarantee.CPUS);
+          } else {
+            compute.put(Guarantee.CPUS, cpus);
+          }
+          if (memoryMb == null) {
+            compute.remove(Guarantee.MEMORY_MB);
+          } else {
+            compute.put(Guarantee.MEMORY_MB, memoryMb);
+          }
+          VmSpec wanted = read(next);
+          VmPlacement.requireWithinSize(wanted.getCompute());
+          quotaService.checkChangeFits(vm.getTenantDatacenterGrantId(), read(current), wanted);
+          placement.checkSize(vm, current.toString(), next.toString());
+          vm.setSpec(objectMapper.writeValueAsString(next));
+          vm.setUpdatedAt(Instant.now());
+          vmRepository.save(vm);
+          return wanted;
+        });
   }
 
   // ── Snapshots ─────────────────────────────────────────────────────────────
@@ -321,6 +374,7 @@ public class VmDayTwoService {
               // A revert gives the VM the size it had, which the grant may no longer have room for.
               quotaService.checkChangeFits(
                   vm.getTenantDatacenterGrantId(), read(current), read(next));
+              placement.checkSize(vm, current.toString(), next.toString());
               reserve(vm, VmSpecs.largest(current, next));
               found.setStatus(VmSnapshotStatus.REVERTING);
               return snapshotRepository.save(found);

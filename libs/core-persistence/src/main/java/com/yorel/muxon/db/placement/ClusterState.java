@@ -25,18 +25,29 @@ import java.util.Set;
  * @param policies those of the datacenter
  * @param offeredSources what the device types of the datacenter stand for
  * @param recordsAddresses whether Muxon picks the very device, because the hypervisor does not
+ * @param rules how much the servers may give out
  */
 public record ClusterState(
     List<NodeState> nodes,
     List<PlacedVm> vms,
     List<PolicyRule> policies,
     Set<String> offeredSources,
-    boolean recordsAddresses) {
+    boolean recordsAddresses,
+    CapacityRules rules) {
+
+  public ClusterState(
+      List<NodeState> nodes,
+      List<PlacedVm> vms,
+      List<PolicyRule> policies,
+      Set<String> offeredSources,
+      boolean recordsAddresses) {
+    this(nodes, vms, policies, offeredSources, recordsAddresses, CapacityRules.NONE);
+  }
 
   /** The same after one more VM got its node. */
   public ClusterState with(PlacedVm vm) {
     List<PlacedVm> more = new ArrayList<>(vms);
     more.add(vm);
-    return new ClusterState(nodes, more, policies, offeredSources, recordsAddresses);
+    return new ClusterState(nodes, more, policies, offeredSources, recordsAddresses, rules);
   }
 }

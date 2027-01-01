@@ -99,6 +99,24 @@ components:
             When left out, the VM gets the default CPU type of the datacenter, if it has one. Cannot be
             combined with nestedVirtualization. Naming one without the Enterprise edition is refused
             with 422.
+        guaranteedCpus:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 128
+          description: >
+            CPU threads that the VM always gets, at most its CPUs. When left out, the VM gets the
+            guaranteed share of its tenant. Setting it needs the Enterprise edition, otherwise it is
+            refused with 422.
+        guaranteedMemoryMb:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1048576
+          description: >
+            Memory in MB that the VM always gets, at most its memory. When left out, the VM gets the
+            guaranteed share of its tenant. Setting it needs the Enterprise edition, otherwise it is
+            refused with 422.
 
     DiskSpec:
       type: object
@@ -655,6 +673,26 @@ components:
           readOnly: true
           description: "Internal path of the seed ISO (present until COMPLETE; omitted in API responses)."
 
+    VmGuarantee:
+      type: object
+      readOnly: true
+      description: >
+        What the VM always gets, also when its server is busy. Only present when its tenant has a
+        guaranteed share of its limits.
+      required: [cpus, memoryMb, ownCpus, ownMemory]
+      properties:
+        cpus:
+          type: number
+          format: double
+        memoryMb:
+          type: integer
+          format: int64
+        ownCpus:
+          type: boolean
+          description: Whether it was set for this VM, and is not the share of its tenant
+        ownMemory:
+          type: boolean
+
     Vm:
       allOf:
         - $ref: './commons.yaml#/components/schemas/BaseEntity'
@@ -692,6 +730,8 @@ components:
             moveWaiting:
               type: boolean
               description: Whether the VM will be moved to another server when it is next stopped.
+            guarantee:
+              $ref: '#/components/schemas/VmGuarantee'
             restricted_actions:
               type: array
               items:

@@ -318,6 +318,37 @@ class VmMovesTest extends StorageIntegrationTestBase {
   }
 
   @Test
+  void aMoveRespectsTheCapacityOfServersAndTakesRoomOnBoth() {
+    UUID vm = runningVm("web", "pve1");
+    db.update(
+        "UPDATE vms SET spec = jsonb_set(spec, '{compute,memorySizeMb}', '1024') WHERE id = ?", vm);
+    UUID next = datacenter.storeVm("next");
+    db.update("UPDATE vms SET spec = (SELECT spec FROM vms WHERE id = ?) WHERE id = ?", vm, next);
+    db.update(
+        "UPDATE datacenters SET memory_ratio = 1.0, host_memory_mb = 1024 WHERE id = ?",
+        datacenter.datacenterId);
+    db.update("UPDATE nodes SET mem_mb = 2560 WHERE provider_id = ?", datacenter.providerId);
+    // It has room for the VM, but not with what is kept for the server itself.
+    db.update("UPDATE nodes SET mem_mb = 2000 WHERE id = ?", node("pve3"));
+    placement.check(datacenter.grantId, List.of(next), true);
+
+    NoNodeFitsException refused =
+        assertThrows(NoNodeFitsException.class, () -> move(vm, "pve3", WhenEnum.NOW));
+    assertTrue(refused.refusal().textForAdministrator().contains("memory"));
+    proxmox.letMoves(LONG, null);
+    VmMoveInfo move = move(vm, null, WhenEnum.NOW);
+    assertEquals("pve2", move.getToNode().getName());
+
+    assertThrows(
+        NoNodeFitsException.class, () -> placement.check(datacenter.grantId, List.of(next), true));
+
+    awaitProgress(move);
+    moves.cancel(datacenter.datacenterId, move.getId());
+    await(move, VmMoveState.CANCELLED);
+    placement.check(datacenter.grantId, List.of(next), true);
+  }
+
+  @Test
   void movesInOppositeDirectionsBothEnd() {
     UUID one = runningVm("one", "pve1");
     UUID other = runningVm("other", "pve2");

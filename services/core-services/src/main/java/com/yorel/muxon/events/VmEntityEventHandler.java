@@ -218,6 +218,10 @@ public class VmEntityEventHandler {
           }
           log.info("Move {} of VM {} ended: {}", moveId, event.entityId(), state);
         });
+    if (state == VmMove.State.DONE) {
+      // Its new server may not have taken over the CPU weight and the minimum of memory.
+      vmRepository.forgetTuning(event.entityId());
+    }
   }
 
   @Transactional
@@ -308,6 +312,9 @@ public class VmEntityEventHandler {
           }
           log.info("VM {} restored from a backup", event.entityId());
         });
+    if (replaced) {
+      vmRepository.forgetTuning(event.entityId());
+    }
   }
 
   /** A restore over the VM failed, possibly after its disks were removed. */
@@ -419,6 +426,7 @@ public class VmEntityEventHandler {
           }
           log.info("VM {} reverted to snapshot {}", event.entityId(), snapshot.getId());
         });
+    vmRepository.forgetTuning(event.entityId());
     snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
     snapshotRepository.save(snapshot);
   }

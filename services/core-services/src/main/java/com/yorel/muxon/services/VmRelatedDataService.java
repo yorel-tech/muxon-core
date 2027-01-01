@@ -16,15 +16,20 @@
 package com.yorel.muxon.services;
 
 import com.yorel.muxon.api.enums.JobStatus;
+import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmBackupSummary;
+import com.yorel.muxon.api.model.VmGuarantee;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.moves.VmMove;
 import com.yorel.muxon.db.moves.VmMoves;
+import com.yorel.muxon.db.placement.GrantShare;
+import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
@@ -114,11 +119,13 @@ public class VmRelatedDataService {
     Map<UUID, VmPlacementGroup> groups = placement.groupsOf(vms.stream().map(Vm::getId).toList());
 
     Map<UUID, VmMove> moving = moves.openOf(vms.stream().map(Vm::getId).toList());
+    Map<UUID, GrantShare> shares = findShares(vms);
 
     for (Vm vm : vms) {
       VmMove move = moving.get(vm.getId());
       vm.setMoveWaiting(move != null && move.state() == VmMove.State.WAITING);
       vm.setPlacementGroup(groups.get(vm.getId()));
+      vm.setGuarantee(guarantee(shares.get(vm.getTenantDatacenterGrantId()), vm));
       vm.setBackup(backedUp.get(vm.getId()));
       JobEntity task = tasks.get(vm.getId());
       vm.setCurrentTask(task == null ? null : toVmTask(task));
@@ -163,6 +170,33 @@ public class VmRelatedDataService {
         .collect(
             Collectors.toMap(
                 GrantDatacenterName::getGrantId, GrantDatacenterName::getDatacenterName));
+  }
+
+  private Map<UUID, GrantShare> findShares(List<Vm> vms) {
+    Set<UUID> grantIds =
+        vms.stream().map(Vm::getTenantDatacenterGrantId).collect(Collectors.toSet());
+    return grantRepository.findAllById(grantIds).stream()
+        .collect(
+            Collectors.toMap(
+                TenantDatacenterGrantEntity::getId, grant -> TenantQuotaService.shareOf(grant)));
+  }
+
+  private static VmGuarantee guarantee(GrantShare share, Vm vm) {
+    ComputeSpec compute = vm.getSpec() == null ? null : vm.getSpec().getCompute();
+    if (share == null || compute == null) {
+      return null;
+    }
+    boolean ownCpus = compute.getGuaranteedCpus() != null;
+    boolean ownMemory = compute.getGuaranteedMemoryMb() != null;
+    if (share.cpuPercent() == 0 && share.memoryPercent() == 0 && !ownCpus && !ownMemory) {
+      return null;
+    }
+    Guarantee guarantee = TenantQuotaService.guaranteeOf(share, vm.getSpec());
+    return new VmGuarantee()
+        .cpus(guarantee.cpus())
+        .memoryMb(guarantee.memoryMb())
+        .ownCpus(ownCpus)
+        .ownMemory(ownMemory);
   }
 
   private Map<UUID, String> findContentItemNames(List<Vm> vms) {

@@ -22,9 +22,22 @@ import java.util.UUID;
  * A VM that has a node, also when it is still being built or stopped.
  *
  * @param devices one entry for each device
+ * @param grantId the access of its tenant to the datacenter; null when nothing is guaranteed
  */
 public record PlacedVm(
-    UUID id, UUID nodeId, long memoryMb, int cpus, UUID groupId, List<HeldDevice> devices) {
+    UUID id,
+    UUID nodeId,
+    long memoryMb,
+    int cpus,
+    UUID groupId,
+    List<HeldDevice> devices,
+    UUID grantId,
+    Guarantee guarantee) {
+
+  public PlacedVm(
+      UUID id, UUID nodeId, long memoryMb, int cpus, UUID groupId, List<HeldDevice> devices) {
+    this(id, nodeId, memoryMb, cpus, groupId, devices, null, Guarantee.NONE);
+  }
 
   /**
    * @param address null where the hypervisor picks the device
