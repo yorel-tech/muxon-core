@@ -145,6 +145,8 @@ paths:
     $ref: './datacenters.yaml#/paths/~1datacenters'
   /api/v1/datacenters/{datacenterId}:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}'
+  /api/v1/datacenters/{datacenterId}/capacity-summary:
+    $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1capacity-summary'
   /api/v1/datacenters/{datacenterId}/settings:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1settings'
   /api/v1/datacenters/{datacenterId}/storage-classes:

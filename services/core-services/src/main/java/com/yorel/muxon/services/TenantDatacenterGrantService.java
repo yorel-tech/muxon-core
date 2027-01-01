@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.DatacenterFeature;
 import com.yorel.muxon.api.model.DatacenterSettings;
 import com.yorel.muxon.api.model.EntityReference;
 import com.yorel.muxon.api.model.GetTenantDatacenterEffective200Response;
+import com.yorel.muxon.api.model.GrantGuarantee;
 import com.yorel.muxon.api.model.ResourceLimits;
 import com.yorel.muxon.api.model.StorageUsage;
 import com.yorel.muxon.api.model.TenantDatacenterGrant;
@@ -29,9 +30,12 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.TenantEntity;
+import com.yorel.muxon.db.placement.GrantShare;
+import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.TenantRepository;
+import com.yorel.muxon.services.capacity.DatacenterCapacityService;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -39,13 +43,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -69,7 +76,30 @@ public class TenantDatacenterGrantService {
 
   @Autowired private ObjectMapper objectMapper;
 
+  @Autowired private DatacenterCapacityService capacity;
+
+  @Autowired private PlatformTransactionManager transactionManager;
+
+  /** Changes the limits of a tenant, unless what is guaranteed to it then exceeds the servers. */
+  private TenantDatacenterGrant change(
+      UUID tenantId, UUID datacenterId, Supplier<TenantDatacenterGrant> change) {
+    return new TransactionTemplate(transactionManager)
+        .execute(
+            status -> {
+              grantRepository
+                  .findByTenant_IdAndDatacenter_Id(tenantId, datacenterId)
+                  .ifPresent(grant -> tenantQuotaService.lockGrant(grant.getId()));
+              return capacity.change(datacenterId, change);
+            });
+  }
+
   public TenantDatacenterGrant createTenantDatacenterGrant(
+      UUID tenantId, TenantDatacenterGrantCreate create) {
+    return change(
+        tenantId, create.getDatacenterId(), () -> doCreateTenantDatacenterGrant(tenantId, create));
+  }
+
+  private TenantDatacenterGrant doCreateTenantDatacenterGrant(
       UUID tenantId, TenantDatacenterGrantCreate create) {
     TenantEntity tenant =
         tenantRepository
@@ -141,6 +171,14 @@ public class TenantDatacenterGrantService {
 
   public TenantDatacenterGrant replaceTenantDatacenterGrant(
       UUID tenantId, UUID datacenterId, TenantDatacenterGrant grant) {
+    return change(
+        tenantId,
+        datacenterId,
+        () -> doReplaceTenantDatacenterGrant(tenantId, datacenterId, grant));
+  }
+
+  private TenantDatacenterGrant doReplaceTenantDatacenterGrant(
+      UUID tenantId, UUID datacenterId, TenantDatacenterGrant grant) {
     TenantDatacenterGrantEntity entity =
         grantRepository
             .findByTenant_IdAndDatacenter_Id(tenantId, datacenterId)
@@ -158,6 +196,12 @@ public class TenantDatacenterGrantService {
   }
 
   public TenantDatacenterGrant updateTenantDatacenterGrant(
+      UUID tenantId, UUID datacenterId, TenantDatacenterGrant grant) {
+    return change(
+        tenantId, datacenterId, () -> doUpdateTenantDatacenterGrant(tenantId, datacenterId, grant));
+  }
+
+  private TenantDatacenterGrant doUpdateTenantDatacenterGrant(
       UUID tenantId, UUID datacenterId, TenantDatacenterGrant grant) {
     TenantDatacenterGrantEntity entity =
         grantRepository
@@ -286,6 +330,7 @@ public class TenantDatacenterGrantService {
     grant.setLimits(fromMap(entity.getLimits()));
     grant.setEnabledFeatures(featuresFromStrings(entity.getEnabledFeatures()));
     grant.setOverrideSettings(entity.getOverrideSettings());
+    grant.setGuarantee(guarantee(entity));
     if (entity.getCreatedAt() != null) {
       grant.setCreatedAt(entity.getCreatedAt().atOffset(ZoneOffset.UTC));
     }
@@ -293,6 +338,22 @@ public class TenantDatacenterGrantService {
       grant.setUpdatedAt(entity.getUpdatedAt().atOffset(ZoneOffset.UTC));
     }
     return grant;
+  }
+
+  private GrantGuarantee guarantee(TenantDatacenterGrantEntity entity) {
+    GrantShare share = TenantQuotaService.shareOf(entity);
+    if (share.cpuPercent() == 0 && share.memoryPercent() == 0) {
+      return null;
+    }
+    Guarantee amount = share.amount();
+    Guarantee used = tenantQuotaService.guaranteesUsed(share);
+    return new GrantGuarantee()
+        .cpuPercent(share.cpuPercent())
+        .memoryPercent(share.memoryPercent())
+        .cpus(amount.cpus())
+        .memoryMb(amount.memoryMb())
+        .usedCpus(used.cpus())
+        .usedMemoryMb(used.memoryMb());
   }
 
   private static DatacenterSettings mergeEffectiveSettings(

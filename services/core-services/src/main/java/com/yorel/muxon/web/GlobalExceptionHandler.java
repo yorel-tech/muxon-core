@@ -23,6 +23,7 @@ import com.yorel.muxon.services.InfrastructureAccess;
 import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
+import com.yorel.muxon.web.exceptions.CapacityException;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
@@ -247,6 +248,14 @@ public class GlobalExceptionHandler {
             "QUOTA_EXCEEDED", ex.getMessage(), System.currentTimeMillis(), ex.getViolations());
 
     return ResponseEntity.unprocessableEntity().body(error);
+  }
+
+  /** A guarantee that the datacenter or the tenant has no room for. */
+  @ExceptionHandler(CapacityException.class)
+  public ResponseEntity<ErrorResponse> handleCapacity(CapacityException ex, WebRequest request) {
+    logError("Capacity exceeded", ex, request);
+    return ResponseEntity.unprocessableEntity()
+        .body(new ErrorResponse(ex.getCode(), ex.getMessage(), System.currentTimeMillis()));
   }
 
   /**

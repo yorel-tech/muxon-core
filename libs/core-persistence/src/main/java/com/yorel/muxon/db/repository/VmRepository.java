@@ -230,4 +230,16 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
       value = "SELECT vm_number FROM held_vm_numbers WHERE provider_id = :providerId",
       nativeQuery = true)
   Set<Integer> findHeldNumbers(@Param("providerId") UUID providerId);
+
+  /**
+   * Notes that the hypervisor put a VM back to an older state, so that what it knows about the VM's
+   * guarantee is set again. Does nothing for a VM that never had one.
+   */
+  @Modifying
+  @Query(
+      value =
+          "UPDATE vms SET applied_tuning = 'unknown'"
+              + " WHERE id = :vmId AND applied_tuning IS NOT NULL",
+      nativeQuery = true)
+  void forgetTuning(@Param("vmId") UUID vmId);
 }

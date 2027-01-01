@@ -106,6 +106,8 @@ public final class FakePveCluster implements AutoCloseable {
   private final Map<String, String> cpuFlags = new ConcurrentHashMap<>();
 
   /** The entries of each PCI mapping. */
+  private final Map<Integer, Map<String, String>> tunings = new ConcurrentHashMap<>();
+
   private final Map<String, List<String>> pciMappings = new ConcurrentHashMap<>();
 
   private final Set<Integer> beingBackedUp = ConcurrentHashMap.newKeySet();
@@ -606,6 +608,7 @@ public final class FakePveCluster implements AutoCloseable {
       case "GET /agent/get-host-name", "GET /agent/file-read":
         return new Answer(500, null);
       case "PUT /config", "POST /config":
+        tunings.put(vmid, tuned(tunings.getOrDefault(vmid, Map.of()), form));
         if ("unused0".equals(form.get("delete"))) {
           addedDisks.remove(vmid);
         }
@@ -641,9 +644,30 @@ public final class FakePveCluster implements AutoCloseable {
     created.getOrDefault(vm.vmid(), Map.of()).entrySet().stream()
         .filter(option -> option.getKey().startsWith("hostpci"))
         .forEach(option -> settings.put(option.getKey(), option.getValue()));
+    settings.putAll(tunings.getOrDefault(vm.vmid(), Map.of()));
     settings.put("name", vm.name());
     settings.put("description", vm.notes());
     return settings;
+  }
+
+  private static Map<String, String> tuned(Map<String, String> before, Map<String, String> form) {
+    Map<String, String> options = new HashMap<>(before);
+    List.of(form.getOrDefault("delete", "").split(",")).forEach(options::remove);
+    for (String option : List.of("cpuunits", "balloon")) {
+      if (form.containsKey(option)) {
+        options.put(option, form.get(option));
+      }
+    }
+    return options;
+  }
+
+  /** The CPU weight and minimum memory of a VM, without those that it has by default. */
+  public Map<String, String> tuningOf(String name) {
+    return vms.values().stream()
+        .filter(vm -> vm.name().startsWith(name))
+        .findFirst()
+        .map(vm -> tunings.getOrDefault(vm.vmid(), Map.of()))
+        .orElseThrow();
   }
 
   private long number(Vm vm, String option, long otherwise) {

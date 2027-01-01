@@ -57,4 +57,19 @@ class LibvirtDomainEditsTest {
         LibvirtDomainEdits.snapshotXml("mx1", "a <b> & c")
             .contains("<description>a &lt;b&gt; &amp; c</description>"));
   }
+
+  @Test
+  void setsAndRemovesTheCpuWeight() {
+    String weighted = LibvirtDomainEdits.withCpuWeight(XML, 404);
+    assertTrue(
+        weighted.contains("2</vcpu><cputune><shares>404</shares></cputune><devices>"), weighted);
+    assertTrue(LibvirtDomainEdits.withCpuWeight(weighted, 7).contains("<shares>7</shares>"));
+    assertEquals(XML, LibvirtDomainEdits.withCpuWeight(weighted, null));
+    assertEquals(XML, LibvirtDomainEdits.withCpuWeight(XML, null));
+
+    String pinned = XML.replace("<devices>", "<cputune><period>9</period></cputune><devices>");
+    assertTrue(
+        LibvirtDomainEdits.withCpuWeight(pinned, 5)
+            .contains("<cputune><shares>5</shares><period>9</period></cputune>"));
+  }
 }

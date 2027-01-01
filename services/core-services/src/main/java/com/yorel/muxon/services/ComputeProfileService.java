@@ -197,6 +197,8 @@ public class ComputeProfileService {
       if (requested.getNestedVirtualization() != null) {
         size.setNestedVirtualization(requested.getNestedVirtualization());
       }
+      size.setGuaranteedCpus(requested.getGuaranteedCpus());
+      size.setGuaranteedMemoryMb(requested.getGuaranteedMemoryMb());
     }
     if (size.getCpus() != null && size.getCpus() > MAX_CPUS) {
       throw new IllegalArgumentException(

@@ -22,6 +22,7 @@ import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.placement.ClusterState;
+import com.yorel.muxon.db.placement.GrantShare;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NodeChoice;
 import com.yorel.muxon.db.placement.PlacementRequest;
@@ -29,6 +30,7 @@ import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.GroupView;
 import com.yorel.muxon.db.placement.PlacementStore.NamedType;
 import com.yorel.muxon.db.placement.Strength;
+import com.yorel.muxon.services.capacity.GuaranteeEdition;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -40,6 +42,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -62,6 +65,13 @@ public class VmPlacement {
   public VmPlacement(ObjectProvider<PlacementPolicy> policy, PlacementStore store) {
     this.policy = policy;
     this.store = store;
+  }
+
+  private ObjectProvider<GuaranteeEdition> guarantees;
+
+  @Autowired
+  void setGuarantees(ObjectProvider<GuaranteeEdition> guarantees) {
+    this.guarantees = guarantees;
   }
 
   /**
@@ -91,6 +101,33 @@ public class VmPlacement {
     }
     prepareCpuType(datacenterId, spec.getCompute(), vm);
     prepareDevices(datacenterId, spec);
+    prepareGuarantee(spec.getCompute());
+  }
+
+  private void prepareGuarantee(ComputeSpec compute) {
+    if (compute.getGuaranteedCpus() == null && compute.getGuaranteedMemoryMb() == null) {
+      return;
+    }
+    if (guarantees == null || guarantees.getIfAvailable() == null) {
+      throw unprocessable("Guaranteed CPUs and memory need the Enterprise edition");
+    }
+    requireWithinSize(compute);
+  }
+
+  /** Refuses to guarantee more than the size of a VM. */
+  public static void requireWithinSize(ComputeSpec compute) {
+    Double cpus = compute.getGuaranteedCpus();
+    Long memoryMb = compute.getGuaranteedMemoryMb();
+    if (cpus != null && (cpus < 0 || cpus > compute.getCpus())) {
+      throw new IllegalArgumentException(
+          "The guaranteed CPUs of a VM must be between 0 and its " + compute.getCpus() + " CPUs");
+    }
+    if (memoryMb != null && (memoryMb < 0 || memoryMb > compute.getMemorySizeMb())) {
+      throw new IllegalArgumentException(
+          "The guaranteed memory of a VM must be between 0 and its "
+              + compute.getMemorySizeMb()
+              + " MB");
+    }
   }
 
   private void prepareCpuType(UUID datacenterId, ComputeSpec compute, VmEntity vm) {
@@ -202,6 +239,34 @@ public class VmPlacement {
               });
     }
     NodeChoice.check(cluster, vms);
+  }
+
+  /**
+   * Checks that the server of a VM has room for another size of it. The caller must hold the lock
+   * of the grant and record the size in the same transaction, so that no other VM gets the room.
+   *
+   * @param before the JSON of the spec that the VM has
+   * @throws com.yorel.muxon.db.placement.NoNodeFitsException if the server has no room for what
+   *     grows
+   */
+  public void checkSize(VmEntity vm, String before, String after) {
+    UUID grantId = vm.getTenantDatacenterGrantId();
+    // A VM on an unknown server cannot be checked, and was not before either.
+    if (store == null || vm.getNodeId() == null) {
+      return;
+    }
+    store.lockCapacityOfGrant(grantId);
+    ClusterState cluster = store.load(grantId, store.nodesOf(grantId), List.of(vm.getId()));
+    GrantShare share = store.share(grantId).orElse(GrantShare.NONE);
+    store.requests(List.of(vm.getId())).stream()
+        .findFirst()
+        .ifPresent(
+            stored ->
+                NodeChoice.checkGrowth(
+                    cluster,
+                    vm.getNodeId(),
+                    PlacementStore.withSpec(stored, share, before),
+                    PlacementStore.withSpec(stored, share, after)));
   }
 
   /** Creates a group that belongs to a stack. */

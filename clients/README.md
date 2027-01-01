@@ -61,6 +61,17 @@ muxon vm create ai --datacenter east --compute-profile Large --disk 100 --cpu-ty
 muxon placement-group add-vm db web --datacenter east   # web stays on its server
 ```
 
+`muxon datacenter` shows how much of a datacenter is given out, and says whether its VMs may have more memory than its
+servers. Guarantees (Enterprise) are a part of the limits of a tenant, or an amount for one VM:
+
+```bash
+muxon datacenter capacity east
+muxon datacenter set-capacity east --memory-overcommit=false
+muxon datacenter guarantee east --tenant dev --cpu-percent 50 --memory-percent 50
+muxon vm create db1 --datacenter east --compute-profile Small --disk 20 --guaranteed-memory-mb 4096
+muxon vm guarantee db1 --cpus 2 --memory-mb share   # "share" is the percentage of the tenant
+```
+
 `muxon login` saves the credentials in your user configuration directory (`MUXON_CONFIG` overrides the
 file), readable only by you. A saved token is only sent to the endpoint it was saved for.
 
@@ -83,14 +94,14 @@ See [`examples/basic`](examples/basic/main.tf).
 | Resource | Changes in place | Import ID |
 |---|---|---|
 | `muxon_tenant` | display name | `id` |
-| `muxon_datacenter_grant` | limits | `tenant_id/datacenter_id` |
+| `muxon_datacenter_grant` | limits, guaranteed parts | `tenant_id/datacenter_id` |
 | `muxon_vpc` | name, description | `tenant_id/id` |
 | `muxon_subnet` | none | `tenant_id/vpc_id/id` |
 | `muxon_security_group` | none | `tenant_id/vpc_id/id` |
 | `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
 | `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
 | `muxon_placement_group` | name, rule, strength | `tenant_id/datacenter_id/id` |
-| `muxon_vm` | description, backup policy, placement group | `tenant_id/id` |
+| `muxon_vm` | description, backup policy, placement group, guarantee | `tenant_id/id` |
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
@@ -104,6 +115,9 @@ has. An empty text means no backups.
 
 `placement_group_id`, `cpu_type` and `device` blocks need Enterprise. Another group does not move a VM, and another
 CPU type or device replaces it. `max_devices` of a grant says how many devices the tenant can use.
+
+`guaranteed_cpu_percent` and `guaranteed_memory_percent` of a grant, and `guaranteed_cpus` and `guaranteed_memory_mb` of a
+VM need Enterprise. A VM without them gets the percentage of its tenant.
 
 Data sources `muxon_tenant`, `muxon_datacenter`, `muxon_compute_profile` and `muxon_backup_policy` find an ID
 by `name`.

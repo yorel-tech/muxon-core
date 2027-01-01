@@ -25,13 +25,17 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.Type;
 
 /** Entity for datacenter table. */
 @Entity
 @Table(name = "datacenters")
+// The Enterprise edition writes other columns of the same row.
+@DynamicUpdate
 public class DatacenterEntity {
 
   @Id
@@ -59,6 +63,14 @@ public class DatacenterEntity {
   @Type(value = JsonBinaryType.class)
   @Column(columnDefinition = "jsonb")
   private DatacenterSettings settings;
+
+  /** Memory given to VMs for each MB there is. Null for no limit, 1 for no overcommit. */
+  @Column(name = "memory_ratio")
+  private BigDecimal memoryRatio;
+
+  /** Memory that each server keeps for itself. Null for the default. */
+  @Column(name = "host_memory_mb")
+  private Long hostMemoryMb;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -137,5 +149,21 @@ public class DatacenterEntity {
 
   public void setUpdatedAt(Instant updatedAt) {
     this.updatedAt = updatedAt;
+  }
+
+  public BigDecimal getMemoryRatio() {
+    return memoryRatio;
+  }
+
+  public void setMemoryRatio(BigDecimal memoryRatio) {
+    this.memoryRatio = memoryRatio;
+  }
+
+  public Long getHostMemoryMb() {
+    return hostMemoryMb;
+  }
+
+  public void setHostMemoryMb(Long hostMemoryMb) {
+    this.hostMemoryMb = hostMemoryMb;
   }
 }

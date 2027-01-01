@@ -72,6 +72,8 @@ type Grant struct {
 	Datacenter Ref     `json:"datacenter"`
 	Access     bool    `json:"access"`
 	Limits     *Limits `json:"limits,omitempty"`
+	// Guarantee is nil when nothing is guaranteed.
+	Guarantee *GrantGuarantee `json:"guarantee,omitempty"`
 }
 
 // VPC is a tenant's routing domain.

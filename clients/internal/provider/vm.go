@@ -38,6 +38,8 @@ type vmModel struct {
 	BackupPolicyID   types.String  `tfsdk:"backup_policy_id"`
 	PlacementGroupID types.String  `tfsdk:"placement_group_id"`
 	CPUType          types.String  `tfsdk:"cpu_type"`
+	GuaranteedCPUs   types.Float64 `tfsdk:"guaranteed_cpus"`
+	GuaranteedMemory types.Int64   `tfsdk:"guaranteed_memory_mb"`
 	Devices          []deviceModel `tfsdk:"device"`
 	Status           types.String  `tfsdk:"status"`
 	IPAddresses      types.List    `tfsdk:"ip_addresses"`
@@ -71,7 +73,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	}
 	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A virtual machine. Apart from the description, the backup policy and the placement group, every change replaces it.",
+		Description: "A virtual machine. Apart from the description, the backup policy, the placement group and the guarantee, every change replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id":                  idAttr(),
 			"tenant_id":           fixed("Tenant ID."),
@@ -91,6 +93,10 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"cpu_type": schema.StringAttribute{Optional: true, Computed: true,
 				Description:   "Name of a CPU type of the datacenter (Enterprise). The default of the datacenter when unset.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplaceIfConfigured()}},
+			"guaranteed_cpus": schema.Float64Attribute{Optional: true,
+				Description: "CPUs that the VM always gets (Enterprise). The share of its tenant when unset."},
+			"guaranteed_memory_mb": schema.Int64Attribute{Optional: true,
+				Description: "Memory in MB that the VM always gets (Enterprise). The share of its tenant when unset."},
 			"status": schema.StringAttribute{Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"ip_addresses": schema.ListAttribute{Computed: true, ElementType: types.StringType,
@@ -133,7 +139,8 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 		PlacementGroupID: m.PlacementGroupID.ValueString(),
 		Spec:             muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
 	}
-	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64(), CPUType: m.CPUType.ValueString()}); c != (muxon.Compute{}) {
+	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64(), CPUType: m.CPUType.ValueString(),
+		GuaranteedCPUs: m.GuaranteedCPUs.ValueFloat64Pointer(), GuaranteedMemoryMb: m.GuaranteedMemory.ValueInt64Pointer()}); c != (muxon.Compute{}) {
 		req.Spec.Compute = &c
 	}
 	for _, d := range m.Disks {
@@ -172,6 +179,8 @@ func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 		group = v.PlacementGroup.ID
 	}
 	m.PlacementGroupID = keep(m.PlacementGroupID, group)
+	cpus, memory := v.OwnGuarantee()
+	m.GuaranteedCPUs, m.GuaranteedMemory = types.Float64PointerValue(cpus), types.Int64PointerValue(memory)
 	if v.Spec != nil && v.Spec.Compute != nil && v.Spec.Compute.CPUType != "" {
 		m.CPUType = types.StringValue(v.Spec.Compute.CPUType)
 	} else if m.CPUType.IsUnknown() {
@@ -326,6 +335,13 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 		}
 		if err != nil {
 			resp.Diagnostics.AddError("Cannot change the placement group of the VM", err.Error())
+			return
+		}
+	}
+	if !m.GuaranteedCPUs.Equal(old.GuaranteedCPUs) || !m.GuaranteedMemory.Equal(old.GuaranteedMemory) {
+		if _, err := r.client.SetVMGuarantee(ctx, tenant, id,
+			m.GuaranteedCPUs.ValueFloat64Pointer(), m.GuaranteedMemory.ValueInt64Pointer()); err != nil {
+			resp.Diagnostics.AddError("Cannot change the guarantee of the VM", err.Error())
 			return
 		}
 	}

@@ -116,13 +116,6 @@ components:
           minimum: 512
           maximum: 1048576
           description: Memory size in MB
-        overcommitRatio:
-          type: number
-          format: float
-          minimum: 1.0
-          maximum: 4.0
-          default: 1.0
-          description: Memory overcommit ratio
 
     StorageSpec:
       type: object

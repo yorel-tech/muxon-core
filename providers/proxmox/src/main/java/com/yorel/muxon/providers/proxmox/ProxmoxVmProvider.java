@@ -55,6 +55,7 @@ import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
+import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
 import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import fr.freshperf.pve4j.Proxmox;
@@ -427,6 +428,21 @@ public class ProxmoxVmProvider implements VmProvider {
             Interruptions.rethrow(e);
             logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
             return VmResizeResult.failure("Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> tuneVm(
+      UUID vmId, String externalVmId, VmTuning tuning) {
+    return async(
+        () -> {
+          try {
+            dayTwo().tune(vmid(externalVmId), tuning);
+            return VmOperationResult.success(null);
+          } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
+            return VmOperationResult.failure(e.getMessage());
           }
         });
   }

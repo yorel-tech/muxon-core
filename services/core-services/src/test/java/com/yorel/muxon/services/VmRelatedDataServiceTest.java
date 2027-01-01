@@ -23,13 +23,17 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.JobType;
+import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
+import com.yorel.muxon.api.model.VmGuarantee;
 import com.yorel.muxon.api.model.VmPlacementGroup;
+import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.api.model.VmStatus;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
+import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
@@ -151,5 +155,28 @@ class VmRelatedDataServiceTest {
 
     assertEquals(group, busy.getPlacementGroup());
     assertNull(idle.getPlacementGroup());
+  }
+
+  @Test
+  void showsTheGuaranteeOfATenantWithAShare() {
+    TenantDatacenterGrantEntity grant = new TenantDatacenterGrantEntity();
+    grant.setId(grantId);
+    when(grants.findAllById(any())).thenReturn(List.of(grant));
+    busy.setSpec(new VmSpec().compute(new ComputeSpec().cpus(4).memorySizeMb(4096)));
+    idle.setSpec(
+        new VmSpec()
+            .compute(new ComputeSpec().cpus(4).memorySizeMb(4096).guaranteedMemoryMb(4096L)));
+
+    service.addTo(List.of(busy));
+    assertNull(busy.getGuarantee());
+
+    grant.setGuaranteedCpuPercent(50);
+    service.addTo(List.of(busy, idle));
+    assertEquals(
+        new VmGuarantee().cpus(2.0).memoryMb(0L).ownCpus(false).ownMemory(false),
+        busy.getGuarantee());
+    assertEquals(
+        new VmGuarantee().cpus(2.0).memoryMb(4096L).ownCpus(false).ownMemory(true),
+        idle.getGuarantee());
   }
 }

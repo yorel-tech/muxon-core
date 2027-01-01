@@ -34,6 +34,8 @@ type vmServer struct {
 	groups map[string]map[string]any
 	// refusal is the answer to every new VM.
 	refusal string
+	// guarantees turns it into Enterprise with guarantees.
+	guarantees bool
 }
 
 // placement answers for groups, and says whether the path was one of theirs.
@@ -98,6 +100,16 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, s.refusal)
 	case path == "/api/v1/info" && s.policies != nil:
 		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["data.backup"]}`)
+	case path == "/api/v1/info" && s.guarantees:
+		_, _ = io.WriteString(w, `{"edition":"enterprise","capabilities":["compute.guarantees"]}`)
+	case path == "/vms/vm1/guarantee" && s.guarantees:
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		compute := s.vm["spec"].(map[string]any)["compute"].(map[string]any)
+		compute["guaranteedCpus"], compute["guaranteedMemoryMb"] = req["cpus"], req["memoryMb"]
+		_, _ = io.WriteString(w, `{}`)
+	case path == "/vms/vm1/guarantee":
+		w.WriteHeader(http.StatusNotFound)
 	case path == "/api/v1/info":
 		_, _ = io.WriteString(w, `{"edition":"core","capabilities":[]}`)
 	case path == "/backup-policies" && s.policies != nil:
@@ -122,6 +134,8 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		compute := map[string]any{"cpus": 2, "memorySizeMb": 4096}
 		if asked, ok := req["spec"].(map[string]any)["compute"].(map[string]any); ok && asked["cpuType"] != nil {
 			compute["cpuType"] = asked["cpuType"]
+		} else if ok {
+			compute["guaranteedCpus"], compute["guaranteedMemoryMb"] = asked["guaranteedCpus"], asked["guaranteedMemoryMb"]
 		}
 		req["spec"].(map[string]any)["compute"] = compute
 		if group := req["placement_group_id"]; group != nil {

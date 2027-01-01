@@ -18,6 +18,7 @@ package com.yorel.muxon.controllers;
 import com.yorel.muxon.api.DatacentersApi;
 import com.yorel.muxon.api.model.Datacenter;
 import com.yorel.muxon.api.model.DatacenterCapacity;
+import com.yorel.muxon.api.model.DatacenterCapacitySummary;
 import com.yorel.muxon.api.model.DatacenterCreate;
 import com.yorel.muxon.api.model.DatacenterList;
 import com.yorel.muxon.api.model.DatacenterNetworkCapabilities;
@@ -46,6 +47,7 @@ import com.yorel.muxon.services.DatacentersService;
 import com.yorel.muxon.services.FabricNetworksService;
 import com.yorel.muxon.services.NetworkEdgeNodesService;
 import com.yorel.muxon.services.PublicIpPoolsService;
+import com.yorel.muxon.services.capacity.DatacenterCapacityService;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -61,6 +63,8 @@ import tools.jackson.databind.ObjectMapper;
 public class DatacentersController implements DatacentersApi {
 
   @Autowired private DatacentersService datacentersService;
+
+  @Autowired private DatacenterCapacityService capacity;
 
   @Autowired private FabricNetworksService fabricNetworksService;
 
@@ -89,6 +93,12 @@ public class DatacentersController implements DatacentersApi {
   public ResponseEntity<Datacenter> getDatacenter(UUID datacenterId) {
     Datacenter datacenter = datacentersService.getDatacenter(datacenterId);
     return ResponseEntity.ok(datacenter);
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_READ)
+  public ResponseEntity<DatacenterCapacitySummary> getDatacenterCapacitySummary(UUID datacenterId) {
+    return ResponseEntity.ok(capacity.summary(datacenterId));
   }
 
   @Override

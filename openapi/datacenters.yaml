@@ -117,7 +117,7 @@ components:
 
     DatacenterSettings:
       type: object
-      description: Provider-side defaults & capability descriptors for a datacenter. Overcommit ratios are enterprise-only (muxon-nexus).
+      description: Provider-side defaults & capability descriptors for a datacenter.
       properties:
         providerType:
           $ref: './providers.yaml#/components/schemas/ProviderType'
@@ -142,6 +142,102 @@ components:
           type: object
           additionalProperties: true
           description: Provider-specific settings
+        memoryOvercommitAllowed:
+          type: boolean
+          description: >
+            Whether the VMs on a server may have more memory together than the server can give them.
+            Off for a new datacenter when left out. Leaving it out of a change keeps it as it is.
+        hostMemoryMb:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Memory in MB that each server keeps for itself. 0 is the default, which is 5% of its
+            memory and at least 2 GB; it is then left out of responses. Leaving it out of a change
+            keeps it as it is.
+
+    CapacityAmounts:
+      type: object
+      description: Memory in MB, or CPUs.
+      required: [installed, usable, given, limits, tenantsWithoutLimit, limitsExceedHardware]
+      properties:
+        installed:
+          type: number
+          format: double
+          description: What the servers have
+        usable:
+          type: number
+          format: double
+          description: What VMs can have, before any ratio
+        given:
+          type: number
+          format: double
+          description: What all VMs were given, running or not, also those Muxon does not manage
+        limits:
+          type: number
+          format: double
+          description: The limits of all tenants together
+        tenantsWithoutLimit:
+          type: integer
+        limitsExceedHardware:
+          type: boolean
+          description: Whether tenants were promised more than can be used at the same time
+        ratio:
+          type: number
+          format: double
+          description: How much may be given out for each unit there is. Left out when there is no limit.
+        guaranteed:
+          type: number
+          format: double
+          description: What is guaranteed to tenants. Enterprise only.
+        guaranteedToVms:
+          type: number
+          format: double
+          description: The part of it that VMs use. Enterprise only.
+        guaranteeable:
+          type: number
+          format: double
+          description: What can still be guaranteed. Enterprise only.
+
+    DatacenterCapacitySummary:
+      type: object
+      required: [serverCount, spareServers, memory, cpu]
+      properties:
+        serverCount:
+          type: integer
+        spareServers:
+          type: integer
+          description: Servers whose capacity stays free for a failure
+        memory:
+          $ref: '#/components/schemas/CapacityAmounts'
+        cpu:
+          $ref: '#/components/schemas/CapacityAmounts'
+
+    GrantGuarantee:
+      type: object
+      readOnly: true
+      description: >
+        The part of the limits that is always there for the tenant. Only present when it has one.
+        Set with the Enterprise edition.
+      required: [cpuPercent, memoryPercent, cpus, memoryMb, usedCpus, usedMemoryMb]
+      properties:
+        cpuPercent:
+          type: integer
+        memoryPercent:
+          type: integer
+        cpus:
+          type: number
+          format: double
+        memoryMb:
+          type: integer
+          format: int64
+        usedCpus:
+          type: number
+          format: double
+          description: The guarantees of its VMs together
+        usedMemoryMb:
+          type: integer
+          format: int64
 
     FabricNetworkType:
       type: string
@@ -444,6 +540,8 @@ components:
             $ref: '#/components/schemas/DatacenterFeature'
         overrideSettings:
           $ref: '#/components/schemas/DatacenterSettings'
+        guarantee:
+          $ref: '#/components/schemas/GrantGuarantee'
         createdAt:
           type: string
           format: date-time
@@ -1017,6 +1115,27 @@ paths:
                 $ref: './commons.yaml#/components/schemas/Error'
 
   # Datacenter settings
+  /datacenters/{datacenterId}/capacity-summary:
+    parameters:
+      - $ref: '#/components/parameters/dcId'
+    get:
+      tags: [Datacenters]
+      summary: How much of a datacenter is given out, limited and guaranteed
+      operationId: getDatacenterCapacitySummary
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Capacity summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatacenterCapacitySummary'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+
   /datacenters/{datacenterId}/settings:
     parameters:
       - $ref: '#/components/parameters/dcId'

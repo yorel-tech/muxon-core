@@ -38,6 +38,8 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.services.capacity.DatacenterCapacityService;
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -95,6 +97,8 @@ public class DatacentersService {
   @Autowired(required = false)
   private com.yorel.muxon.db.repository.DatacenterNetworkCapabilitiesRepository
       dcNetworkCapabilitiesRepository;
+
+  @Autowired private DatacenterCapacityService capacity;
 
   /** Create a new datacenter. Provider type is derived from the node cluster's provider. */
   public Datacenter createDatacenter(DatacenterCreate datacenterCreate) {
@@ -154,7 +158,8 @@ public class DatacentersService {
     }
     // Derive provider type from provider
     settings.setProviderType(provider.getType());
-    entity.setSettings(settings);
+    entity.setMemoryRatio(BigDecimal.ONE);
+    applySettings(entity, settings);
 
     Instant now = Instant.now();
     entity.setCreatedAt(now);
@@ -223,7 +228,7 @@ public class DatacentersService {
                 () ->
                     new EntityNotFoundException(
                         "Datacenter with ID " + datacenterId + " not found"));
-    return entity.getSettings();
+    return settingsOf(entity);
   }
 
   /** List datacenters with optional filtering by provider type. */
@@ -255,8 +260,50 @@ public class DatacentersService {
     return datacenterList;
   }
 
+  /**
+   * Takes over settings. What the servers may give out is kept in columns of its own, and stays as
+   * it is when it is left out.
+   */
+  private static void applySettings(DatacenterEntity entity, DatacenterSettings settings) {
+    Boolean overcommit = settings.getMemoryOvercommitAllowed();
+    if (Boolean.FALSE.equals(overcommit)) {
+      entity.setMemoryRatio(BigDecimal.ONE);
+    } else if (Boolean.TRUE.equals(overcommit) && !overcommitAllowed(entity)) {
+      entity.setMemoryRatio(null);
+    }
+    Long hostMemoryMb = settings.getHostMemoryMb();
+    if (hostMemoryMb != null) {
+      entity.setHostMemoryMb(hostMemoryMb == 0 ? null : hostMemoryMb);
+    }
+    entity.setSettings(copy(settings));
+  }
+
+  private static boolean overcommitAllowed(DatacenterEntity entity) {
+    return entity.getMemoryRatio() == null || entity.getMemoryRatio().compareTo(BigDecimal.ONE) > 0;
+  }
+
+  private static DatacenterSettings settingsOf(DatacenterEntity entity) {
+    return copy(entity.getSettings() == null ? new DatacenterSettings() : entity.getSettings())
+        .memoryOvercommitAllowed(overcommitAllowed(entity))
+        .hostMemoryMb(entity.getHostMemoryMb());
+  }
+
+  /** Without what has a column. */
+  private static DatacenterSettings copy(DatacenterSettings settings) {
+    return new DatacenterSettings()
+        .providerType(settings.getProviderType())
+        .vmClasses(settings.getVmClasses())
+        .storageClasses(settings.getStorageClasses())
+        .networkDomains(settings.getNetworkDomains())
+        .providerSpecificSettings(settings.getProviderSpecificSettings());
+  }
+
   /** Replace datacenter (full update). Note: nodeClusterId cannot be modified after creation. */
   public Datacenter replaceDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
+    return capacity.change(datacenterId, () -> doReplaceDatacenter(datacenterId, datacenterUpdate));
+  }
+
+  private Datacenter doReplaceDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     DatacenterEntity entity =
         datacenterRepository
             .findById(datacenterId)
@@ -280,7 +327,7 @@ public class DatacentersService {
 
       // Preserve provider type (cannot be modified)
       newSettings.setProviderType(currentSettings.getProviderType());
-      entity.setSettings(newSettings);
+      applySettings(entity, newSettings);
     }
 
     entity.setUpdatedAt(Instant.now());
@@ -290,6 +337,10 @@ public class DatacentersService {
 
   /** Update datacenter (partial update). */
   public Datacenter updateDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
+    return capacity.change(datacenterId, () -> doUpdateDatacenter(datacenterId, datacenterUpdate));
+  }
+
+  private Datacenter doUpdateDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     DatacenterEntity entity =
         datacenterRepository
             .findById(datacenterId)
@@ -319,7 +370,7 @@ public class DatacentersService {
       if (currentSettings != null) {
         newSettings.setProviderType(currentSettings.getProviderType());
       }
-      entity.setSettings(newSettings);
+      applySettings(entity, newSettings);
     }
 
     entity.setUpdatedAt(Instant.now());
@@ -329,6 +380,12 @@ public class DatacentersService {
 
   /** Replace datacenter settings. Note: providerType is read-only and cannot be modified. */
   public DatacenterSettings replaceDatacenterSettings(
+      UUID datacenterId, DatacenterSettings datacenterSettings) {
+    return capacity.change(
+        datacenterId, () -> doReplaceDatacenterSettings(datacenterId, datacenterSettings));
+  }
+
+  private DatacenterSettings doReplaceDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterEntity entity =
         datacenterRepository
@@ -343,10 +400,10 @@ public class DatacentersService {
     datacenterSettings.setProviderType(
         currentSettings != null ? currentSettings.getProviderType() : null);
 
-    entity.setSettings(datacenterSettings);
+    applySettings(entity, datacenterSettings);
     entity.setUpdatedAt(Instant.now());
     datacenterRepository.save(entity);
-    return datacenterSettings;
+    return settingsOf(entity);
   }
 
   /**
@@ -354,6 +411,12 @@ public class DatacentersService {
    * modified.
    */
   public DatacenterSettings updateDatacenterSettings(
+      UUID datacenterId, DatacenterSettings datacenterSettings) {
+    return capacity.change(
+        datacenterId, () -> doUpdateDatacenterSettings(datacenterId, datacenterSettings));
+  }
+
+  private DatacenterSettings doUpdateDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterEntity entity =
         datacenterRepository
@@ -367,8 +430,7 @@ public class DatacentersService {
     DatacenterSettings mergedSettings =
         currentSettings != null ? currentSettings : new DatacenterSettings();
 
-    // Merge settings (but preserve provider type). Overcommit ratios are enterprise-only, not in
-    // core.
+    // Merge settings (but preserve provider type).
     if (datacenterSettings.getVmClasses() != null) {
       mergedSettings.setVmClasses(datacenterSettings.getVmClasses());
     }
@@ -382,10 +444,12 @@ public class DatacentersService {
       mergedSettings.setProviderSpecificSettings(datacenterSettings.getProviderSpecificSettings());
     }
 
-    entity.setSettings(mergedSettings);
+    mergedSettings.setMemoryOvercommitAllowed(datacenterSettings.getMemoryOvercommitAllowed());
+    mergedSettings.setHostMemoryMb(datacenterSettings.getHostMemoryMb());
+    applySettings(entity, mergedSettings);
     entity.setUpdatedAt(Instant.now());
     datacenterRepository.save(entity);
-    return mergedSettings;
+    return settingsOf(entity);
   }
 
   /** Update datacenter capacity. */
@@ -410,6 +474,10 @@ public class DatacentersService {
     Datacenter datacenter = getDatacenter(datacenterId);
     datacenter.setHealth(null);
     datacenter.setUsage(null);
+    if (datacenter.getSettings() != null) {
+      datacenter.getSettings().setMemoryOvercommitAllowed(null);
+      datacenter.getSettings().setHostMemoryMb(null);
+    }
     datacenter.setCapacity(DatacenterLiveStatus.capacity(datacenter.getCapacity(), null));
     return datacenter;
   }
@@ -450,7 +518,7 @@ public class DatacentersService {
     api.setHealth(DatacenterLiveStatus.health(nodes, Instant.now(), usageStaleAfter));
 
     // Map settings
-    api.setSettings(entity.getSettings());
+    api.setSettings(settingsOf(entity));
 
     if (entity.getCreatedAt() != null) {
       api.setCreatedAt(entity.getCreatedAt().atOffset(ZoneOffset.UTC));

@@ -40,6 +40,11 @@ public class VmPlacements {
     this.ownTransaction = ownTransaction;
   }
 
+  /** The advisory lock for the nodes of a cluster. */
+  public static String lockName(UUID nodeGroup) {
+    return "vm-placement:" + nodeGroup;
+  }
+
   /**
    * Runs a choice in a transaction of its own, while no other copy chooses among nodes of the same
    * groups.
@@ -55,7 +60,7 @@ public class VmPlacements {
                   group ->
                       db.query(
                           "SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))",
-                          new MapSqlParameterSource("name", "vm-placement:" + group),
+                          new MapSqlParameterSource("name", lockName(group)),
                           row -> {}));
           return choice.get();
         });

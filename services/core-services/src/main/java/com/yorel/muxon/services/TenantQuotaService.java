@@ -15,17 +15,23 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.ResourceLimits;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.placement.GrantShare;
+import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.services.capacity.CapacityText;
 import com.yorel.muxon.services.placement.VmPlacement;
+import com.yorel.muxon.web.exceptions.CapacityException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +53,9 @@ import tools.jackson.databind.ObjectMapper;
 public class TenantQuotaService {
 
   private static final long MB_PER_GB = 1024L;
+
+  /** For sums of fractions of a CPU. */
+  private static final double ROUNDING = 1e-6;
 
   private final VmRepository vmRepository;
   private final ObjectMapper objectMapper;
@@ -83,7 +92,91 @@ public class TenantQuotaService {
   /** Like {@link #checkVmFits}, for several VMs that are inserted together. */
   @Transactional(propagation = Propagation.MANDATORY)
   public void checkVmsFit(UUID grantId, List<VmSpec> requestedSpecs) {
-    check(grantId, lockGrant(grantId), sum(requestedSpecs));
+    TenantDatacenterGrantEntity grant = lockGrant(grantId);
+    check(grantId, grant, sum(requestedSpecs));
+    checkGuarantees(grant, List.of(), requestedSpecs);
+  }
+
+  /** What is guaranteed to the tenant, and how its VMs share it. */
+  public static GrantShare shareOf(TenantDatacenterGrantEntity grant) {
+    Map<String, Object> limits = grant.getLimits() == null ? Map.of() : grant.getLimits();
+    Long maxMemoryGb = limit(limits, "maxMemoryGb");
+    return new GrantShare(
+        grant.getId(),
+        grant.getGuaranteedCpuPercent(),
+        grant.getGuaranteedMemoryPercent(),
+        limit(limits, "maxCpus"),
+        maxMemoryGb == null ? null : maxMemoryGb * MB_PER_GB);
+  }
+
+  private static Long limit(Map<String, Object> limits, String name) {
+    return limits.get(name) instanceof Number number ? number.longValue() : null;
+  }
+
+  /** The guarantee of a VM with this spec. */
+  public static Guarantee guaranteeOf(GrantShare share, VmSpec spec) {
+    ComputeSpec compute = spec == null ? null : spec.getCompute();
+    return compute == null
+        ? Guarantee.NONE
+        : Guarantee.of(
+            share,
+            (int) orZero(compute.getCpus()),
+            orZero(compute.getMemorySizeMb()),
+            compute.getGuaranteedCpus(),
+            compute.getGuaranteedMemoryMb());
+  }
+
+  private static Guarantee guaranteesOf(GrantShare share, List<VmSpec> specs) {
+    return specs.stream()
+        .map(spec -> guaranteeOf(share, spec))
+        .reduce(Guarantee.NONE, Guarantee::plus);
+  }
+
+  /** What the VMs of a tenant have guaranteed together. */
+  @Transactional(readOnly = true)
+  public Guarantee guaranteesUsed(GrantShare share) {
+    return guaranteesOf(share, countedSpecs(share.grantId()));
+  }
+
+  private void checkGuarantees(
+      TenantDatacenterGrantEntity grant, List<VmSpec> before, List<VmSpec> after) {
+    GrantShare share = shareOf(grant);
+    Guarantee growth = guaranteesOf(share, after).minus(guaranteesOf(share, before));
+    if (growth.cpus() <= ROUNDING && growth.memoryMb() <= 0) {
+      return;
+    }
+    Guarantee left = share.amount().minus(guaranteesUsed(share));
+    List<String> exceeded = new ArrayList<>();
+    if (growth.cpus() > ROUNDING && growth.cpus() > left.cpus() + ROUNDING) {
+      exceeded.add(CapacityText.cpus(left.cpus()));
+    }
+    if (growth.memoryMb() > 0 && growth.memoryMb() > left.memoryMb()) {
+      exceeded.add(CapacityText.memory(left.memoryMb()));
+    }
+    if (!exceeded.isEmpty()) {
+      throw new CapacityException(
+          CapacityException.GUARANTEE_EXCEEDED,
+          "This is more than what is left of the capacity guaranteed to the tenant: "
+              + String.join(" and ", exceeded)
+              + ". Lower the guarantee of this or another VM.");
+    }
+  }
+
+  /**
+   * Lowers the guarantee of a VM that exists already to what is left, because it cannot be refused.
+   * Holds the limits like {@link #checkVmFits}.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public void fitGuarantee(UUID grantId, VmSpec spec) {
+    GrantShare share = shareOf(lockGrant(grantId));
+    Guarantee wanted = guaranteeOf(share, spec);
+    Guarantee left = share.amount().minus(guaranteesUsed(share)).or(Guarantee.NONE);
+    if (wanted.cpus() > left.cpus() + ROUNDING) {
+      spec.getCompute().setGuaranteedCpus(left.cpus());
+    }
+    if (wanted.memoryMb() > left.memoryMb()) {
+      spec.getCompute().setGuaranteedMemoryMb(left.memoryMb());
+    }
   }
 
   /** Fails if adding {@code requested} to what the grant uses would exceed one of its limits. */
@@ -210,15 +303,19 @@ public class TenantQuotaService {
             byClass,
             // The devices of a VM cannot change.
             Map.of()));
+    checkGuarantees(grant, List.of(current), List.of(next));
   }
 
   /** Resources currently counted against a grant. */
   @Transactional(readOnly = true)
   public Usage getUsage(UUID grantId) {
-    return sum(
-        vmRepository.findSpecsCountedAgainstGrant(grantId).stream()
-            .map(json -> objectMapper.readValue(json, VmSpec.class))
-            .toList());
+    return sum(countedSpecs(grantId));
+  }
+
+  private List<VmSpec> countedSpecs(UUID grantId) {
+    return vmRepository.findSpecsCountedAgainstGrant(grantId).stream()
+        .map(json -> objectMapper.readValue(json, VmSpec.class))
+        .toList();
   }
 
   private static Usage sum(Iterable<VmSpec> specs) {
