@@ -32,6 +32,8 @@ import com.yorel.muxon.api.model.Resources;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
@@ -53,11 +55,13 @@ class ProviderUsageRefresherTest {
 
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final NodeClusterRepository clusters = mock(NodeClusterRepository.class);
+  private final PlacementStore placements = mock(PlacementStore.class);
   private final ProviderUsageRefresher refresher =
       new ProviderUsageRefresher(
           mock(ProviderRepository.class),
           nodes,
           clusters,
+          placements,
           mock(PlatformTransactionManager.class),
           ExclusiveWork.withinProcess(),
           5);
@@ -186,5 +190,31 @@ class ProviderUsageRefresherTest {
 
     verify(nodes, never()).save(any());
     verify(clusters, never()).save(any());
+  }
+
+  @Test
+  void storesTheFactsThatPlacementNeedsAndFollowsMovedVms() {
+    NodeEntity first = node("pve1", Node.StatusEnum.READY);
+    when(nodes.findByProviderId(provider.getId())).thenReturn(List.of(first));
+    ManagedVm moved =
+        new ManagedVm(UUID.randomUUID(), "web", "100", UUID.randomUUID(), false, false);
+    when(placements.managedVms(provider.getId())).thenReturn(List.of(moved));
+    responseBody =
+        """
+        {"data":[{"type":"node","node":"pve1","status":"online","maxcpu":8},
+                 {"type":"storage","node":"pve1","storage":"nfs"},
+                 {"type":"storage","node":"pve1","storage":"local"},
+                 {"type":"qemu","node":"pve1","vmid":100,"maxcpu":4,"maxmem":1073741824},
+                 {"type":"qemu","node":"pve1","vmid":200,"maxcpu":2,"maxmem":1073741824}]}
+        """;
+
+    refresher.refresh(provider);
+
+    assertEquals(List.of("local", "nfs"), first.getStorages());
+    assertEquals(1, first.getOtherGuests());
+    assertEquals(1024, first.getOtherMemoryMb());
+    verify(placements).moved(moved, first.getId());
+    // The mappings could not be read, which says nothing about the devices.
+    assertNull(first.getDevices());
   }
 }

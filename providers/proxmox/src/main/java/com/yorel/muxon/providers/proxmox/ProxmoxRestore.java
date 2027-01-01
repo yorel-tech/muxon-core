@@ -104,6 +104,7 @@ final class ProxmoxRestore {
       String notes = ProxmoxVmBuild.ownerNote(request.vmId());
       configure(
           node, vmid, ProxmoxVmProvider.proxmoxName(request.name(), request.vmId()), notes, nics);
+      removeDevices(node, vmid);
       // The rules in the backup are for the network cards that it had.
       deleteRules(node, vmid);
       return new RestoredVm(vmid, node);
@@ -341,6 +342,17 @@ final class ProxmoxRestore {
       changes.put("delete", String.join(",", remove));
     }
     client.putForm(vmPath(node, vmid) + "/config", changes);
+  }
+
+  /** The devices of the VM in the backup belong to that VM, and a new one must ask for its own. */
+  private void removeDevices(String node, int vmid) {
+    List<String> devices =
+        client.get(vmPath(node, vmid) + "/config").propertyNames().stream()
+            .filter(key -> key.matches("hostpci\\d+"))
+            .toList();
+    if (!devices.isEmpty()) {
+      client.putForm(vmPath(node, vmid) + "/config", Map.of("delete", String.join(",", devices)));
+    }
   }
 
   private void deleteRules(String node, int vmid) {

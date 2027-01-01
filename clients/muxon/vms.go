@@ -25,12 +25,16 @@ type VMSpec struct {
 	Compute *Compute `json:"compute,omitempty"`
 	Storage Storage  `json:"storage"`
 	Network *Network `json:"network,omitempty"`
+	// Devices need Enterprise.
+	Devices []Device `json:"devices,omitempty"`
 }
 
 // Compute is the size of a VM. A zero value is taken from the compute profile or the template.
 type Compute struct {
 	CPUs         int64 `json:"cpus,omitempty"`
 	MemorySizeMb int64 `json:"memorySizeMb,omitempty"`
+	// CPUType is the name of a CPU type of the datacenter (Enterprise).
+	CPUType string `json:"cpuType,omitempty"`
 }
 
 // Storage is the disks of a VM.
@@ -57,6 +61,8 @@ type VM struct {
 	Spec          *VMSpec  `json:"spec,omitempty"`
 	// Backup is nil in an edition without backups.
 	Backup *VMBackupSummary `json:"backup,omitempty"`
+	// PlacementGroup is nil when the VM is in none.
+	PlacementGroup *VMPlacementGroup `json:"placement_group,omitempty"`
 }
 
 // VMCreate asks for a new VM.
@@ -72,6 +78,8 @@ type VMCreate struct {
 	ApprovalNote string `json:"approval_note,omitempty"`
 	// BackupPolicyID needs Enterprise. The default of the tenant applies when it is empty.
 	BackupPolicyID string `json:"backup_policy_id,omitempty"`
+	// PlacementGroupID needs Enterprise.
+	PlacementGroupID string `json:"placement_group_id,omitempty"`
 }
 
 // Job is work the server does after it has accepted a request.

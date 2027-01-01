@@ -95,8 +95,10 @@ public class RoleRegistry {
   /** Actions of the enterprise edition that the workload roles have where they exist. */
   private static final Map<String, Set<String>> EDITION_ACTIONS =
       Map.of(
-          WORKLOAD_OPERATOR, Set.of("backup:read", "backup:create"),
-          WORKLOAD_USER, Set.of("backup:read"));
+          WORKLOAD_OPERATOR,
+              Set.of(
+                  "backup:read", "backup:create", "placement_group:read", "placement_group:manage"),
+          WORKLOAD_USER, Set.of("backup:read", "placement_group:read"));
 
   private final PermissionRegistry permissionRegistry;
 
@@ -314,6 +316,16 @@ public class RoleRegistry {
             "create", actions.contains("backup:create"),
             "manage", actions.contains("backup:manage"),
             "restore", actions.contains("backup:restore")));
+
+    out.put(
+        "placement",
+        Map.of(
+            "viewGroups", actions.contains("placement_group:read"),
+            "manageGroups", actions.contains("placement_group:manage"),
+            "viewPolicies", actions.contains("placement_policy:read"),
+            "managePolicies", actions.contains("placement_policy:manage"),
+            "viewHardware", actions.contains("hardware_type:read"),
+            "manageHardware", actions.contains("hardware_type:manage")));
 
     out.put(
         "orchestration",

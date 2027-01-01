@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.db.placement.Refusal;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -85,5 +88,20 @@ public class OperationErrorTextTest {
   void noErrorStaysNoError() {
     assertNull(text.forCaller(null));
     assertEquals("", text.forCaller(""));
+  }
+
+  @Test
+  void aTenantReadsWhichRuleKeptAVmFromBeingPlacedButNoServer() {
+    String error =
+        new Refusal(
+                "web",
+                Map.of("pve1", List.of(new Refusal.Broken(Refusal.Rule.CPU_TYPE, "x86-64-v3"))))
+            .textForAdministrator();
+
+    assertEquals(
+        "No server can run the VM \"web\": no server fits the CPU type \"x86-64-v3\".",
+        text.forCaller(error));
+    when(access.isAllowed()).thenReturn(true);
+    assertEquals(error, text.forCaller(error));
   }
 }

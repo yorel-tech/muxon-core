@@ -43,6 +43,18 @@ components:
                 $ref: '#/components/schemas/NetworkSpec'
             os:
               $ref: '#/components/schemas/OsSpec'
+            cpuType:
+              type: string
+              maxLength: 63
+              description: >
+                Name of the CPU type of VMs created from the profile (Enterprise). Every datacenter in
+                which the profile is used must offer it. Cannot be combined with HOST_PASSTHROUGH.
+            devices:
+              type: array
+              maxItems: 16
+              description: Devices that VMs created from the profile ask for (Enterprise).
+              items:
+                $ref: './vms.yaml#/components/schemas/DeviceRequest'
             providerExtensions:
               type: object
               description: Provider-specific extensions

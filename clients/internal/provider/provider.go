@@ -128,6 +128,7 @@ func (p *muxonProvider) Resources(context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newTenantResource, newGrantResource, newVPCResource, newSubnetResource,
 		newSecurityGroupResource, newSecurityGroupRuleResource, newStackResource, newVMResource,
+		newPlacementGroupResource,
 	}
 }
 

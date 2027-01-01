@@ -19,6 +19,7 @@ import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmBackupSummary;
+import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
@@ -31,6 +32,7 @@ import com.yorel.muxon.services.backup.VmBackups;
 import com.yorel.muxon.services.leases.Lease;
 import com.yorel.muxon.services.leases.LeaseModels;
 import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.placement.VmPlacement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -79,6 +81,13 @@ public class VmRelatedDataService {
     this.actions = actions;
   }
 
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
   private VmBackups backups = VmBackups.NONE;
 
   @Autowired
@@ -97,7 +106,10 @@ public class VmRelatedDataService {
     Map<UUID, Set<VmAction>> closed = actions.closedActions(vms.stream().map(Vm::getId).toList());
     Map<UUID, VmBackupSummary> backedUp = backups.summaries(vms.stream().map(Vm::getId).toList());
 
+    Map<UUID, VmPlacementGroup> groups = placement.groupsOf(vms.stream().map(Vm::getId).toList());
+
     for (Vm vm : vms) {
+      vm.setPlacementGroup(groups.get(vm.getId()));
       vm.setBackup(backedUp.get(vm.getId()));
       JobEntity task = tasks.get(vm.getId());
       vm.setCurrentTask(task == null ? null : toVmTask(task));

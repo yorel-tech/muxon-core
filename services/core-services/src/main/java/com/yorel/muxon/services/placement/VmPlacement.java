@@ -1,0 +1,245 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services.placement;
+
+import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.VmPlacementGroup;
+import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.ClusterState;
+import com.yorel.muxon.db.placement.GroupRule;
+import com.yorel.muxon.db.placement.NodeChoice;
+import com.yorel.muxon.db.placement.PlacementRequest;
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.GroupView;
+import com.yorel.muxon.db.placement.PlacementStore.NamedType;
+import com.yorel.muxon.db.placement.Strength;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * What new VMs ask of the node they go on. The API refuses a VM that no node can take, and the
+ * worker decides again with the same rules when it builds the VM.
+ */
+@Component
+public class VmPlacement {
+
+  public static final int MAX_DEVICES = 16;
+
+  /** Knows no node and no rule. */
+  public static final VmPlacement NONE = new VmPlacement(null, null);
+
+  private final ObjectProvider<PlacementPolicy> policy;
+  private final PlacementStore store;
+
+  public VmPlacement(ObjectProvider<PlacementPolicy> policy, PlacementStore store) {
+    this.policy = policy;
+    this.store = store;
+  }
+
+  /**
+   * @throws ResponseStatusException with 422 if this edition has no placement rules
+   */
+  public PlacementPolicy requireEdition() {
+    PlacementPolicy active = policy == null ? null : policy.getIfAvailable();
+    if (active == null) {
+      throw unprocessable("Placement groups, CPU types and devices need the Enterprise edition");
+    }
+    return active;
+  }
+
+  /**
+   * Checks what a new VM names and puts it on the VM, which is not saved yet.
+   *
+   * @param groupId its placement group, or null
+   */
+  public void prepare(
+      UUID tenantId, UUID grantId, UUID datacenterId, UUID groupId, VmSpec spec, VmEntity vm) {
+    if (groupId != null) {
+      requireEdition().requireGroupAccess(tenantId);
+      if (!store.isGroupOf(groupId, grantId)) {
+        throw new EntityNotFoundException("Placement group not found: " + groupId);
+      }
+      vm.setPlacementGroupId(groupId);
+    }
+    prepareCpuType(datacenterId, spec.getCompute(), vm);
+    prepareDevices(datacenterId, spec);
+  }
+
+  private void prepareCpuType(UUID datacenterId, ComputeSpec compute, VmEntity vm) {
+    boolean nested = Boolean.TRUE.equals(compute.getNestedVirtualization());
+    String name = compute.getCpuType();
+    if (name != null && !name.isBlank()) {
+      requireEdition();
+      if (nested) {
+        throw new IllegalArgumentException(
+            "A VM with nested virtualization has the CPU of its server, so it cannot have a CPU"
+                + " type");
+      }
+      NamedType type =
+          store
+              .cpuType(datacenterId, name)
+              .orElseThrow(
+                  () ->
+                      unprocessable("The datacenter does not offer the CPU type \"" + name + "\""));
+      vm.setCpuTypeId(type.id());
+      return;
+    }
+    compute.setCpuType(null);
+    if (!nested && store != null) {
+      store
+          .defaultCpuType(datacenterId)
+          .ifPresent(
+              type -> {
+                compute.setCpuType(type.name());
+                vm.setCpuTypeId(type.id());
+              });
+    }
+  }
+
+  private void prepareDevices(UUID datacenterId, VmSpec spec) {
+    Map<String, Integer> wanted = devices(spec);
+    if (wanted.isEmpty()) {
+      spec.setDevices(null);
+      return;
+    }
+    requireEdition();
+    if (wanted.values().stream().mapToInt(Integer::intValue).sum() > MAX_DEVICES) {
+      throw new IllegalArgumentException("A VM can have at most " + MAX_DEVICES + " devices");
+    }
+    Map<String, UUID> offered = store.deviceTypes(datacenterId);
+    wanted
+        .keySet()
+        .forEach(
+            name -> {
+              if (!offered.containsKey(name)) {
+                throw unprocessable(
+                    "The datacenter does not offer devices of the type \"" + name + "\"");
+              }
+            });
+    // One entry for each type, as the limits and the other readers of the spec expect.
+    spec.setDevices(
+        wanted.entrySet().stream()
+            .map(entry -> new DeviceRequest().type(entry.getKey()).count(entry.getValue()))
+            .toList());
+  }
+
+  /** How many devices of each type a spec asks for. */
+  public static Map<String, Integer> devices(VmSpec spec) {
+    Map<String, Integer> wanted = new LinkedHashMap<>();
+    if (spec != null && spec.getDevices() != null) {
+      for (DeviceRequest device : spec.getDevices()) {
+        wanted.merge(
+            device.getType(), device.getCount() == null ? 1 : device.getCount(), Integer::sum);
+      }
+    }
+    return wanted;
+  }
+
+  /** Gives a VM that was just saved its devices. Which ones they are is decided with its node. */
+  public void created(UUID datacenterId, UUID vmId, VmSpec spec) {
+    Map<String, Integer> wanted = devices(spec);
+    if (wanted.isEmpty() || store == null) {
+      return;
+    }
+    Map<String, UUID> offered = store.deviceTypes(datacenterId);
+    List<UUID> slots = new ArrayList<>();
+    wanted.forEach((name, count) -> slots.addAll(Collections.nCopies(count, offered.get(name))));
+    store.addDevices(vmId, slots);
+  }
+
+  /**
+   * Checks that new VMs, which are saved but not built, can all get a node. Nothing is held for
+   * them, so another VM can still take the last place.
+   *
+   * @param asksForOs whether the caller can say what the operating system is
+   * @throws com.yorel.muxon.db.placement.NoNodeFitsException if one of them cannot
+   */
+  public void check(UUID grantId, Collection<UUID> vmIds, boolean asksForOs) {
+    List<UUID> nodes = store == null ? List.of() : store.nodesOf(grantId);
+    if (nodes.isEmpty() || vmIds.isEmpty()) {
+      return;
+    }
+    ClusterState cluster = store.load(grantId, nodes, vmIds);
+    List<PlacementRequest> vms = store.requests(vmIds);
+    if (asksForOs && cluster.policies().stream().anyMatch(rule -> !rule.osTypes().isEmpty())) {
+      vms.stream()
+          .filter(vm -> vm.traits().os() == null)
+          .findFirst()
+          .ifPresent(
+              vm -> {
+                throw unprocessable(
+                    "Set spec.os.type of the VM \""
+                        + vm.name()
+                        + "\". In this datacenter, the operating system decides where a VM runs.");
+              });
+    }
+    NodeChoice.check(cluster, vms);
+  }
+
+  /** Creates a group that belongs to a stack. */
+  public UUID createGroup(
+      UUID tenantId, UUID grantId, UUID stackId, String name, GroupRule.Kind kind, boolean must) {
+    requireEdition().requireGroupAccess(tenantId);
+    if (store.hasGroupNamed(grantId, name)) {
+      throw new IllegalStateException("The datacenter already has a placement group named " + name);
+    }
+    return store.createGroup(
+        grantId, stackId, name, kind, must ? Strength.REQUIRED : Strength.PREFERRED);
+  }
+
+  /** The placement groups of VMs, by VM. A VM without one is not in the map. */
+  public Map<UUID, VmPlacementGroup> groupsOf(Collection<UUID> vmIds) {
+    if (store == null || vmIds.isEmpty()) {
+      return Map.of();
+    }
+    Map<UUID, UUID> groupIds = store.groupIdsOf(vmIds);
+    Map<UUID, VmPlacementGroup> groups =
+        store.groups(groupIds.values()).stream()
+            .map(VmPlacement::toApi)
+            .collect(Collectors.toMap(VmPlacementGroup::getId, Function.identity()));
+    Map<UUID, VmPlacementGroup> byVm = new HashMap<>();
+    groupIds.forEach((vm, group) -> byVm.put(vm, groups.get(group)));
+    return byVm;
+  }
+
+  private static VmPlacementGroup toApi(GroupView group) {
+    return new VmPlacementGroup()
+        .id(group.rule().id())
+        .name(group.rule().name())
+        .rule(VmPlacementGroup.RuleEnum.fromValue(group.rule().kind().name()))
+        .strength(VmPlacementGroup.StrengthEnum.fromValue(group.rule().strength().name()))
+        .state(VmPlacementGroup.StateEnum.fromValue(group.state().name()));
+  }
+
+  private static ResponseStatusException unprocessable(String message) {
+    return new ResponseStatusException(HttpStatusCode.valueOf(422), message);
+  }
+}

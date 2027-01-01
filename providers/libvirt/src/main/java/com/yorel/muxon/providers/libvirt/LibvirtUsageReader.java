@@ -88,14 +88,20 @@ public final class LibvirtUsageReader {
         cpuNanos += Math.max(0, entry.getValue().cpuTime - earlier.cpuTime);
       }
     }
+    List<StorageUsage> pools = new ArrayList<>();
+    List<String> poolNames = new ArrayList<>();
+    readPools(connection, nodeKey, pools, poolNames);
     return new NodeUsage(
         true,
         cpus,
-        LibvirtNodeInventorySupport.sockets(info),
         Math.min(cpus, (double) cpuNanos / elapsedNanos),
         info.memory * 1024,
         memoryKib * 1024,
-        readPools(connection, nodeKey));
+        pools,
+        poolNames,
+        LibvirtHardware.guests(connection),
+        LibvirtHardware.read(connection, LibvirtNodeInventorySupport.sockets(info)),
+        LibvirtHardware.devices(connection));
   }
 
   private static Map<Integer, DomainInfo> runningDomains(Connect connection)
@@ -116,11 +122,14 @@ public final class LibvirtUsageReader {
     return domains;
   }
 
-  private static List<StorageUsage> readPools(Connect connection, String nodeKey)
+  private static void readPools(
+      Connect connection, String nodeKey, List<StorageUsage> pools, List<String> names)
       throws LibvirtException {
-    List<StorageUsage> pools = new ArrayList<>();
+    // The driver starts the pool "default" when it is off, so the ones that are off count as well.
+    names.addAll(List.of(connection.listDefinedStoragePools()));
     Set<String> directoryFilesystems = new HashSet<>();
     for (String name : connection.listStoragePools()) {
+      names.add(name);
       try {
         StoragePool pool = connection.storagePoolLookupByName(name);
         try {
@@ -140,7 +149,6 @@ public final class LibvirtUsageReader {
         // The pool was stopped after it was listed.
       }
     }
-    return pools;
   }
 
   static StorageUsage toUsage(

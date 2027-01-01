@@ -48,6 +48,14 @@ tables:
       last_seen_at: { type: timestamptz, nullable: true }
       credentials: { type: jsonb, nullable: true }
       ip_addresses: { type: text[], nullable: true }
+      cpu_vendor: { type: text, nullable: true }
+      cpu_flags: { type: text[], nullable: true }
+      cpu_models: { type: text[], nullable: true }
+      storages: { type: text[], nullable: true }
+      devices: { type: jsonb, nullable: true }
+      other_guests: { type: int, nullable: false }
+      other_vcpus: { type: int, nullable: false }
+      other_memory_mb: { type: bigint, nullable: false }
       metadata: { type: jsonb, nullable: true }
       created_at: { type: timestamptz, nullable: false }
       updated_at: { type: timestamptz, nullable: false }
@@ -589,6 +597,80 @@ tables:
       version: { type: bigint, nullable: false }
       content_item_id: { type: uuid, nullable: true, references: content_items.id }
       attached_iso_item_ids: { type: uuid[], nullable: true }
+      placement_group_id: { type: uuid, nullable: true, references: placement_groups.id }
+      cpu_type_id: { type: uuid, nullable: true, references: cpu_types.id }
+
+  vm_devices:
+    columns:
+      vm_id: { type: uuid, nullable: false, primary_key: true, references: vms.id }
+      slot: { type: integer, nullable: false, primary_key: true }
+      device_type_id: { type: uuid, nullable: false, references: device_types.id }
+      address: { type: text, nullable: true }
+
+  placement_groups:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      tenant_datacenter_grant_id: { type: uuid, nullable: false, references: tenant_datacenter_grants.id }
+      stack_id: { type: uuid, nullable: true, references: stack.id }
+      name: { type: varchar(320), nullable: false }
+      rule: { type: text, nullable: false }
+      strength: { type: text, nullable: false }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  host_groups:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      datacenter_id: { type: uuid, nullable: false, references: datacenters.id }
+      name: { type: varchar(63), nullable: false }
+      description: { type: text, nullable: true }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  host_group_nodes:
+    columns:
+      host_group_id: { type: uuid, nullable: false, primary_key: true, references: host_groups.id }
+      node_id: { type: uuid, nullable: false, primary_key: true, references: nodes.id }
+
+  cpu_types:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      datacenter_id: { type: uuid, nullable: false, references: datacenters.id }
+      name: { type: varchar(63), nullable: false }
+      description: { type: text, nullable: true }
+      model: { type: text, nullable: false }
+      flags: { type: text[], nullable: false }
+      vendor: { type: text, nullable: true }
+      is_default: { type: boolean, nullable: false }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  device_types:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      datacenter_id: { type: uuid, nullable: false, references: datacenters.id }
+      name: { type: varchar(63), nullable: false }
+      description: { type: text, nullable: true }
+      source: { type: text, nullable: false }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
+
+  placement_policies:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      datacenter_id: { type: uuid, nullable: false, references: datacenters.id }
+      name: { type: varchar(63), nullable: false }
+      description: { type: text, nullable: true }
+      host_group_id: { type: uuid, nullable: false, references: host_groups.id }
+      effect: { type: text, nullable: false }
+      strength: { type: text, nullable: false }
+      exclusive: { type: boolean, nullable: false }
+      os_types: { type: text[], nullable: false }
+      tenant_ids: { type: uuid[], nullable: false }
+      template_ids: { type: uuid[], nullable: false }
+      device_type_ids: { type: uuid[], nullable: false }
+      created_at: { type: timestamptz, nullable: false }
+      updated_at: { type: timestamptz, nullable: false }
 
   compute_profiles:
     columns:

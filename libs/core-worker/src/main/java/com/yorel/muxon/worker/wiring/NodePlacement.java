@@ -15,23 +15,20 @@
  */
 package com.yorel.muxon.worker.wiring;
 
-import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.db.claims.VmPlacements;
 import com.yorel.muxon.db.claims.VmPlacements.Placement;
 import com.yorel.muxon.db.model.NodeEntity;
-import com.yorel.muxon.db.repository.VmRepository;
-import com.yorel.muxon.providers.VmComputeSize;
-import java.util.Comparator;
+import com.yorel.muxon.db.placement.NodeChoice;
+import com.yorel.muxon.db.placement.PlacedVm;
+import com.yorel.muxon.db.placement.PlacementRequest;
+import com.yorel.muxon.db.placement.PlacementStore;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
 
 /**
- * Picks the node for a new VM: of the ready nodes, the one with the most memory not yet given to a
- * VM. Between equals it takes the one with the fewest VMs.
+ * Picks the node for a new VM with {@link NodeChoice}, on every hypervisor alike.
  *
  * <p>A VM's node is stored only some time after the provider has built it, so the picks made here
  * are kept in {@link VmPlacements} until then, where all orchestrators see them.
@@ -39,77 +36,51 @@ import org.springframework.stereotype.Component;
 @Component
 public class NodePlacement {
 
-  private static final class Load {
-    private long memoryMb;
-    private int vms;
-
-    private void add(long memory) {
-      memoryMb += memory;
-      vms++;
-    }
-  }
-
-  private final VmRepository vmRepository;
+  private final PlacementStore store;
   private final VmPlacements placements;
 
-  public NodePlacement(VmRepository vmRepository, VmPlacements placements) {
-    this.vmRepository = vmRepository;
+  public NodePlacement(PlacementStore store, VmPlacements placements) {
+    this.store = store;
     this.placements = placements;
   }
 
   /**
    * @param vmId the VM to place; asking again for the same VM gives the same node, unless it went
    *     down
-   * @param memoryMb the memory the VM asks for
    * @param candidates the nodes it may go on, not empty
+   * @throws com.yorel.muxon.db.placement.NoNodeFitsException if a rule keeps the VM off all of them
    */
-  public NodeEntity choose(UUID vmId, long memoryMb, List<NodeEntity> candidates) {
+  public NodeEntity choose(UUID grantId, UUID vmId, List<NodeEntity> candidates) {
     List<UUID> groups = candidates.stream().map(NodePlacement::groupOf).toList();
-    return placements.choose(groups, () -> chooseAlone(vmId, memoryMb, candidates));
+    return placements.choose(groups, () -> chooseAlone(grantId, vmId, candidates));
   }
 
-  private NodeEntity chooseAlone(UUID vmId, long memoryMb, List<NodeEntity> candidates) {
+  private NodeEntity chooseAlone(UUID grantId, UUID vmId, List<NodeEntity> candidates) {
     List<NodeEntity> ready = candidates.stream().filter(NodeEntity::isActive).toList();
-    List<NodeEntity> nodes = ready.isEmpty() ? candidates : ready;
-
     placements.removeSettled();
     Optional<NodeEntity> earlier =
-        placements
-            .nodeOf(vmId)
-            .flatMap(id -> nodes.stream().filter(node -> node.getId().equals(id)).findFirst());
+        placements.nodeOf(vmId).flatMap(id -> find(ready.isEmpty() ? candidates : ready, id));
     if (earlier.isPresent()) {
       return earlier.get();
     }
-    Map<UUID, Load> loads =
-        nodes.stream().collect(Collectors.toMap(NodeEntity::getId, node -> new Load()));
-    vmRepository
-        .findPlacedOn(loads.keySet(), VmStatus.DELETED)
-        .forEach(
-            vm -> loads.get(vm.getNodeId()).add(VmComputeSize.fromSpec(vm.getSpec()).memoryMb()));
-    placements
-        .on(loads.keySet(), vmId)
-        .forEach(placement -> loads.get(placement.nodeId()).add(placement.memoryMb()));
+    PlacementRequest request =
+        store.requests(List.of(vmId)).stream()
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("VM " + vmId + " is gone"));
+    PlacedVm placed =
+        NodeChoice.choose(
+            store.load(grantId, candidates.stream().map(NodeEntity::getId).toList(), List.of(vmId)),
+            request);
+    placements.save(vmId, new Placement(placed.nodeId(), placed.memoryMb()));
+    store.saveDevices(placed);
+    return find(candidates, placed.nodeId()).orElseThrow();
+  }
 
-    Comparator<NodeEntity> mostFreeMemory =
-        Comparator.comparingLong(
-            (NodeEntity node) -> totalMemoryMb(node) - loads.get(node.getId()).memoryMb);
-    NodeEntity chosen =
-        nodes.stream()
-            .min(
-                mostFreeMemory
-                    .reversed()
-                    .thenComparingInt(node -> loads.get(node.getId()).vms)
-                    .thenComparing(NodeEntity::getName))
-            .orElseThrow();
-    placements.save(vmId, new Placement(chosen.getId(), memoryMb));
-    return chosen;
+  private static Optional<NodeEntity> find(List<NodeEntity> nodes, UUID id) {
+    return nodes.stream().filter(node -> node.getId().equals(id)).findFirst();
   }
 
   private static UUID groupOf(NodeEntity node) {
     return node.getCluster() != null ? node.getCluster().getId() : node.getProvider().getId();
-  }
-
-  private static long totalMemoryMb(NodeEntity node) {
-    return node.getMemMb() == null ? 0 : node.getMemMb();
   }
 }

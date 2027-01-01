@@ -24,6 +24,7 @@ import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.GuestAgentInfo;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderCapabilities;
@@ -79,6 +80,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -213,7 +215,7 @@ public class ProxmoxVmProvider implements VmProvider {
             return VmCreationResult.failure(
                 ProviderError.builder()
                     .code(ProviderError.ErrorCode.PROVIDER_ERROR)
-                    .message("Failed to create VM: " + e.getMessage())
+                    .message("Failed to create VM: " + reason(e, request.devices()))
                     .providerErrorCode("PROXMOX_ERROR")
                     .retryable(isRetryableError(e))
                     .details(
@@ -224,6 +226,21 @@ public class ProxmoxVmProvider implements VmProvider {
                     .build());
           }
         });
+  }
+
+  /** Proxmox names its mapping, which only its administrator knows. */
+  static String reason(Exception failure, List<AttachedDevice> devices) {
+    String message = String.valueOf(failure.getMessage());
+    if (devices.isEmpty()) {
+      return message;
+    }
+    String types =
+        devices.stream().map(AttachedDevice::typeName).distinct().collect(Collectors.joining(", "));
+    String missing =
+        message.contains("Mapping.Use") || message.contains("/mapping/pci")
+            ? " The Proxmox account needs the privilege Mapping.Use on the resource mapping."
+            : "";
+    return message + " The VM asks for devices of the type " + types + "." + missing;
   }
 
   private void deleteUploadedSeed(VmCreationRequest request, String node) {
@@ -698,7 +715,7 @@ public class ProxmoxVmProvider implements VmProvider {
             : diskStoragePool;
     VmComputeSize size = VmComputeSize.fromSpec(request.spec());
     var builder =
-        PveQemuCreateOptions.builder()
+        new QemuOptionsWithDevices(request.devices())
             .name(proxmoxName(request))
             .description(ProxmoxVmBuild.ownerNote(request.vmId()))
             .memory(size.memoryMb())
@@ -746,6 +763,12 @@ public class ProxmoxVmProvider implements VmProvider {
     if (size.nestedVirtualization()) {
       // Only the host CPU type passes on the virtualization extensions a nested hypervisor needs.
       builder = builder.cpu("host");
+    } else if (request.cpuModel() != null) {
+      builder = builder.cpu(request.cpuModel());
+    }
+    if (!request.devices().isEmpty()) {
+      // Passing a device through as PCI Express needs it.
+      builder = builder.machine("q35");
     }
     // Enable QEMU guest agent when requested (always needed with customization)
     if (request.enableGuestAgent() || request.customizationSeed() != null) {

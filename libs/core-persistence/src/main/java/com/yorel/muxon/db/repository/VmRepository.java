@@ -197,19 +197,6 @@ public interface VmRepository extends JpaRepository<VmEntity, UUID> {
       @Param("deleted") VmStatus deleted,
       @Param("error") VmStatus error);
 
-  /** A VM that has a node, as far as placing further VMs is concerned. */
-  interface PlacedVm {
-    UUID getNodeId();
-
-    String getSpec();
-  }
-
-  @Query(
-      "SELECT v.nodeId AS nodeId, v.spec AS spec FROM VmEntity v "
-          + "WHERE v.nodeId IN :nodeIds AND v.status <> :deleted")
-  List<PlacedVm> findPlacedOn(
-      @Param("nodeIds") Collection<UUID> nodeIds, @Param("deleted") VmStatus deleted);
-
   /** Marks a VM as failed if the orchestrator never picked up its create request. */
   @Modifying
   @Query(

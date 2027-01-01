@@ -117,8 +117,7 @@ class VmBackupTaskTest {
     when(registry.resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId()))
         .thenReturn(Optional.of(provider));
     when(provider.id()).thenReturn("proxmox");
-    when(registry.createContextForNewVm(any(), any(), org.mockito.ArgumentMatchers.anyLong()))
-        .thenReturn(Optional.of(context));
+    when(registry.createContextForNewVm(any(), any())).thenReturn(Optional.of(context));
     when(backups.backUp(any()))
         .thenReturn(new Backup("nas:backup/1", 101, MADE_AT, 42, true, null, false, "notes"));
   }

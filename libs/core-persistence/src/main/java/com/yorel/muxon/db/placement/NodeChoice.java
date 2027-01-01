@@ -1,0 +1,286 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.db.placement;
+
+import com.yorel.muxon.db.placement.GroupRule.Kind;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
+import com.yorel.muxon.db.placement.PolicyRule.Effect;
+import com.yorel.muxon.db.placement.Refusal.Broken;
+import com.yorel.muxon.db.placement.Refusal.Rule;
+import com.yorel.muxon.providers.usage.NodeDevices;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+
+/**
+ * Chooses the node of a new VM, for every hypervisor alike. Nodes that break a rule are left out.
+ * Among the others, the VMs are spread by the memory and CPUs that they were given, not by what
+ * they use right now, because a new VM uses nothing yet.
+ */
+public final class NodeChoice {
+
+  /** Nodes whose free memory differs by less than this share of the largest node are equal. */
+  private static final double SAME_MEMORY = 0.05;
+
+  private static final class Load {
+    private long memoryMb;
+    private long vcpus;
+    private int vms;
+  }
+
+  private final ClusterState cluster;
+  private final Map<UUID, Load> loads = new HashMap<>();
+
+  private NodeChoice(ClusterState cluster) {
+    this.cluster = cluster;
+    for (NodeState node : cluster.nodes()) {
+      Load load = new Load();
+      load.memoryMb = node.otherMemoryMb();
+      load.vcpus = node.otherVcpus();
+      load.vms = node.otherGuests();
+      loads.put(node.id(), load);
+    }
+    for (PlacedVm vm : cluster.vms()) {
+      Load load = loads.get(vm.nodeId());
+      if (load != null) {
+        load.memoryMb += vm.memoryMb();
+        load.vcpus += vm.cpus();
+        load.vms++;
+      }
+    }
+  }
+
+  /**
+   * @return the VM on its node
+   * @throws NoNodeFitsException if every node breaks a rule
+   */
+  public static PlacedVm choose(ClusterState cluster, PlacementRequest vm) {
+    return new NodeChoice(cluster).choose(vm);
+  }
+
+  /**
+   * Checks that VMs can be created together.
+   *
+   * @throws NoNodeFitsException if one of them would not get a node
+   */
+  public static void check(ClusterState cluster, List<PlacementRequest> vms) {
+    NodeChoice first = new NodeChoice(cluster);
+    // The one with the fewest nodes to go on first, or the others could take them all.
+    List<PlacementRequest> order =
+        vms.stream()
+            .sorted(Comparator.comparingLong((PlacementRequest vm) -> first.fitting(vm).size()))
+            .toList();
+    ClusterState state = cluster;
+    for (PlacementRequest vm : order) {
+      state = state.with(choose(state, vm));
+    }
+  }
+
+  private List<NodeState> candidates() {
+    List<NodeState> ready = cluster.nodes().stream().filter(NodeState::ready).toList();
+    // With none ready, the hypervisor may still know better.
+    return ready.isEmpty() ? cluster.nodes() : ready;
+  }
+
+  private List<NodeState> fitting(PlacementRequest vm) {
+    return candidates().stream().filter(node -> broken(node, vm).isEmpty()).toList();
+  }
+
+  private PlacedVm choose(PlacementRequest vm) {
+    List<NodeState> fitting = fitting(vm);
+    if (fitting.isEmpty()) {
+      throw new NoNodeFitsException(refusal(vm));
+    }
+    NodeState node = best(fitting, vm);
+    return new PlacedVm(
+        vm.vmId(),
+        node.id(),
+        vm.memoryMb(),
+        vm.cpus(),
+        vm.group() == null ? null : vm.group().id(),
+        pickDevices(node, vm));
+  }
+
+  private Refusal refusal(PlacementRequest vm) {
+    List<NodeState> candidates = candidates();
+    Map<String, List<Broken>> byNode = new LinkedHashMap<>();
+    for (NodeState node : cluster.nodes()) {
+      byNode.put(
+          node.name(),
+          candidates.contains(node) ? broken(node, vm) : List.of(new Broken(Rule.NOT_READY, null)));
+    }
+    return new Refusal(vm.name(), byNode);
+  }
+
+  // Filter
+
+  private List<Broken> broken(NodeState node, PlacementRequest vm) {
+    List<Broken> broken = new ArrayList<>();
+    for (DeviceNeed need : vm.devices()) {
+      if (free(node, need.source()) < need.count()) {
+        broken.add(new Broken(Rule.DEVICE_TYPE, need.name()));
+      }
+    }
+    if (vm.cpuType() != null && !vm.cpuType().fits(node.cpuVendor(), node.cpuFlags())) {
+      broken.add(new Broken(Rule.CPU_TYPE, vm.cpuType().name()));
+    }
+    if (vm.group() != null
+        && vm.group().strength() == Strength.REQUIRED
+        && breaksGroup(node, vm.group())) {
+      broken.add(
+          new Broken(Rule.PLACEMENT_GROUP, vm.group().name(), vm.group().kind() == Kind.TOGETHER));
+    }
+    for (PolicyRule policy : cluster.policies()) {
+      if (policy.isViolatedBy(vm.traits(), node.id(), cluster.policies())) {
+        broken.add(new Broken(Rule.POLICY, policy.name()));
+      }
+    }
+    if (node.storages() != null) {
+      vm.storages().stream()
+          .filter(storage -> !node.storages().contains(storage))
+          .sorted()
+          .forEach(storage -> broken.add(new Broken(Rule.STORAGE, storage)));
+    }
+    // The memory of a VM with a device is taken as a whole when it starts.
+    if (!vm.devices().isEmpty() && !hasRoom(node, vm)) {
+      broken.add(new Broken(Rule.MEMORY, null));
+    }
+    return broken;
+  }
+
+  private boolean breaksGroup(NodeState node, GroupRule group) {
+    List<UUID> nodes =
+        cluster.vms().stream()
+            .filter(vm -> group.id().equals(vm.groupId()))
+            .map(PlacedVm::nodeId)
+            .toList();
+    return group.kind() == Kind.APART
+        ? nodes.contains(node.id())
+        : !nodes.isEmpty() && !nodes.contains(node.id());
+  }
+
+  private long freeMemory(NodeState node) {
+    return node.memoryMb() - loads.get(node.id()).memoryMb;
+  }
+
+  private boolean hasRoom(NodeState node, PlacementRequest vm) {
+    return node.memoryMb() == 0 || freeMemory(node) >= vm.memoryMb();
+  }
+
+  // Devices
+
+  private List<HeldDevice> held(NodeState node, String source) {
+    return cluster.vms().stream()
+        .filter(vm -> node.id().equals(vm.nodeId()))
+        .flatMap(vm -> vm.devices().stream())
+        .filter(device -> device.source().equals(source))
+        .toList();
+  }
+
+  private int free(NodeState node, String source) {
+    return free(node, source, held(node, source).size());
+  }
+
+  /**
+   * @param held how many VMs of Muxon have
+   */
+  public static int free(NodeState node, String source, int held) {
+    return devices(node, source)
+        .map(found -> Math.max(0, found.addresses().size() - found.taken() - held))
+        .orElse(0);
+  }
+
+  private static Optional<NodeDevices> devices(NodeState node, String source) {
+    return node.devices() == null
+        ? Optional.empty()
+        : node.devices().stream().filter(found -> found.source().equals(source)).findFirst();
+  }
+
+  private List<HeldDevice> pickDevices(NodeState node, PlacementRequest vm) {
+    List<HeldDevice> picked = new ArrayList<>();
+    for (DeviceNeed need : vm.devices()) {
+      NodeDevices found = devices(node, need.source()).orElseThrow();
+      Set<String> busy = new HashSet<>(found.takenAddresses());
+      held(node, need.source()).forEach(device -> busy.add(device.address()));
+      List<String> addresses =
+          found.addresses().stream().filter(address -> !busy.contains(address)).toList();
+      for (int i = 0; i < need.count(); i++) {
+        picked.add(
+            new HeldDevice(need.source(), cluster.recordsAddresses() ? addresses.get(i) : null));
+      }
+    }
+    return picked;
+  }
+
+  // Rank
+
+  private NodeState best(List<NodeState> fitting, PlacementRequest vm) {
+    List<NodeState> nodes = fitting;
+    int fewest = nodes.stream().mapToInt(node -> brokenPreferences(node, vm)).min().orElse(0);
+    nodes = nodes.stream().filter(node -> brokenPreferences(node, vm) == fewest).toList();
+    if (vm.devices().isEmpty()) {
+      nodes = preferring(nodes, node -> !hasFreeDevices(node) && hasRoom(node, vm));
+    }
+    long mostFree = nodes.stream().mapToLong(this::freeMemory).max().orElse(0);
+    double tolerance =
+        SAME_MEMORY * cluster.nodes().stream().mapToLong(NodeState::memoryMb).max().orElse(0);
+    return nodes.stream()
+        .filter(node -> mostFree - freeMemory(node) <= tolerance)
+        .min(
+            Comparator.comparingDouble(this::vcpusPerCpu)
+                .thenComparingInt(node -> loads.get(node.id()).vms)
+                .thenComparing(NodeState::name))
+        .orElseThrow();
+  }
+
+  private static List<NodeState> preferring(List<NodeState> nodes, Predicate<NodeState> preferred) {
+    List<NodeState> found = nodes.stream().filter(preferred).toList();
+    return found.isEmpty() ? nodes : found;
+  }
+
+  private int brokenPreferences(NodeState node, PlacementRequest vm) {
+    int broken = 0;
+    if (vm.group() != null
+        && vm.group().strength() == Strength.PREFERRED
+        && breaksGroup(node, vm.group())) {
+      broken++;
+    }
+    for (PolicyRule policy : cluster.policies()) {
+      if (policy.strength() == Strength.PREFERRED
+          && policy.appliesTo(vm.traits())
+          && policy.nodes().contains(node.id()) == (policy.effect() == Effect.KEEP_OFF)) {
+        broken++;
+      }
+    }
+    return broken;
+  }
+
+  private boolean hasFreeDevices(NodeState node) {
+    return cluster.offeredSources().stream().anyMatch(source -> free(node, source) > 0);
+  }
+
+  private double vcpusPerCpu(NodeState node) {
+    return (double) loads.get(node.id()).vcpus / Math.max(1, node.cpus());
+  }
+}

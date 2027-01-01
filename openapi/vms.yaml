@@ -44,6 +44,30 @@ components:
           $ref: '#/components/schemas/NetworkSpec'
         os:
           $ref: '#/components/schemas/OsSpec'
+        devices:
+          type: array
+          maxItems: 16
+          description: >
+            Devices of the server that are passed through to the VM, such as GPUs, at most 16 in total.
+            They belong to the VM until it is deleted, also while it is stopped, and cannot change later.
+            Without the Enterprise edition this is refused with 422.
+          items:
+            $ref: '#/components/schemas/DeviceRequest'
+
+    DeviceRequest:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 63
+          description: Name of a device type that the datacenter offers.
+        count:
+          type: integer
+          minimum: 1
+          maximum: 16
+          default: 1
 
     ComputeSpec:
       type: object
@@ -67,6 +91,14 @@ components:
             Let the VM run virtual machines of its own. The VM then sees the host's CPU model, so it
             can only live-migrate between hosts with matching CPUs. The host must allow nested
             virtualization. Off when not set here or by the compute profile.
+        cpuType:
+          type: string
+          maxLength: 63
+          description: >
+            Name of a CPU type that the datacenter offers. The VM then only runs on servers that fit it.
+            When left out, the VM gets the default CPU type of the datacenter, if it has one. Cannot be
+            combined with nestedVirtualization. Naming one without the Enterprise edition is refused
+            with 422.
 
     DiskSpec:
       type: object
@@ -225,6 +257,33 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    VmPlacementGroup:
+      type: object
+      nullable: true
+      description: The placement group of the VM (Enterprise). Absent when it is in none.
+      required: [id, name, rule, strength, state]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        rule:
+          type: string
+          enum: [APART, TOGETHER]
+          description: Whether the VMs of the group run on different servers, or on one.
+        strength:
+          type: string
+          enum: [REQUIRED, PREFERRED]
+          description: >
+            A VM that would break a REQUIRED rule is not created. A PREFERRED one is.
+        state:
+          type: string
+          enum: [MET, NOT_MET, UNKNOWN]
+          description: >
+            Whether the VMs of the group are where the rule wants them right now. UNKNOWN while the
+            server of one of them is not known.
 
     VmDiskAddRequest:
       type: object
@@ -623,6 +682,8 @@ components:
               description: Name of the datacenter the VM is in
             backup:
               $ref: '#/components/schemas/VmBackupSummary'
+            placement_group:
+              $ref: '#/components/schemas/VmPlacementGroup'
             restricted_actions:
               type: array
               items:
@@ -777,6 +838,13 @@ components:
           description: >
             The backup policy of the VM, one that the tenant may use (Enterprise). The tenant's default
             applies when left out. Refused with 422 in Core.
+        placement_group_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            The placement group of the VM, one of the same tenant and datacenter (Enterprise). Refused
+            with 422 in Core.
         content_item_id:
           type: string
           format: uuid

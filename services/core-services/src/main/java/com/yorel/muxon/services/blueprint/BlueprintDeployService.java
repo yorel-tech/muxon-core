@@ -19,6 +19,7 @@ import com.yorel.muxon.api.model.BlueprintDeployRequest;
 import com.yorel.muxon.api.model.BlueprintDeployment;
 import com.yorel.muxon.api.model.BlueprintVm;
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.NetworkSpec;
 import com.yorel.muxon.api.model.NicSpec;
@@ -40,13 +41,16 @@ import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.blueprint.BlueprintDefinition.PlacementGroup;
 import com.yorel.muxon.services.blueprint.BlueprintRenderer.RenderedVm;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Disk;
 import com.yorel.muxon.services.blueprint.BlueprintVmProperties.Network;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +105,13 @@ public class BlueprintDeployService {
     this.transaction = new TransactionTemplate(transactionManager);
   }
 
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
   private Approvals approvals = Approvals.NONE;
 
   @Autowired
@@ -143,7 +154,15 @@ public class BlueprintDeployService {
             request.getStackName());
 
     Saved saved =
-        transaction.execute(status -> save(tenantId, blueprintId, source, request, rendered));
+        transaction.execute(
+            status ->
+                save(
+                    tenantId,
+                    blueprintId,
+                    source,
+                    request,
+                    definition.placementGroups(),
+                    rendered));
 
     List<BlueprintVm> vms = new ArrayList<>();
     for (int i = 0; i < rendered.size(); i++) {
@@ -240,6 +259,14 @@ public class BlueprintDeployService {
     if (rendered.isEmpty()) {
       throw new IllegalArgumentException("With these inputs the blueprint creates no VM");
     }
+    for (RenderedVm vm : rendered) {
+      if (vm.properties().placementGroup() != null) {
+        BlueprintParser.requireDeclaredGroup(
+            vm.properties().placementGroup(),
+            definition.placementGroups(),
+            "resources." + vm.resource());
+      }
+    }
     return rendered;
   }
 
@@ -248,6 +275,7 @@ public class BlueprintDeployService {
       UUID blueprintId,
       BlueprintSource source,
       BlueprintDeployRequest request,
+      Map<String, PlacementGroup> groups,
       List<RenderedVm> rendered) {
     TenantDatacenterGrantEntity grant =
         grantRepository
@@ -263,9 +291,24 @@ public class BlueprintDeployService {
             null,
             request.getExpiresAt() == null ? null : request.getExpiresAt().toInstant());
     stack.setBlueprintId(blueprintId);
+    Map<String, UUID> groupIds = new HashMap<>();
+    groups.forEach(
+        (name, group) ->
+            groupIds.put(
+                name,
+                placement.createGroup(
+                    tenantId,
+                    grant.getId(),
+                    stack.getId(),
+                    request.getStackName() + "-" + name,
+                    group.rule(),
+                    group.required())));
     List<VmCreateRequest> vms =
         rendered.stream()
-            .map(vm -> toRequest(tenantId, grant.getId(), stack.getId(), source.templateIds(), vm))
+            .map(
+                vm ->
+                    toRequest(tenantId, grant.getId(), stack.getId(), source.templateIds(), vm)
+                        .placementGroupId(groupIds.get(vm.properties().placementGroup())))
             .toList();
     List<NewVm> saved = vmsService.saveVms(tenantId, grant.getId(), vms);
     source.onSaved().saved(stack.getId(), saved.stream().map(vm -> vm.entity().getId()).toList());
@@ -319,10 +362,23 @@ public class BlueprintDeployService {
         new VmSpec()
             .storage(new StorageSpec().disks(disks).vmStorageClass(properties.storageClass()))
             .os(properties.os());
-    if (properties.cpus() != null || properties.memoryMb() != null) {
+    if (properties.cpus() != null
+        || properties.memoryMb() != null
+        || properties.cpuType() != null) {
       spec.setCompute(
-          new ComputeSpec().cpus(properties.cpus()).memorySizeMb(properties.memoryMb()));
+          new ComputeSpec()
+              .cpus(properties.cpus())
+              .memorySizeMb(properties.memoryMb())
+              .cpuType(properties.cpuType()));
     }
+    spec.setDevices(
+        properties.devices().stream()
+            .map(
+                device ->
+                    new DeviceRequest()
+                        .type(device == null ? null : device.type())
+                        .count(device == null || device.count() == null ? 1 : device.count()))
+            .toList());
     if (!properties.networks().isEmpty()) {
       spec.setNetwork(new NetworkSpec().nics(nics(grantId, properties.networks(), path)));
     }

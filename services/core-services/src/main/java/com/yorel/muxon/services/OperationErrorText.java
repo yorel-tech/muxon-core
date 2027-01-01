@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.db.placement.Refusal;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
@@ -85,6 +86,10 @@ public class OperationErrorText {
   public String forCaller(String error) {
     if (error == null || error.isBlank() || infrastructureAccess.isAllowed()) {
       return error;
+    }
+    if (error.startsWith(Refusal.PREFIX)) {
+      // What follows names the servers.
+      return error.split(Pattern.quote(Refusal.DETAILS), 2)[0];
     }
     return RULES.stream()
         .filter(rule -> rule.pattern().matcher(error).find())

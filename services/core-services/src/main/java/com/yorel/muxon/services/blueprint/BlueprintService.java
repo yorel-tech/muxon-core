@@ -20,6 +20,7 @@ import com.yorel.muxon.api.model.BlueprintWrite;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.BlueprintEntity;
 import com.yorel.muxon.db.repository.BlueprintRepository;
+import com.yorel.muxon.services.placement.VmPlacement;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -37,6 +38,13 @@ public class BlueprintService {
   @Autowired
   public BlueprintService(BlueprintRepository blueprintRepository) {
     this.blueprintRepository = blueprintRepository;
+  }
+
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
   }
 
   /** Until no test of Enterprise passes a mapper any more. */
@@ -85,7 +93,9 @@ public class BlueprintService {
     if (name.isEmpty()) {
       throw new IllegalArgumentException("name is required");
     }
-    BlueprintParser.parse(request.getDefinition());
+    if (BlueprintParser.parse(request.getDefinition()).hasPlacementRules()) {
+      placement.requireEdition();
+    }
     blueprintRepository
         .findByTenantIdAndName(entity.getTenantId(), name)
         .filter(other -> !other.getId().equals(entity.getId()))

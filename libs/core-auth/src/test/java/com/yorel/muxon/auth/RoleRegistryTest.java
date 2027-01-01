@@ -102,6 +102,36 @@ class RoleRegistryTest {
   }
 
   @Test
+  void workloadRolesHaveTheirPlacementActionsOnlyWhereTheyExist() {
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    registry.register(
+        "enterprise",
+        List.of(
+            new PermissionDefinition("placement_group:read", "", Permission.Scope.TENANT),
+            new PermissionDefinition("placement_group:manage", "", Permission.Scope.TENANT),
+            new PermissionDefinition("placement_policy:read", "", Permission.Scope.SYSTEM)));
+    RoleRegistry withEnterprise = new RoleRegistry(registry);
+    var operator =
+        withEnterprise
+            .getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_OPERATOR))
+            .get("placement");
+    var user =
+        withEnterprise
+            .getCapabilitiesForRoles(List.of(RoleRegistry.WORKLOAD_USER))
+            .get("placement");
+
+    assertEquals(true, operator.get("manageGroups"));
+    assertEquals(false, operator.get("viewPolicies"));
+    assertEquals(true, user.get("viewGroups"));
+    assertEquals(false, user.get("manageGroups"));
+    assertFalse(
+        roles
+            .getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN))
+            .get("placement")
+            .containsValue(true));
+  }
+
+  @Test
   void tenantAdminHoldsExactlyTheTenantActions() {
     Set<String> actions = roles.getActionsForRole(RoleRegistry.TENANT_ADMIN);
 
