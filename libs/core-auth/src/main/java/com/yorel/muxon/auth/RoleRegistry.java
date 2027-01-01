@@ -88,7 +88,8 @@ public class RoleRegistry {
             Permission.CONTENT_LIBRARY_READ,
             Permission.VPC_READ,
             Permission.STACK_READ,
-            Permission.BLUEPRINT_READ));
+            Permission.BLUEPRINT_READ,
+            Permission.TENANT_DATACENTER_READ));
     FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
 

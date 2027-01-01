@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.enums.JobType;
+import com.yorel.muxon.api.enums.VmStatus;
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.VmEntity;
@@ -119,6 +120,19 @@ class VmDeleteNeverBuiltTest {
 
     verifyEvent(EntityEventTypes.VM_DELETION_FAILED);
     verify(commandQueue).markFailed(any(CommandMessage.class), eq("VM not found"));
+  }
+
+  @Test
+  void leavesTheHypervisorAloneWhenTheVmIsAlreadyDeleted() {
+    vm.setExternalId("100");
+    vm.setStatus(VmStatus.DELETED);
+
+    executor.processVmDeleteCommand(command);
+
+    verify(provider, never()).deleteVm(any());
+    verify(entityEventQueue, never()).publishEntityEvent(any(), any(), any(), any(), any());
+    verify(commandQueue, never()).markFailed(any(CommandMessage.class), any());
+    verify(commandQueue).markCompleted(any(CommandMessage.class));
   }
 
   @Test

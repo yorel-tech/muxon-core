@@ -183,7 +183,8 @@ class RoleRegistryTest {
             "content_library:read",
             "vpc:read",
             "stack:read",
-            "blueprint:read"),
+            "blueprint:read",
+            "tenant:datacenter:read"),
         roles.getActionsForRole(RoleRegistry.WORKLOAD_USER));
   }
 

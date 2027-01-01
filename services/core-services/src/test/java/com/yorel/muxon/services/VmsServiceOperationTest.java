@@ -104,6 +104,15 @@ class VmsServiceOperationTest {
   }
 
   @Test
+  void aDeletedVmCannotBeDeletedAgain() {
+    vm.setStatus(VmStatus.DELETED);
+
+    assertThrows(IllegalStateException.class, () -> service.deleteVm(tenantId, vm.getId()));
+
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
   void operationIdIsTheJob() {
     vm.setInstall(installFrom(UUID.randomUUID()));
 

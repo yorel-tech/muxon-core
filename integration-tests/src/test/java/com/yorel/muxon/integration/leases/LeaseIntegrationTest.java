@@ -182,15 +182,46 @@ class LeaseIntegrationTest extends StorageIntegrationTestBase {
     assertEquals(1, grants.size());
     assertEquals(grantId.toString(), grants.get(0).get("id").asString());
 
-    // Reading is all, only in the own tenant, and only for those who can create VMs.
+    // Reading is all, and only in the own tenant.
     assertEquals(
         403, call("DELETE", datacenters + "/" + datacenterId, null, operator).statusCode());
     assertEquals(
         403,
         call("GET", "/api/v1/tenants/" + UUID.randomUUID() + "/datacenters", null, operator)
             .statusCode());
+  }
+
+  /** The console shows everyone in a tenant its quotas, which are the limits of its grants. */
+  @Test
+  void workloadRolesReadTheQuotasOfTheirTenant() throws Exception {
+    db.update(
+        "UPDATE tenant_datacenter_grants SET limits = '{\"maxVms\": 12}' WHERE id = ?", grantId);
+    String datacenters = "/api/v1/tenants/" + tenantId + "/datacenters";
     String user = signIn("workload:user", tenantId, "user@example.com");
-    assertEquals(403, call("GET", datacenters, null, user).statusCode());
+
+    for (String token : List.of(operator, user)) {
+      JsonNode grants = ok(call("GET", datacenters + "?perPage=100", null, token)).get("items");
+      assertEquals(1, grants.size());
+      assertEquals(12, grants.get(0).get("limits").get("maxVms").asInt());
+    }
+
+    String grant = datacenters + "/" + datacenterId;
+    assertEquals(403, call("DELETE", grant, null, user).statusCode());
+    String elsewhere = "/api/v1/tenants/" + UUID.randomUUID() + "/datacenters";
+    assertEquals(403, call("GET", elsewhere, null, user).statusCode());
+  }
+
+  @Test
+  void aDeletedVmCannotBeDeletedAgain() throws Exception {
+    UUID vmId = vm("DELETED", null);
+
+    HttpResponse<String> response = call("DELETE", vm(vmId), null, operator);
+
+    assertEquals(409, response.statusCode(), response.body());
+    assertEquals("ILLEGAL_STATE", json.readTree(response.body()).get("code").asString());
+    verify(worker, never()).deleteVM(any());
+    assertEquals(
+        "DELETED", db.queryForObject("SELECT status FROM vms WHERE id = ?", String.class, vmId));
   }
 
   @Test
