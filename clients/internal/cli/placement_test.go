@@ -11,7 +11,8 @@ func placementServer(t *testing.T) *fake {
 	base := "/tenants/" + tenantID
 	groups := base + "/datacenters/dc/placement-groups"
 	db := `{"id":"` + groupUUID + `","name":"db","rule":"APART","strength":"REQUIRED","state":"NOT_MET","vms":[{"id":"a","name":"db1"},{"id":"b","name":"db2"}]}`
-	vm := `{"id":"` + vmUUID + `","name":"web","status":"ACTIVE","tenant_datacenter_grant_id":"grant","placement_group":{"id":"` + groupUUID + `","name":"db"}}`
+	vm := `{"id":"` + vmUUID + `","name":"web","status":"ACTIVE","tenant_datacenter_grant_id":"grant","placement_group":{"id":"` + groupUUID + `","name":"db"},"devices":[` +
+		`{"slot":0,"type":"gpu","kind":"PCI"},{"slot":2,"type":"key","kind":"USB","state":"adding"},{"slot":3,"type":"gpu","kind":"PCI"}]}`
 	return newFake(t, map[string]string{
 		"GET " + base + "/datacenters":                          `{"total":1,"items":[{"id":"grant","datacenter":{"id":"dc","name":"east"}}]}`,
 		"GET " + base + "/vms":                                  `{"total":1,"items":[` + vm + `]}`,
@@ -93,5 +94,51 @@ func TestParseDevice(t *testing.T) {
 		if _, err := parseDevice(value); err == nil {
 			t.Errorf("%q was accepted", value)
 		}
+	}
+}
+
+func TestVMDeviceCommands(t *testing.T) {
+	f := placementServer(t)
+	devices := "/tenants/" + tenantID + "/vms/" + vmUUID + "/devices"
+	f.answers["POST "+devices] = `{"operation_id":"j"}`
+	f.answers["DELETE "+devices+"/2"] = `{"operation_id":"j"}`
+	out, err := run(t, env(f), "", "vm", "devices", "web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"gpu", "pci", "key", "usb", "adding"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is not in %q", want, out)
+		}
+	}
+	for _, c := range []struct {
+		args          []string
+		request, body string
+	}{
+		{[]string{"add-device", "web", "key"}, "POST " + devices, `{"type":"key"}`},
+		{[]string{"add-device", "web", "key", "--approval-note", "For ERP"}, "POST " + devices, `{"type":"key","approvalNote":"For ERP"}`},
+		{[]string{"remove-device", "web", "key"}, "DELETE " + devices + "/2", ""},
+		{[]string{"remove-device", "web", "2"}, "DELETE " + devices + "/2", ""},
+	} {
+		f.requests, f.bodies = nil, nil
+		if _, err := run(t, env(f), "", append([]string{"vm"}, c.args...)...); err != nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		all := strings.Join(f.requests, "\n")
+		if !strings.Contains(all, c.request) || !strings.Contains(all, "/jobs/j") {
+			t.Errorf("%v: %q and the job were not asked for: %v", c.args, c.request, f.requests)
+		}
+		if !strings.Contains(strings.Join(f.bodies, "\n"), c.body) {
+			t.Errorf("%v: %s was not sent: %v", c.args, c.body, f.bodies)
+		}
+	}
+	for ref, want := range map[string]string{"gpu": "give the slot", "nvme": "has no device"} {
+		if _, err := run(t, env(f), "", "vm", "remove-device", "web", ref); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", ref, err)
+		}
+	}
+	f.answers["POST "+devices] = `{"approval":{"id":"a1","approver":"TENANT","reasons":["too many"],"expiresAt":"2027-01-14T08:00:00Z"}}`
+	if _, err := run(t, env(f), "", "vm", "add-device", "web", "key"); err == nil || !strings.Contains(err.Error(), "approval request a1") {
+		t.Errorf("held: %v", err)
 	}
 }

@@ -52,12 +52,15 @@ muxon backup deleted-vms
 ```
 
 `muxon placement-group` keeps VMs on different servers, or on one, in a datacenter with at least three servers.
-New VMs can name a group and, with Enterprise, a CPU type and devices of the server:
+New VMs can name a group, USB devices of the server and, with Enterprise, a CPU type and PCI devices such as GPUs:
 
 ```bash
 muxon placement-group create db --datacenter east --apart --required
 muxon vm create db1 --datacenter east --compute-profile Small --disk 20 --placement-group db
 muxon vm create ai --datacenter east --compute-profile Large --disk 100 --cpu-type x86-64-v4 --device gpu:2
+muxon vm devices ai
+muxon vm add-device ai license-key   # a USB device, also while the VM runs
+muxon vm remove-device ai gpu        # a PCI device needs a stopped VM
 muxon placement-group add-vm db web --datacenter east   # web stays on its server
 ```
 
@@ -101,7 +104,7 @@ See [`examples/basic`](examples/basic/main.tf).
 | `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
 | `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
 | `muxon_placement_group` | name, rule, strength | `tenant_id/datacenter_id/id` |
-| `muxon_vm` | description, backup policy, placement group, guarantee | `tenant_id/id` |
+| `muxon_vm` | description, backup policy, placement group, guarantee, devices | `tenant_id/id` |
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
@@ -113,9 +116,13 @@ state. After approval, `muxon approval get ID` shows the ID of the VM. Import it
 Without `backup_policy_id`, a VM gets the default policy of its tenant (Enterprise) and keeps the one that it
 has. An empty text means no backups.
 
-`placement_group_id` needs a datacenter with at least three servers, and `cpu_type` and `device` blocks need
-Enterprise. Another group does not move a VM, and another CPU type or device replaces it. `max_devices` of a
-grant says how many devices the tenant can use.
+`placement_group_id` needs a datacenter with at least three servers, and `cpu_type` needs Enterprise. Another
+group does not move a VM, and another CPU type replaces it. `max_devices` of a grant says how many devices the
+tenant can use.
+
+`device` blocks name USB devices and, with Enterprise, PCI devices such as GPUs. A change adds and removes them
+without replacing the VM. A running VM loses a removed USB device at once. PCI devices need a stopped VM: the
+provider does not stop it, and the apply ends with the message to do so.
 
 `guaranteed_cpu_percent` and `guaranteed_memory_percent` of a grant, and `guaranteed_cpus` and `guaranteed_memory_mb` of a
 VM need Enterprise. A VM without them gets the percentage of its tenant.

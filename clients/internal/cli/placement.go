@@ -156,3 +156,79 @@ func setGroup(ctx context.Context, s *session, tenantID, vmRef, groupID string) 
 	}
 	return s.SetVMPlacementGroup(ctx, tenantID, vm, groupID)
 }
+
+// deviceSlot finds a device of a VM by its number, or by its type if the VM has one of it.
+func deviceSlot(vm *muxon.VM, ref string) (int64, error) {
+	var found []int64
+	for _, d := range vm.Devices {
+		if strconv.FormatInt(d.Slot, 10) == ref {
+			return d.Slot, nil
+		}
+		if d.Type == ref {
+			found = append(found, d.Slot)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return 0, fmt.Errorf("the VM %s has no device %q; see 'muxon vm devices %s'", vm.Name, ref, vm.Name)
+	case 1:
+		return found[0], nil
+	}
+	return 0, fmt.Errorf("the VM %s has %d devices of the type %q: give the slot, see 'muxon vm devices %s'",
+		vm.Name, len(found), ref, vm.Name)
+}
+
+// vmDeviceCmds are the commands for the devices of a VM that exists.
+func (a *app) vmDeviceCmds(finish func(context.Context, *session, *cobra.Command, string, string) error) []*cobra.Command {
+	header := []string{"SLOT", "TYPE", "KIND", "STATE"}
+	row := func(d muxon.VMDevice) []string {
+		return []string{strconv.FormatInt(d.Slot, 10), d.Type, strings.ToLower(d.Kind), d.State}
+	}
+	list := a.run("devices NAME|ID", "List the USB and PCI devices of a VM", cobra.ExactArgs(1),
+		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
+			vm, err := findVM(ctx, s, tenantID, args[0])
+			if err != nil {
+				return err
+			}
+			return table(s, cmd, vm.Devices, header, row)
+		}))
+	var note string
+	add := a.run("add-device NAME|ID TYPE", "Give a VM a device of the server; a PCI device needs a stopped VM", cobra.ExactArgs(2),
+		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
+			id, err := vmID(ctx, s, tenantID, args[0])
+			if err != nil {
+				return err
+			}
+			jobID, err := s.AddVMDevice(ctx, tenantID, id, args[1], note)
+			if err != nil {
+				return err
+			}
+			return finish(ctx, s, cmd, tenantID, jobID)
+		}))
+	add.Flags().StringVar(&note, "approval-note", "", "note for whoever approves it, if an approval rule holds it (Enterprise)")
+	remove := a.run("remove-device NAME|ID TYPE|SLOT", "Take a device from a VM; a running VM loses a USB device at once", cobra.ExactArgs(2),
+		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
+			vm, err := findVM(ctx, s, tenantID, args[0])
+			if err != nil {
+				return err
+			}
+			slot, err := deviceSlot(vm, args[1])
+			if err != nil {
+				return err
+			}
+			jobID, err := s.RemoveVMDevice(ctx, tenantID, vm.ID, slot)
+			if err != nil {
+				return err
+			}
+			return finish(ctx, s, cmd, tenantID, jobID)
+		}))
+	return []*cobra.Command{list, add, remove}
+}
+
+func findVM(ctx context.Context, s *session, tenantID, ref string) (*muxon.VM, error) {
+	id, err := vmID(ctx, s, tenantID, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetVM(ctx, tenantID, id)
+}

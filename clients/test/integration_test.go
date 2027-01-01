@@ -330,7 +330,15 @@ func TestCLI(t *testing.T) {
 	}
 	if out, err := run("vm", "create", "gpu", "--datacenter", dc, "--compute-profile", "Small", "--disk", "10", "--device", "gpu"); err == nil ||
 		!strings.Contains(err.Error(), "422") {
-		t.Errorf("a device in Core: %v\n%s", err, out)
+		t.Errorf("a device that the datacenter does not offer: %v\n%s", err, out)
+	}
+	if out := ok("vm", "devices", "web", "-o", "json"); strings.Contains(out, "slot") {
+		t.Errorf("devices of a VM without any: %s", out)
+	}
+	for _, args := range [][]string{{"add-device", "web", "gpu"}, {"remove-device", "web", "gpu"}} {
+		if out, err := run(append([]string{"vm"}, args...)...); err == nil {
+			t.Errorf("%v was accepted:\n%s", args, out)
+		}
 	}
 
 	ok("datacenter", "set-capacity", dc, "--memory-overcommit=false", "--host-memory-mb", "4096")

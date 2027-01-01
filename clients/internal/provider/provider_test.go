@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/yorel-tech/muxon-core/clients/muxon"
 )
 
 // vmServer is a Muxon that can build VMs.
@@ -36,6 +39,54 @@ type vmServer struct {
 	refusal string
 	// guarantees turns it into Enterprise with guarantees.
 	guarantees bool
+	// stopped lets PCI devices change.
+	stopped bool
+	// deviceCalls are the devices that were added and removed.
+	deviceCalls []string
+}
+
+// setDevices gives the VM its devices, and keeps the counts in its spec. What is called "gpu" is a PCI device.
+func (s *vmServer) setDevices(devices []muxon.VMDevice) {
+	counts := []muxon.Device{}
+	for _, d := range devices {
+		i := slices.IndexFunc(counts, func(c muxon.Device) bool { return c.Type == d.Type })
+		if i < 0 {
+			counts = append(counts, muxon.Device{Type: d.Type, Count: 1})
+		} else {
+			counts[i].Count++
+		}
+	}
+	s.vm["devices"], s.vm["spec"].(map[string]any)["devices"] = devices, counts
+}
+
+// devices adds or removes one.
+func (s *vmServer) devices(w http.ResponseWriter, r *http.Request, slot string) {
+	all, _ := s.vm["devices"].([]muxon.VMDevice)
+	d := muxon.VMDevice{Kind: "USB"}
+	if slot != "" {
+		d = all[slices.IndexFunc(all, func(d muxon.VMDevice) bool { return fmt.Sprint(d.Slot) == slot })]
+	} else {
+		_ = json.NewDecoder(r.Body).Decode(&d)
+		if d.Type == "gpu" {
+			d.Kind = "PCI"
+		}
+	}
+	if d.Kind == "PCI" && !s.stopped {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"code":"CONFLICT","message":"Stop the VM before you change a device of the type \"gpu\""}`)
+		return
+	}
+	if slot != "" {
+		all = slices.DeleteFunc(slices.Clone(all), func(o muxon.VMDevice) bool { return o.Slot == d.Slot })
+	} else {
+		for _, o := range all {
+			d.Slot = max(d.Slot, o.Slot+1)
+		}
+		all = append(slices.Clone(all), d)
+	}
+	s.deviceCalls = append(s.deviceCalls, r.Method+" "+d.Type)
+	s.setDevices(all)
+	_, _ = io.WriteString(w, `{"operation_id":"removal"}`)
 }
 
 // placement answers for groups, and says whether the path was one of theirs.
@@ -147,6 +198,16 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			req["backup"] = backup(policy)
 		}
 		s.vm = req
+		if asked, ok := req["spec"].(map[string]any)["devices"].([]any); ok {
+			var devices []muxon.VMDevice
+			for _, a := range asked {
+				d := a.(map[string]any)
+				for range int(d["count"].(float64)) {
+					devices = append(devices, muxon.VMDevice{Slot: int64(len(devices)), Type: d["type"].(string), Kind: "USB"})
+				}
+			}
+			s.setDevices(devices)
+		}
 		if s.held {
 			// Approved while Terraform is not looking.
 			w.WriteHeader(http.StatusAccepted)
@@ -160,6 +221,8 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"id": "j", "status": s.jobStatus, "errorMessage": "no room"})
 	case s.vm == nil:
 		w.WriteHeader(http.StatusNotFound)
+	case strings.HasPrefix(path, "/vms/vm1/devices"):
+		s.devices(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/vms/vm1/devices"), "/"))
 	case r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(s.vm)
 	case r.Method == http.MethodPatch:
@@ -322,10 +385,8 @@ resource "muxon_placement_group" "other" {
 					resource.TestCheckResourceAttr("muxon_placement_group.db", "id", "id-db"), creates(1))},
 			{Config: with(hardware, ""), Check: resource.ComposeTestCheckFunc(
 				resource.TestCheckNoResourceAttr("muxon_vm.web", "placement_group_id"), creates(1))},
-			// Other hardware needs another VM.
+			// Another CPU type needs another VM.
 			{Config: with(strings.Replace(hardware, "v3", "v4", 1), ""), Check: resource.ComposeTestCheckFunc(is("cpu_type", "v4"), creates(2))},
-			{Config: with(strings.Replace(hardware, `"gpu"`, "\"gpu\"\n    count = 2", 1), ""),
-				Check: resource.ComposeTestCheckFunc(is("device.0.count", "2"), creates(3))},
 		},
 	})
 	if !strings.Contains(s.creates[0], `"devices":[{"type":"gpu","count":1}]`) {
@@ -334,6 +395,50 @@ resource "muxon_placement_group" "other" {
 	if len(s.groups) != 0 {
 		t.Errorf("groups were left: %v", s.groups)
 	}
+}
+
+func TestDevicesChangeInPlace(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED"}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	with := func(blocks ...string) string {
+		lines := ""
+		for _, b := range blocks {
+			lines += "  device {\n" + b + "\n  }\n"
+		}
+		return strings.Replace(config(srv.URL, "one"), "  disk {", lines+"  disk {", 1)
+	}
+	dongle, two, gpu := `    type = "dongle"`, "    type = \"dongle\"\n    count = 2", `    type = "gpu"`
+	calls := func(want ...string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			got := s.deviceCalls
+			s.deviceCalls = nil
+			if !slices.Equal(got, want) || len(s.creates) != 1 {
+				return fmt.Errorf("devices changed with %v, want %v; %d VMs were created", got, want, len(s.creates))
+			}
+			return nil
+		}
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: with(), Check: calls()},
+			// Everything is added to the running VM, which keeps its ID.
+			{Config: with(dongle), Check: calls("POST dongle")},
+			{Config: with(two), Check: calls("POST dongle")},
+			// The order of the blocks, and how they are split, says nothing.
+			{Config: with(dongle, dongle), Check: calls()},
+			{ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1",
+				ImportStateVerify: true, ImportStateVerifyIgnore: []string{"device"}},
+			{Config: with(two, gpu), ExpectError: regexp.MustCompile(`Stop the VM`)},
+			{PreConfig: func() { s.stopped = true }, Config: with(dongle, gpu), Check: calls("DELETE dongle", "POST gpu")},
+			// Someone took the devices away without Terraform.
+			{PreConfig: func() { s.setDevices(nil) }, Config: with(gpu), Check: calls("POST gpu")},
+			{Config: with(), Check: resource.ComposeTestCheckFunc(calls("DELETE gpu"),
+				resource.TestCheckResourceAttr("muxon_vm.web", "device.#", "0"))},
+		},
+	})
 }
 
 func TestRefusedPlacementNamesTheRule(t *testing.T) {
