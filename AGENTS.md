@@ -27,6 +27,18 @@ request as the change.
 Pull request checks run only the unit tests. The integration tests run after a merge to `main` of
 `muxon-enterprise`, every night, and on demand, so run the ones you add yourself.
 
+## Database changes
+
+During an upgrade on three servers, the services of the release before go on running on the new database. So a
+migration must work with both releases:
+
+- Do not drop or rename a table or column, change its type, or make it `NOT NULL`, while the release before uses it.
+- A new column that is `NOT NULL` needs a default, because the old services do not fill it.
+- To rename or remove something, add the new one first and stop using the old one. Drop it in the release after that,
+  with the line `-- Unused since <version>: <why>` in the migration.
+
+`MigrationRulesTest` checks this in the unit tests.
+
 ## Manual tests
 
 When a change needs testing by hand, for example on a real hypervisor, a real network or a running console,

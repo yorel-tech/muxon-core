@@ -107,7 +107,7 @@ public class ContentItemUploadCompletionHandler {
       try {
         UploadStaging.move(uploadedFile, localPath(library.getId(), diskRelPath));
       } catch (IOException e) {
-        throw new IllegalStateException("Failed to move uploaded disk into content store", e);
+        throw new ImageStorageUnavailableException(e);
       }
     }
 

@@ -1,0 +1,48 @@
+{{- /* Migrates the database, and registers the identity provider and administrators once. The pods of the
+services wait for it. A new job for every release, because the image of a job cannot change. */ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: muxon-bootstrap-{{ .Release.Revision }}
+  labels:
+    {{- include "muxon-core.labels" (dict "root" . "name" "muxon-bootstrap") | nindent 4 }}
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app: muxon-bootstrap
+    spec:
+      restartPolicy: Never
+      {{- include "muxon-core.podDefaults" . | nindent 6 }}
+      {{- if .Values.keycloak.enabled }}
+      initContainers:
+        - name: wait-for-keycloak
+          image: {{ .Values.gateway.image }}
+          command: ["sh", "-c"]
+          args:
+            - until wget -q -T 5 -O /dev/null http://keycloak:8085/realms/muxon-dev; do echo "Waiting for Keycloak"; sleep 3; done
+      {{- end }}
+      containers:
+        - name: bootstrap
+          image: {{ include "muxon-core.image" (dict "root" . "name" .Values.bootstrap.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --wait-seconds
+            - "300"
+            - --initial-config
+            - /run/muxon/initial-config.yaml
+            - --output-folder
+            - /etc/muxon
+            - --muxon-passphrase
+            - /run/secrets/{{ .Values.bootstrap.secretKeys.passphrase }}
+            - --muxon-oidc-secret
+            - /run/secrets/{{ .Values.bootstrap.secretKeys.oidcSecret }}
+            - --muxon-db-password
+            - /run/secrets/{{ .Values.bootstrap.secretKeys.dbPassword }}
+          volumeMounts:
+            - { name: initial-config, mountPath: /run/muxon, readOnly: true }
+            - { name: service-config, mountPath: /etc/muxon }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+      volumes:
+        {{- include "muxon-core.settingsVolumes" . | nindent 8 }}

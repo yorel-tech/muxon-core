@@ -1,0 +1,99 @@
+{{- $service := dict "root" . "name" "core-services" "replicas" .Values.coreServices.replicas -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-services
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  replicas: {{ .Values.coreServices.replicas }}
+  {{- include "muxon-core.strategy" . | nindent 2 }}
+  selector:
+    matchLabels:
+      app: core-services
+  template:
+    metadata:
+      labels:
+        app: core-services
+      annotations:
+        {{- include "muxon-core.settingsChecksum" . | nindent 8 }}
+    spec:
+      {{- include "muxon-core.podDefaults" . | nindent 6 }}
+      {{- include "muxon-core.placement" $service | nindent 6 }}
+      # Lets requests end.
+      terminationGracePeriodSeconds: 45
+      initContainers:
+        {{- include "muxon-core.settingsContainer" . | nindent 8 }}
+      containers:
+        - name: core-services
+          image: {{ include "muxon-core.image" (dict "root" . "name" .Values.coreServices.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.coreServices.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            {{- include "muxon-core.javaEnv" . | nindent 12 }}
+            - name: MUXON_SKIP_BOOTSTRAP
+              value: "1"
+            - name: SPRING_GRPC_CLIENT_CHANNELS_ORCHESTRATOR_ADDRESS
+              value: dns:///orchestrator:9090
+            - name: MUXON_CONSOLE_PROXYWSBASEURL
+              value: {{ printf "%s/ws/console" (include "muxon-core.publicUrl" . | replace "https://" "wss://") }}
+            # Copies that should run. If one is missing, Muxon raises an alert.
+            - name: MUXON_INSTANCES_EXPECTED
+              value: {{ printf "core-services=%v,orchestrator=%v,console-proxy=%v,database=%v" .Values.coreServices.replicas .Values.orchestrator.replicas .Values.consoleProxy.replicas .Values.database.copies | quote }}
+            # Bearer token that a Prometheus server sends to read /metrics. Without it, nothing can.
+            - name: MUXON_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.bootstrap.existingSecret }}
+                  key: muxon-metrics-token
+                  optional: true
+            {{- with .Values.coreServices.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            # The gateways stop sending requests here before the service ends.
+            preStop: { sleep: { seconds: 8 } }
+          resources:
+            {{- toYaml .Values.coreServices.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "muxon-core.settingsMounts" . | nindent 12 }}
+            - { name: data, mountPath: /var/lib/muxon }
+      volumes:
+        {{- include "muxon-core.settingsVolumes" . | nindent 8 }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.storage.existingClaim | default "muxon-data" }}
+---
+# Without an address of its own, so that the gateways see every copy.
+apiVersion: v1
+kind: Service
+metadata:
+  name: core-services
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app: core-services
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+{{- include "muxon-core.disruptionBudget" $service }}

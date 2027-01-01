@@ -3,6 +3,21 @@ info:
   title: Monitoring
   version: 0.1.0
 paths:
+  /api/v1/system/instances:
+    get:
+      tags: [Monitoring]
+      operationId: getSystemInstances
+      summary: Running and missing copies of Muxon's services and of its database
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: The copies, by service
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemInstances' }
+        '401': { $ref: './commons.yaml#/components/responses/Unauthorized' }
+        '403': { $ref: './commons.yaml#/components/responses/Forbidden' }
+
   /api/v1/alerts:
     get:
       tags: [Monitoring]
@@ -132,6 +147,65 @@ paths:
 
 components:
   schemas:
+    SystemInstances:
+      type: object
+      required: [redundancy, services, instances, database]
+      properties:
+        redundancy:
+          type: string
+          enum: [NOT_EXPECTED, COMPLETE, REDUCED]
+          description: >-
+            NOT_EXPECTED: the setup has one copy of everything. COMPLETE: every copy runs, so Muxon can
+            lose a server. REDUCED: a copy is missing, so Muxon may not survive the loss of another server.
+        services:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceCopies' }
+        instances:
+          type: array
+          items: { $ref: '#/components/schemas/ServiceInstance' }
+        database: { $ref: '#/components/schemas/DatabaseCopies' }
+    ServiceCopies:
+      type: object
+      required: [service, expected, running]
+      properties:
+        service: { type: string }
+        expected: { type: integer }
+        running: { type: integer }
+    ServiceInstance:
+      type: object
+      required: [id, service, name, server, version, startedAt, lastSeenAt, state]
+      properties:
+        id: { type: string, format: uuid }
+        service: { type: string }
+        name: { type: string, description: Name of the container or pod }
+        server: { type: string }
+        version: { type: string }
+        startedAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        state:
+          type: string
+          enum: [RUNNING, MISSING]
+          description: A copy that has not reported for 60 seconds and has no replacement is missing
+    DatabaseCopies:
+      type: object
+      required: [expected, running, readable, replicas]
+      properties:
+        expected: { type: integer }
+        running: { type: integer, description: The primary and the replicas that follow it }
+        readable:
+          type: boolean
+          description: False if Muxon's database user may not see the state of the replicas
+        replicas:
+          type: array
+          items: { $ref: '#/components/schemas/DatabaseReplica' }
+    DatabaseReplica:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        state: { type: string, description: 'As PostgreSQL names it, for example streaming' }
+        sync: { type: string, description: 'As PostgreSQL names it, for example quorum' }
+        lagBytes: { type: integer, format: int64 }
     AlertSeverityLevel:
       type: string
       enum: [WARNING, CRITICAL]

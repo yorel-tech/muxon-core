@@ -29,6 +29,7 @@ import com.yorel.muxon.services.content.ContentUploads.Upload;
 import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -308,7 +309,7 @@ public class ContentItemUploadService {
       }
       try (InputStream in = body.getInputStream()) {
         staging.write(uploadId, start, chunkLen, in);
-      } catch (IOException e) {
+      } catch (IOException | UncheckedIOException e) {
         throw new IllegalStateException("Failed to store upload chunk", e);
       }
       return uploads.advance(uploadId, received, end + 1) ? 200 : 308;
@@ -412,7 +413,7 @@ public class ContentItemUploadService {
       try {
         UploadStaging.move(staged, dest);
       } catch (IOException e) {
-        throw new IllegalStateException("Failed to finalize content item upload", e);
+        throw new ImageStorageUnavailableException(e);
       }
     }
     markAvailable(item, upload);

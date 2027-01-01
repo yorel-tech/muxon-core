@@ -1,0 +1,72 @@
+# HTTPS entry point for the Kubernetes install, with the routes of compose/gateway/Caddyfile. API
+# requests go straight to a copy of the API and not through the web console, so that this gateway is the
+# only place that has to notice a lost copy.
+{
+	admin off
+	auto_https disable_redirects
+	# Browsers send no server name when the address is an IP.
+	default_sni {$MUXON_PUBLIC_HOST}
+	pki {
+		ca local {
+			name "Muxon"
+			import /etc/caddy/root/*.caddy
+		}
+	}
+}
+
+# Spreads requests over the ready copies of a service. A copy that takes no connection within a second is
+# left alone for 10 seconds, and the request goes to another copy. A request that a copy may have
+# received is sent again only if it is a GET.
+(copies) {
+	reverse_proxy {
+		dynamic a {
+			name {args[0]}
+			port {args[1]}
+			refresh 3s
+			dial_timeout 2s
+		}
+		lb_policy random_choose 2
+		lb_try_duration 8s
+		fail_duration 10s
+		transport http {
+			dial_timeout 1s
+			# An open connection to a lost copy swallows requests until Linux gives it up. A new one fails at once.
+			keepalive off
+		}
+	}
+}
+
+# For the health checks of the gateway itself
+:8081 {
+	respond /healthz 200
+}
+
+https://{$MUXON_PUBLIC_HOST}:443 {
+	tls {$MUXON_TLS:internal}
+
+	# VM console WebSocket
+	handle /ws/console* {
+		import copies console-proxy 8082
+	}
+
+	# Bundled Keycloak: sign-in pages and the user administration console
+	@keycloak path /realms/* /resources/* /admin /admin/*
+	handle @keycloak {
+		import copies keycloak 8085
+	}
+
+	# Prometheus metrics; core-services asks for the token in MUXON_METRICS_TOKEN
+	handle /metrics {
+		rewrite * /actuator/prometheus
+		import copies core-services 8080
+	}
+
+	handle /api/v1/* {
+		import copies core-services 8080
+	}
+
+	# Web console
+	handle {
+		import copies web 4000
+	}
+}

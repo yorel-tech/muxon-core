@@ -33,7 +33,9 @@ Use [compose/muxon.yml](../compose/muxon.yml) with **secrets** and **configs** (
 
 ## Kubernetes
 
-The **muxon-core** Helm chart renders a **ConfigMap** for `initial-config.yaml` and runs bootstrap in an **init container**. Pass a full file with:
+The **muxon-core** Helm chart renders a **ConfigMap** for `initial-config.yaml` and runs bootstrap in **one job for each release**. An **init container** of every service runs the initializer with `--config-only`: it waits until that job has migrated the database, and then only writes the config files. It never changes the database, and it also works when a newer release has already migrated the database.
+
+The chart writes the file from its values. Pass a whole file with:
 
 ```bash
 helm install muxon ./deploy/helm/muxon-core -n muxon \

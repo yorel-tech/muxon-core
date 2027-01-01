@@ -76,6 +76,19 @@ cluster, and stop, kill, freeze or cut off some of them. They need Docker or Pod
 - `SimulatedDatacenter` stores a provider and requests VMs. `FakePveCluster` records what is built, and can call the test before or
   after a request, for example to kill a worker at that moment.
 
+### Kubernetes tests
+
+`kubernetesTest` renders the Helm chart, installs it on k3s in Docker, signs in through the gateway, creates VMs on a simulated
+Proxmox cluster, and kills copies of the services while requests are sent. It takes about 6 minutes and 6 GB of memory. It needs
+Docker on Linux, which must allow privileged containers, and `helm` on the path or in `MUXON_ITS_HELM`.
+
+It uses the images `localhost:5000/yorel/<name>:0.1.0` of the local Docker. Build them with `make images-oss` in `muxon-core-build`,
+and pull `caddy:2-alpine`, `postgres:18` and `quay.io/keycloak/keycloak:26.4.0`. Then:
+
+```bash
+./gradlew :integration-tests:kubernetesTest
+```
+
 ### Scale test
 
 `MuxonScaleTest` creates the v1 target of 100 tenants and 2,000 VMs through the API, on a simulated

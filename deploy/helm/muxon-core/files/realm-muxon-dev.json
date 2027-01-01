@@ -1,5 +1,5 @@
 {
-  "realm": "muxon-local",
+  "realm": "muxon-dev",
   "enabled": true,
   "roles": {
     "realm": [
@@ -12,10 +12,10 @@
   },
   "users": [
     {
-      "username": "admin@muxon.local",
+      "username": "admin@muxon.dev",
       "firstName": "Admin",
       "lastName": "User",
-      "email": "admin@muxon.local",
+      "email": "admin@muxon.dev",
       "emailVerified": true,
       "credentials": [
         {
@@ -29,6 +29,27 @@
       ],
       "realmRoles": [
         "admin"
+      ],
+      "enabled": true
+    },
+    {
+      "username": "tenantadmin@muxon.dev",
+      "firstName": "Tenant",
+      "lastName": "Admin",
+      "email": "tenantadmin@muxon.dev",
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${MUXON_TENANT_ADMIN_PASSWORD}",
+          "temporary": true
+        }
+      ],
+      "requiredActions": [
+        "UPDATE_PASSWORD"
+      ],
+      "realmRoles": [
+        "tenantadmin"
       ],
       "enabled": true
     },
@@ -55,10 +76,10 @@
       "directAccessGrantsEnabled": false,
       "standardFlowEnabled": true,
       "redirectUris": [
-        "http://localhost:4000/*"
+        "${MUXON_PUBLIC_URL:http://localhost:4000}/*"
       ],
       "webOrigins": [
-        "http://localhost:4000"
+        "${MUXON_PUBLIC_URL:http://localhost:4000}"
       ],
       "protocol": "openid-connect"
     },

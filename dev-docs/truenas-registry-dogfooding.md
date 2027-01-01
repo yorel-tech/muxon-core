@@ -284,10 +284,9 @@ kubectl create namespace muxon
 
 helm install muxon ../dist/helm/muxon-core-0.1.0-dogfood.tgz \
   -n muxon \
-  --set image.repository=<truenas-host>:5000/yorel/core-services \
-  --set image.tag=0.1.0-dogfood \
-  --set postgres.enabled=true \
-  --set keycloak.enabled=true
+  --set publicHost=<name or IP address of the cluster> \
+  --set image.prefix=<truenas-host>:5000/yorel \
+  --set image.tag=0.1.0-dogfood
 ```
 
 Adjust `postgres` / `keycloak` for your dogfood scenario (bundled vs external DB/IdP).
@@ -311,8 +310,7 @@ make images-oss REGISTRY=<truenas-host>:5000 VERSION=0.1.0-dogfood
 
 # 3. Upgrade release
 helm upgrade muxon dist/helm/muxon-core-0.1.0-dogfood.tgz -n muxon \
-  --set image.repository=<truenas-host>:5000/yorel/core-services \
-  --set image.tag=0.1.0-dogfood
+  --reuse-values --set image.tag=0.1.0-dogfood
 ```
 
 ---
