@@ -206,7 +206,7 @@ public class VmBackupService {
             .orElseThrow(() -> new EntityNotFoundException("Tenant datacenter grant not found"));
     vmsService.validatePlacement(tenantId, grant.getId(), wanted.stackId(), wanted.nics());
     VmSpec spec = specOf(source.contents(), wanted.storageClass(), wanted.nics());
-    vmsService.defaultStorageClasses.fillIn(grant, spec);
+    vmsService.fillInStorageClass(grant, spec);
     vmsService.requireAllowedStorageClasses(tenantId, grant, spec);
     Instant expiresAt = leaseService.expiryOfNewVm(tenantId, wanted.stackId(), wanted.expiresAt());
 

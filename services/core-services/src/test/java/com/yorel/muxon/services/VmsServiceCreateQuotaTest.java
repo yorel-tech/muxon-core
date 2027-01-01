@@ -127,7 +127,7 @@ class VmsServiceCreateQuotaTest {
     ReflectionTestUtils.setField(service, "vmRepository", vms);
     ReflectionTestUtils.setField(service, "tenantQuotaService", quota);
     ReflectionTestUtils.setField(service, "storageClassValidationService", storageClasses);
-    service.defaultStorageClasses = defaults;
+    ReflectionTestUtils.setField(service, "defaultStorageClasses", defaults);
     ReflectionTestUtils.setField(service, "transactionManager", transactions);
     ReflectionTestUtils.setField(service, "vmWorkflowStub", workflow);
     ReflectionTestUtils.setField(service, "objectMapper", new ObjectMapper());

@@ -53,7 +53,6 @@ import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
 import com.yorel.muxon.services.backup.VmBackups;
 import com.yorel.muxon.services.leases.LeaseService;
-import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import java.util.List;
 import java.util.Map;
@@ -102,7 +101,6 @@ class VmBackupServiceTest {
 
   @BeforeEach
   void setUp() {
-    vmsService.defaultStorageClasses = mock(DefaultStorageClassService.class);
     PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
     service =
@@ -282,7 +280,7 @@ class VmBackupServiceTest {
     assertEquals(8, asked.vms().getFirst().after().getCompute().getCpus());
     assertEquals("please", asked.note());
     verify(vmsService).validatePlacement(eq(tenantId), eq(grant.getId()), any(), any());
-    verify(vmsService.defaultStorageClasses).fillIn(eq(grant), any());
+    verify(vmsService).fillInStorageClass(eq(grant), any());
     verify(vmsService).requireAllowedStorageClasses(eq(tenantId), eq(grant), any());
     verify(vmsService).requireFreeNames(grant.getId(), List.of("copy"));
     verify(quota).checkVmFits(eq(grant.getId()), any());
