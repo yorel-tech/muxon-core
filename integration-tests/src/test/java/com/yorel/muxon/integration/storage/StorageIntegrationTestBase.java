@@ -37,6 +37,8 @@ public abstract class StorageIntegrationTestBase {
     }
     if (postgres == null) {
       postgres = new PostgreSQLContainer<>(DockerImageName.parse("postgres:18"));
+      // Every copy of Core that a test started keeps its connections until the end.
+      postgres.setCommand("postgres", "-c", "fsync=off", "-c", "max_connections=400");
       postgres.start(); // Testcontainers, or the job running the tests, removes it afterwards.
     }
     return postgres;
