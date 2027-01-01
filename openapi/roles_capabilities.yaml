@@ -127,7 +127,7 @@ components:
 
     PlacementCapabilities:
       type: object
-      description: Rules for where VMs run, in the enterprise edition. Always false in Core.
+      description: Rules for where VMs run. In Core only the flags for groups can be true.
       properties:
         viewGroups: { type: boolean, description: "See placement groups (placement_group:read)." }
         manageGroups: { type: boolean, description: "Change placement groups (placement_group:manage)." }

@@ -93,7 +93,7 @@ public class BlueprintService {
     if (name.isEmpty()) {
       throw new IllegalArgumentException("name is required");
     }
-    if (BlueprintParser.parse(request.getDefinition()).hasPlacementRules()) {
+    if (BlueprintParser.parse(request.getDefinition()).needsEnterprise()) {
       placement.requireEdition();
     }
     blueprintRepository

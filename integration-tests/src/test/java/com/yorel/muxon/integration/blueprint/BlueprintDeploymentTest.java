@@ -41,6 +41,7 @@ import com.yorel.muxon.services.blueprint.BlueprintService;
 import com.yorel.muxon.services.blueprint.BlueprintSource;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -322,6 +323,54 @@ class BlueprintDeploymentTest extends StorageIntegrationTestBase {
     assertThrows(PermissionDeniedException.class, () -> deploy(blueprint, "shop", Map.of()));
 
     assertNothingSaved();
+  }
+
+  @Test
+  void placementGroupsNeedThreeServers() {
+    Blueprint blueprint =
+        blueprints.create(
+            tenantId,
+            new BlueprintWrite()
+                .name("db")
+                .definition(
+                    """
+                    formatVersion: 1
+                    placementGroups: {db: {rule: apart, required: true}}
+                    resources:
+                      db: {type: vm, count: 2, cpus: 1, memoryMb: 512, disks: [{sizeGb: 1}],
+                           placementGroup: db}
+                    """));
+    BlueprintDeployRequest request =
+        new BlueprintDeployRequest()
+            .tenantDatacenterGrantId(grantId)
+            .stackName("data")
+            .inputs(Map.of());
+    addNode("pve1");
+    addNode("pve2");
+
+    assertThrows(
+        TooFewNodesForGroupsException.class,
+        () -> deployments.deploy(tenantId, blueprint.getId(), request));
+    assertNothingSaved();
+
+    addNode("pve3");
+    UUID stack = deployments.deploy(tenantId, blueprint.getId(), request).getStackId();
+    assertEquals(
+        2,
+        count(
+            "SELECT count(*) FROM vms v JOIN placement_groups g ON g.id = v.placement_group_id"
+                + " WHERE g.stack_id = ? AND g.name = 'data-db' AND g.strength = 'REQUIRED'",
+            stack));
+  }
+
+  private void addNode(String name) {
+    db.update(
+        "INSERT INTO nodes (cluster_id, provider_id, name, external_id, status)"
+            + " SELECT c.id, c.provider_id, ?, ?, 'READY' FROM node_clusters c"
+            + " JOIN datacenters d ON d.node_cluster_id = c.id WHERE d.id = ?",
+        name,
+        name,
+        datacenterId);
   }
 
   private void assertNothingSaved() {

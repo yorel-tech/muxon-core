@@ -18,6 +18,7 @@ package com.yorel.muxon.services.placement;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.db.placement.PlacementStore;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -29,9 +30,10 @@ public final class VmPlacementsForTests {
    * @param policy null for Core without the enterprise edition
    */
   @SuppressWarnings("unchecked")
-  public static VmPlacement with(PlacementPolicy policy, PlacementStore store) {
+  public static VmPlacement with(
+      PlacementPolicy policy, PlacementStore store, AuthorizationService authorization) {
     ObjectProvider<PlacementPolicy> provider = mock(ObjectProvider.class);
     when(provider.getIfAvailable()).thenReturn(policy);
-    return new VmPlacement(provider, store);
+    return new VmPlacement(provider, store, authorization);
   }
 }

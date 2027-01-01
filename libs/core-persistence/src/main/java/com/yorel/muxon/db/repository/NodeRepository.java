@@ -33,6 +33,11 @@ public interface NodeRepository extends JpaRepository<NodeEntity, java.util.UUID
 
   List<NodeEntity> findByCluster_IdIn(Collection<UUID> clusterIds);
 
+  @Query(
+      "SELECT COUNT(n) FROM NodeEntity n WHERE n.cluster.id ="
+          + " (SELECT d.nodeCluster.id FROM DatacenterEntity d WHERE d.id = :datacenterId)")
+  long countByDatacenter(@Param("datacenterId") UUID datacenterId);
+
   Optional<NodeEntity> findByProvider_IdAndExternalId(UUID providerId, String externalId);
 
   /** The nodes of the cluster behind the datacenter of a tenant's grant. */

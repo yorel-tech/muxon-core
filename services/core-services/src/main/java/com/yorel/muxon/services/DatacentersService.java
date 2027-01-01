@@ -38,6 +38,7 @@ import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -53,6 +54,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.CollectionUtils;
 
 @Service
 public class DatacentersService {
@@ -82,6 +84,8 @@ public class DatacentersService {
   @Autowired
   private com.yorel.muxon.services.storage.StorageClassValidationService
       storageClassValidationService;
+
+  @Autowired private DefaultStorageClassService defaultStorageClasses;
 
   @Autowired(required = false)
   private DatacenterNetworkCapabilitiesService datacenterNetworkCapabilitiesService;
@@ -154,6 +158,7 @@ public class DatacentersService {
     }
     // Derive provider type from provider
     settings.setProviderType(provider.getType());
+    defaultStorageClasses.check(settings, provider.getType());
     entity.setSettings(settings);
 
     Instant now = Instant.now();
@@ -256,6 +261,7 @@ public class DatacentersService {
   }
 
   /** Replace datacenter (full update). Note: nodeClusterId cannot be modified after creation. */
+  @Transactional
   public Datacenter replaceDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     DatacenterEntity entity =
         datacenterRepository
@@ -264,6 +270,10 @@ public class DatacentersService {
                 () ->
                     new EntityNotFoundException(
                         "Datacenter with ID " + datacenterId + " not found"));
+
+    if (datacenterUpdate.getSettings() != null) {
+      checkDefaultStorageClass(entity, datacenterUpdate.getSettings());
+    }
 
     entity.setName(datacenterUpdate.getName());
     entity.setDescription(datacenterUpdate.getDescription());
@@ -289,6 +299,7 @@ public class DatacentersService {
   }
 
   /** Update datacenter (partial update). */
+  @Transactional
   public Datacenter updateDatacenter(UUID datacenterId, DatacenterUpdate datacenterUpdate) {
     DatacenterEntity entity =
         datacenterRepository
@@ -297,6 +308,14 @@ public class DatacentersService {
                 () ->
                     new EntityNotFoundException(
                         "Datacenter with ID " + datacenterId + " not found"));
+
+    if (datacenterUpdate.getSettings() != null) {
+      DatacenterSettings settings = datacenterUpdate.getSettings();
+      if (settings.getDefaultStorageClass() == null && entity.getSettings() != null) {
+        settings.setDefaultStorageClass(entity.getSettings().getDefaultStorageClass());
+      }
+      checkDefaultStorageClass(entity, settings);
+    }
 
     if (datacenterUpdate.getName() != null) {
       entity.setName(datacenterUpdate.getName());
@@ -328,6 +347,7 @@ public class DatacentersService {
   }
 
   /** Replace datacenter settings. Note: providerType is read-only and cannot be modified. */
+  @Transactional
   public DatacenterSettings replaceDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterEntity entity =
@@ -338,6 +358,7 @@ public class DatacentersService {
                     new EntityNotFoundException(
                         "Datacenter with ID " + datacenterId + " not found"));
 
+    checkDefaultStorageClass(entity, datacenterSettings);
     DatacenterSettings currentSettings = entity.getSettings();
     // Preserve provider type (cannot be modified)
     datacenterSettings.setProviderType(
@@ -353,6 +374,7 @@ public class DatacentersService {
    * Update datacenter settings (partial update). Note: providerType is read-only and cannot be
    * modified.
    */
+  @Transactional
   public DatacenterSettings updateDatacenterSettings(
       UUID datacenterId, DatacenterSettings datacenterSettings) {
     DatacenterEntity entity =
@@ -363,29 +385,48 @@ public class DatacentersService {
                     new EntityNotFoundException(
                         "Datacenter with ID " + datacenterId + " not found"));
 
+    // A copy, so that refused settings are not saved with the entity.
+    DatacenterSettings mergedSettings = new DatacenterSettings();
     DatacenterSettings currentSettings = entity.getSettings();
-    DatacenterSettings mergedSettings =
-        currentSettings != null ? currentSettings : new DatacenterSettings();
+    if (currentSettings != null) {
+      mergedSettings
+          .providerType(currentSettings.getProviderType())
+          .vmClasses(currentSettings.getVmClasses())
+          .storageClasses(currentSettings.getStorageClasses())
+          .defaultStorageClass(currentSettings.getDefaultStorageClass())
+          .networkDomains(currentSettings.getNetworkDomains())
+          .providerSpecificSettings(currentSettings.getProviderSpecificSettings());
+    }
 
     // Merge settings (but preserve provider type). Overcommit ratios are enterprise-only, not in
-    // core.
-    if (datacenterSettings.getVmClasses() != null) {
+    // core. A list that the request leaves out arrives as an empty one, so only PUT can empty a
+    // list.
+    if (!CollectionUtils.isEmpty(datacenterSettings.getVmClasses())) {
       mergedSettings.setVmClasses(datacenterSettings.getVmClasses());
     }
-    if (datacenterSettings.getStorageClasses() != null) {
+    if (!CollectionUtils.isEmpty(datacenterSettings.getStorageClasses())) {
       mergedSettings.setStorageClasses(datacenterSettings.getStorageClasses());
     }
-    if (datacenterSettings.getNetworkDomains() != null) {
+    if (!CollectionUtils.isEmpty(datacenterSettings.getNetworkDomains())) {
       mergedSettings.setNetworkDomains(datacenterSettings.getNetworkDomains());
     }
-    if (datacenterSettings.getProviderSpecificSettings() != null) {
+    if (!CollectionUtils.isEmpty(datacenterSettings.getProviderSpecificSettings())) {
       mergedSettings.setProviderSpecificSettings(datacenterSettings.getProviderSpecificSettings());
     }
+
+    if (datacenterSettings.getDefaultStorageClass() != null) {
+      mergedSettings.setDefaultStorageClass(datacenterSettings.getDefaultStorageClass());
+    }
+    checkDefaultStorageClass(entity, mergedSettings);
 
     entity.setSettings(mergedSettings);
     entity.setUpdatedAt(Instant.now());
     datacenterRepository.save(entity);
     return mergedSettings;
+  }
+
+  private void checkDefaultStorageClass(DatacenterEntity entity, DatacenterSettings settings) {
+    defaultStorageClasses.check(settings, entity.getNodeCluster().getProvider().getType());
   }
 
   /** Update datacenter capacity. */

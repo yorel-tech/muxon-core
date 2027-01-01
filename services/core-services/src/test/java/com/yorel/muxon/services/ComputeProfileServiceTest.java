@@ -245,7 +245,7 @@ class ComputeProfileServiceTest {
     assertEquals(422, refused.getStatusCode().value());
 
     service.setPlacement(
-        VmPlacementsForTests.with(mock(PlacementPolicy.class), mock(PlacementStore.class)));
+        VmPlacementsForTests.with(mock(PlacementPolicy.class), mock(PlacementStore.class), null));
     create.getSpec().getCpu().setType(CpuSpec.TypeEnum.HOST_PASSTHROUGH);
     assertThrows(IllegalArgumentException.class, () -> service.createProfile(create));
   }

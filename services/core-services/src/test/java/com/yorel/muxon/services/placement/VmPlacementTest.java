@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +29,8 @@ import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.placement.ClusterState;
@@ -44,13 +45,18 @@ import com.yorel.muxon.db.placement.PolicyRule;
 import com.yorel.muxon.db.placement.Strength;
 import com.yorel.muxon.db.placement.VmTraits;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 class VmPlacementTest {
@@ -62,9 +68,11 @@ class VmPlacementTest {
   private final UUID gpuId = UUID.randomUUID();
   private final NamedType v3 = new NamedType(UUID.randomUUID(), "x86-64-v3");
   private final PlacementStore store = mock(PlacementStore.class);
+  private final AuthorizationService authorization = mock(AuthorizationService.class);
+  private final UserPrincipal user = new UserPrincipal("u-1", "dana", List.of());
   private final PlacementPolicy edition = mock(PlacementPolicy.class);
-  private final VmPlacement placement = VmPlacementsForTests.with(edition, store);
-  private final VmPlacement core = VmPlacementsForTests.with(null, store);
+  private final VmPlacement placement = VmPlacementsForTests.with(edition, store, authorization);
+  private final VmPlacement core = VmPlacementsForTests.with(null, store, authorization);
   private final VmEntity vm = new VmEntity();
   private final VmSpec spec = new VmSpec().compute(new ComputeSpec().cpus(2));
 
@@ -74,6 +82,21 @@ class VmPlacementTest {
     when(store.cpuType(datacenterId, "x86-64-v3")).thenReturn(Optional.of(v3));
     when(store.defaultCpuType(datacenterId)).thenReturn(Optional.empty());
     when(store.deviceTypes(datacenterId)).thenReturn(Map.of("gpu", gpuId));
+    when(authorization.isAllowedForTenant(user, "placement_group:read", tenantId.toString()))
+        .thenReturn(true);
+    SecurityContextHolder.getContext()
+        .setAuthentication(new TestingAuthenticationToken(user, null));
+    nodes(3);
+  }
+
+  @AfterEach
+  void clear() {
+    SecurityContextHolder.clearContext();
+  }
+
+  private void nodes(int count) {
+    when(store.nodesOf(grantId))
+        .thenReturn(Stream.generate(UUID::randomUUID).limit(count).toList());
   }
 
   private void prepare(VmPlacement by, UUID group) {
@@ -96,8 +119,10 @@ class VmPlacementTest {
   }
 
   @Test
-  void rulesNeedTheEnterpriseEdition() {
-    assertUnprocessable("Enterprise", () -> prepare(core, groupId));
+  void hardwareNeedsTheEnterpriseEditionButGroupsDoNot() {
+    prepare(core, groupId);
+    assertEquals(groupId, vm.getPlacementGroupId());
+
     spec.getCompute().setCpuType("x86-64-v3");
     assertUnprocessable("Enterprise", () -> prepare(core, null));
     spec.getCompute().setCpuType(null);
@@ -123,10 +148,15 @@ class VmPlacementTest {
   @Test
   void aGroupOfAnotherGrantIsNotFound() {
     assertThrows(EntityNotFoundException.class, () -> prepare(placement, UUID.randomUUID()));
-    doThrow(new PermissionDeniedException("placement_group:read required"))
-        .when(edition)
-        .requireGroupAccess(tenantId);
-    assertThrows(PermissionDeniedException.class, () -> prepare(placement, groupId));
+  }
+
+  @Test
+  void aGroupNeedsThePermissionToReadGroups() {
+    when(authorization.isAllowedForTenant(any(), any(), any())).thenReturn(false);
+    assertThrows(PermissionDeniedException.class, () -> prepare(core, groupId));
+    SecurityContextHolder.clearContext();
+    assertThrows(PermissionDeniedException.class, () -> prepare(core, groupId));
+    assertNull(vm.getPlacementGroupId());
   }
 
   @Test
@@ -199,6 +229,7 @@ class VmPlacementTest {
 
   @Test
   void withoutKnownNodesThereIsNothingToCheck() {
+    nodes(0);
     check();
     verify(store, never()).load(any(), any(), any());
   }
@@ -241,6 +272,30 @@ class VmPlacementTest {
         () ->
             placement.createGroup(
                 tenantId, grantId, stackId, "shop-db", GroupRule.Kind.APART, true));
+  }
+
+  @Test
+  void groupsNeedThreeServers() {
+    for (int count = 0; count < 3; count++) {
+      nodes(count);
+      assertThrows(
+          TooFewNodesForGroupsException.class,
+          () ->
+              core.createGroup(
+                  tenantId, grantId, UUID.randomUUID(), "db", GroupRule.Kind.APART, true));
+    }
+    verify(store, never()).createGroup(any(), any(), any(), any(), any());
+
+    nodes(3);
+    core.createGroup(tenantId, grantId, null, "db", GroupRule.Kind.APART, true);
+    verify(store).createGroup(grantId, null, "db", GroupRule.Kind.APART, Strength.REQUIRED);
+  }
+
+  @Test
+  void aVmStillJoinsAGroupOfADatacenterThatBecameTooSmall() {
+    nodes(2);
+    prepare(core, groupId);
+    assertEquals(groupId, vm.getPlacementGroupId());
   }
 
   @Test

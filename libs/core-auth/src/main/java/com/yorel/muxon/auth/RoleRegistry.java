@@ -78,6 +78,8 @@ public class RoleRegistry {
             Permission.STACK_EDIT,
             Permission.STACK_MANAGE,
             Permission.BLUEPRINT_READ,
+            Permission.PLACEMENT_GROUP_READ,
+            Permission.PLACEMENT_GROUP_MANAGE,
             Permission.TENANT_DATACENTER_READ));
     fixed.put(
         WORKLOAD_USER,
@@ -89,6 +91,7 @@ public class RoleRegistry {
             Permission.VPC_READ,
             Permission.STACK_READ,
             Permission.BLUEPRINT_READ,
+            Permission.PLACEMENT_GROUP_READ,
             Permission.TENANT_DATACENTER_READ));
     FIXED_PERMISSIONS = Collections.unmodifiableMap(fixed);
   }
@@ -96,10 +99,8 @@ public class RoleRegistry {
   /** Actions of the enterprise edition that the workload roles have where they exist. */
   private static final Map<String, Set<String>> EDITION_ACTIONS =
       Map.of(
-          WORKLOAD_OPERATOR,
-              Set.of(
-                  "backup:read", "backup:create", "placement_group:read", "placement_group:manage"),
-          WORKLOAD_USER, Set.of("backup:read", "placement_group:read"));
+          WORKLOAD_OPERATOR, Set.of("backup:read", "backup:create"),
+          WORKLOAD_USER, Set.of("backup:read"));
 
   private final PermissionRegistry permissionRegistry;
 
@@ -318,6 +319,7 @@ public class RoleRegistry {
             "manage", actions.contains("backup:manage"),
             "restore", actions.contains("backup:restore")));
 
+    // Groups are in Core, the rest in the enterprise edition.
     out.put(
         "placement",
         Map.of(

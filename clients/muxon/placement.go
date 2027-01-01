@@ -2,13 +2,9 @@ package muxon
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 )
-
-// ErrNoPlacement means that the server runs an edition without placement groups.
-var ErrNoPlacement = errors.New("placement groups need Muxon Enterprise, and this server does not have them")
 
 // Device asks for devices of the server, such as GPUs.
 type Device struct {
@@ -52,7 +48,7 @@ type PlacementGroupInput struct {
 
 func (c *Client) groupCall(ctx context.Context, method, tenantID, datacenterID string, body, out any, more ...string) error {
 	path := tenantPath(tenantID, append([]string{"datacenters", datacenterID, "placement-groups"}, more...)...)
-	return c.enterpriseCall(ctx, "compute.placement", ErrNoPlacement, method, path, body, out)
+	return c.Do(ctx, method, path, nil, body, out)
 }
 
 func (c *Client) ListPlacementGroups(ctx context.Context, tenantID, datacenterID string) ([]PlacementGroup, error) {

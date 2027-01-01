@@ -19,6 +19,9 @@ import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.Permission;
+import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.placement.ClusterState;
@@ -29,6 +32,8 @@ import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.GroupView;
 import com.yorel.muxon.db.placement.PlacementStore.NamedType;
 import com.yorel.muxon.db.placement.Strength;
+import com.yorel.muxon.web.exceptions.PermissionDeniedException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -41,6 +46,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -54,25 +61,60 @@ public class VmPlacement {
   public static final int MAX_DEVICES = 16;
 
   /** Knows no node and no rule. */
-  public static final VmPlacement NONE = new VmPlacement(null, null);
+  public static final VmPlacement NONE = new VmPlacement(null, null, null);
+
+  /** Two servers could keep VMs apart, but not while one of them is down. */
+  public static final int MIN_NODES_FOR_GROUPS = 3;
 
   private final ObjectProvider<PlacementPolicy> policy;
   private final PlacementStore store;
+  private final AuthorizationService authorization;
 
-  public VmPlacement(ObjectProvider<PlacementPolicy> policy, PlacementStore store) {
+  public VmPlacement(
+      ObjectProvider<PlacementPolicy> policy,
+      PlacementStore store,
+      AuthorizationService authorization) {
     this.policy = policy;
     this.store = store;
+    this.authorization = authorization;
   }
 
   /**
-   * @throws ResponseStatusException with 422 if this edition has no placement rules
+   * @throws ResponseStatusException with 422 if this edition has no CPU types and devices
    */
-  public PlacementPolicy requireEdition() {
-    PlacementPolicy active = policy == null ? null : policy.getIfAvailable();
-    if (active == null) {
-      throw unprocessable("Placement groups, CPU types and devices need the Enterprise edition");
+  public void requireEdition() {
+    if (policy == null || policy.getIfAvailable() == null) {
+      throw unprocessable("CPU types and devices need the Enterprise edition");
     }
-    return active;
+  }
+
+  /** Who is calling, or null when Muxon acts on its own. */
+  static UserPrincipal caller() {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    return authentication != null && authentication.getPrincipal() instanceof UserPrincipal user
+        ? user
+        : null;
+  }
+
+  /** Throws if the caller may not see the placement groups of the tenant. */
+  public void requireGroupAccess(UUID tenantId) {
+    UserPrincipal user = caller();
+    if (user == null
+        || !authorization.isAllowedForTenant(
+            user, Permission.Actions.PLACEMENT_GROUP_READ, tenantId.toString())) {
+      throw new PermissionDeniedException(Permission.Actions.PLACEMENT_GROUP_READ + " required");
+    }
+  }
+
+  /**
+   * Nodes that are down count as well, or an outage would block changes.
+   *
+   * @throws TooFewNodesForGroupsException if the datacenter of the grant is too small for groups
+   */
+  public void requireNodesForGroups(UUID grantId) {
+    if (store.nodesOf(grantId).size() < MIN_NODES_FOR_GROUPS) {
+      throw new TooFewNodesForGroupsException();
+    }
   }
 
   /**
@@ -83,7 +125,7 @@ public class VmPlacement {
   public void prepare(
       UUID tenantId, UUID grantId, UUID datacenterId, UUID groupId, VmSpec spec, VmEntity vm) {
     if (groupId != null) {
-      requireEdition().requireGroupAccess(tenantId);
+      requireGroupAccess(tenantId);
       if (!store.isGroupOf(groupId, grantId)) {
         throw new EntityNotFoundException("Placement group not found: " + groupId);
       }
@@ -207,7 +249,8 @@ public class VmPlacement {
   /** Creates a group that belongs to a stack. */
   public UUID createGroup(
       UUID tenantId, UUID grantId, UUID stackId, String name, GroupRule.Kind kind, boolean must) {
-    requireEdition().requireGroupAccess(tenantId);
+    requireGroupAccess(tenantId);
+    requireNodesForGroups(grantId);
     if (store.hasGroupNamed(grantId, name)) {
       throw new IllegalStateException("The datacenter already has a placement group named " + name);
     }

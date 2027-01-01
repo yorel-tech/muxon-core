@@ -19,8 +19,11 @@ import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
 import com.yorel.muxon.db.model.StorageOverrideEntity;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
+import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,8 +50,12 @@ public class StorageOverrideController {
 
   private final StorageOverrideRepository overrideRepository;
 
-  public StorageOverrideController(StorageOverrideRepository overrideRepository) {
+  private final DefaultStorageClassService defaults;
+
+  public StorageOverrideController(
+      StorageOverrideRepository overrideRepository, DefaultStorageClassService defaults) {
     this.overrideRepository = overrideRepository;
+    this.defaults = defaults;
   }
 
   /**
@@ -157,6 +164,10 @@ public class StorageOverrideController {
     }
 
     StorageOverrideEntity existing = existingOpt.get();
+    if (override.getProviderStorageNames() == null
+        || override.getProviderStorageNames().isEmpty()) {
+      requireNotDefault(existing);
+    }
     existing.setProviderStorageNames(override.getProviderStorageNames());
     existing.setPriority(override.getPriority());
 
@@ -175,11 +186,20 @@ public class StorageOverrideController {
   public ResponseEntity<Void> deleteOverride(@PathVariable UUID id) {
     log.info("Deleting storage override {}", id);
 
-    if (!overrideRepository.existsById(id)) {
+    Optional<StorageOverrideEntity> override = overrideRepository.findById(id);
+    if (override.isEmpty()) {
       return ResponseEntity.notFound().build();
     }
 
+    requireNotDefault(override.get());
     overrideRepository.deleteById(id);
     return ResponseEntity.noContent().build();
+  }
+
+  /** New VMs of a datacenter could still need the storage of this override. */
+  private void requireNotDefault(StorageOverrideEntity override) {
+    defaults.requireNotDefault(
+        override.getStorageClassName(),
+        Set.of(override.getProviderType().toLowerCase(Locale.ROOT)));
   }
 }

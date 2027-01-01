@@ -323,8 +323,10 @@ func TestCLI(t *testing.T) {
 		}
 	}
 
-	if out, err := run("placement-group", "list", "--datacenter", dc); err == nil || !strings.Contains(err.Error(), "need Muxon Enterprise") {
-		t.Errorf("placement groups in Core: %v\n%s", err, out)
+	ok("placement-group", "list", "--datacenter", dc)
+	if out, err := run("placement-group", "create", "db", "--datacenter", dc, "--apart"); err == nil ||
+		!strings.Contains(err.Error(), "at least three servers") {
+		t.Errorf("a placement group without servers: %v\n%s", err, out)
 	}
 	if out, err := run("vm", "create", "gpu", "--datacenter", dc, "--compute-profile", "Small", "--disk", "10", "--device", "gpu"); err == nil ||
 		!strings.Contains(err.Error(), "422") {

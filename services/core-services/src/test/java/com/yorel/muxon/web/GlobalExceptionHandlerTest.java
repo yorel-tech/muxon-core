@@ -27,6 +27,7 @@ import com.yorel.muxon.services.InfrastructureAccess;
 import com.yorel.muxon.web.dto.ErrorResponse;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
+import com.yorel.muxon.web.exceptions.TooFewNodesForGroupsException;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -112,6 +113,20 @@ class GlobalExceptionHandlerTest {
         response.getBody().getMessage());
     assertEquals(
         "vCPUs: 4 requested, 14 of 16 in use", response.getBody().getDetails().get("maxCpus"));
+  }
+
+  @Test
+  void tooFewServersForGroupsHasItsOwnCode() {
+    ResponseEntity<ErrorResponse> response =
+        handler()
+            .handleTooFewNodesForGroups(
+                new TooFewNodesForGroupsException(), mock(WebRequest.class));
+
+    assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, response.getStatusCode());
+    assertEquals("PLACEMENT_GROUP_NEEDS_THREE_NODES", response.getBody().getCode());
+    assertEquals(
+        "Placement groups need a datacenter with at least three servers",
+        response.getBody().getMessage());
   }
 
   @Test

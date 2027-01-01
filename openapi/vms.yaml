@@ -843,8 +843,7 @@ components:
           format: uuid
           nullable: true
           description: >
-            The placement group of the VM, one of the same tenant and datacenter (Enterprise). Refused
-            with 422 in Core.
+            The placement group of the VM, one of the same tenant and datacenter.
         content_item_id:
           type: string
           format: uuid
