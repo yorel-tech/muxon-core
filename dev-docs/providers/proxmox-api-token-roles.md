@@ -24,6 +24,8 @@ below. The readiness check validates the example role against those probes in
 | Retention and deleting backups (Enterprise) | `Datastore.Allocate` | `/storage/{id}` | the same storage |
 | See PCI resource mappings (Enterprise) | `Mapping.Audit` | `/mapping/pci` | without it no device can be offered |
 | Give VMs mapped PCI devices, such as GPUs (Enterprise) | `Mapping.Use` | `/mapping/pci/{id}` | the mapping of the device type |
+| See USB resource mappings | `Mapping.Audit` | `/mapping/usb` | without it no USB device can be offered |
+| Give VMs mapped USB devices | `Mapping.Use` | `/mapping/usb/{id}` | every mapping of the device type |
 
 The readiness check reports missing rights for backups as warnings that start with `backups only:`, and
 those for devices as warnings that start with `devices only:`, because everything else works without them. Turning a backup policy on for a cluster fails until they
