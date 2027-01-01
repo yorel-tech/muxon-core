@@ -32,11 +32,12 @@ import com.yorel.muxon.providers.ProviderSdk;
 import com.yorel.muxon.providers.ProviderSdkConnectionTestResult;
 import com.yorel.muxon.providers.libvirt.LibvirtNodeInventorySupport;
 import com.yorel.muxon.providers.libvirt.LibvirtProviderSdk;
+import com.yorel.muxon.providers.proxmox.ProxmoxHardwareReader;
 import com.yorel.muxon.providers.proxmox.ProxmoxNodeInventoryProvider;
-import com.yorel.muxon.providers.proxmox.ProxmoxNodeSockets;
 import com.yorel.muxon.providers.proxmox.ProxmoxProviderSdk;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProvider;
 import com.yorel.muxon.providers.storage.StorageDiscoveryProviderRegistry;
+import com.yorel.muxon.providers.usage.NodeHardware;
 import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
@@ -497,8 +498,8 @@ public class ProviderTaskExecutor {
         inventory.discoverInventory(connectionInfo);
     List<ProxmoxNodeInventoryProvider.DiscoveredNode> discovered = snapshot.nodes();
     NodeClusterEntity cluster = resolveProxmoxInventoryCluster(entity, snapshot.clusterName());
-    ProxmoxNodeSockets sockets =
-        ProxmoxNodeSockets.connect(entity.getEndpoint(), entity.getConnectionCredentials());
+    ProxmoxHardwareReader hardware =
+        ProxmoxHardwareReader.connect(entity.getEndpoint(), entity.getConnectionCredentials());
     Set<String> seen = new HashSet<>();
     Instant now = Instant.now();
 
@@ -528,7 +529,11 @@ public class ProviderTaskExecutor {
       node.setStatus(mapProxmoxNodeStatus(dn.rawStatus()));
       if (node.getStatus() == Node.StatusEnum.READY) {
         // Keeps the last known count when the node does not answer.
-        sockets.read(dn.name()).ifPresent(node::setCpuSockets);
+        hardware
+            .read(dn.name())
+            .map(NodeHardware::cpuSockets)
+            .filter(sockets -> sockets > 0)
+            .ifPresent(node::setCpuSockets);
       }
       node.setLastSeenAt(now);
       if (node.getMetadata() == null) {

@@ -36,6 +36,7 @@ final class SimulatedDatacenter {
   final UUID providerId = UUID.randomUUID();
   final UUID grantId = UUID.randomUUID();
   final UUID tenantId = UUID.randomUUID();
+  final UUID datacenterId = UUID.randomUUID();
   private final JdbcTemplate db;
   private final CommandQueue commands;
   private final EntityEventProcessor events;
@@ -46,7 +47,6 @@ final class SimulatedDatacenter {
     events = core.getBean(EntityEventProcessor.class);
     ProviderRepository providers = core.getBean(ProviderRepository.class);
     UUID clusterId = UUID.randomUUID();
-    UUID datacenterId = UUID.randomUUID();
     db.update(
         "INSERT INTO providers (id, name, type, endpoint) VALUES (?, ?, 'PROXMOX', ?)",
         providerId,
@@ -99,6 +99,12 @@ final class SimulatedDatacenter {
 
   /** Stores a VM and the command that creates it. */
   UUID requestVm(String name) {
+    UUID vmId = storeVm(name);
+    send("VM_CREATE_COMMAND", vmId);
+    return vmId;
+  }
+
+  UUID storeVm(String name) {
     UUID vmId = UUID.randomUUID();
     db.update(
         "INSERT INTO vms (id, tenant_datacenter_grant_id, name, spec, status)"
@@ -108,7 +114,6 @@ final class SimulatedDatacenter {
         name,
         "{\"compute\":{\"cpus\":1,\"memorySizeMb\":512},"
             + "\"storage\":{\"disks\":[{\"sizeMb\":1024}]}}");
-    send("VM_CREATE_COMMAND", vmId);
     return vmId;
   }
 

@@ -369,4 +369,15 @@ class VmDayTwoServiceTest {
         size.before().getCompute().getCpus());
     assertEquals(8, size.after().getCompute().getCpus());
   }
+
+  @Test
+  void aSnapshotOfAVmWithDevicesHasNoMemory() {
+    vm.setStatus(VmStatus.ACTIVE);
+    vm.setSpec("{\"devices\":[{\"type\":\"gpu\"}]}");
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("a").includeMemory(true)));
+    verify(workflow, never()).createVMSnapshot(any());
+  }
 }

@@ -22,6 +22,7 @@ import com.yorel.muxon.api.model.ComputeProfileSpec;
 import com.yorel.muxon.api.model.ComputeProfileUpdate;
 import com.yorel.muxon.api.model.ComputeSpec;
 import com.yorel.muxon.api.model.CpuSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.Spec;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
@@ -30,6 +31,7 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.ComputeProfileEntity;
 import com.yorel.muxon.db.repository.ComputeProfileRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
+import com.yorel.muxon.services.placement.VmPlacement;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
@@ -64,6 +66,13 @@ public class ComputeProfileService {
 
   @Autowired private ObjectMapper objectMapper;
 
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
   /** Create a new compute profile */
   @Transactional
   public ComputeProfile createProfile(ComputeProfileCreate request) {
@@ -71,6 +80,7 @@ public class ComputeProfileService {
       throw new IllegalArgumentException("tenantDatacenterGrantId is required");
     }
     requireGrantAccess(request.getTenantDatacenterGrantId(), Permission.COMPUTE_PROFILE_CREATE);
+    requireUsableHardware(request.getSpec());
     ComputeProfileEntity entity = new ComputeProfileEntity();
     entity.setTenantDatacenterGrantId(request.getTenantDatacenterGrantId());
     entity.setName(request.getName());
@@ -164,12 +174,7 @@ public class ComputeProfileService {
    */
   @Transactional(readOnly = true)
   public ComputeSpec applyProfile(UUID profileId, UUID grantId, ComputeSpec requested) {
-    ComputeProfileSpec profile =
-        computeProfileRepository
-            .findById(profileId)
-            .filter(p -> p.isSystem() || grantId.equals(p.getTenantDatacenterGrantId()))
-            .map(p -> jsonToSpec(p.getSpec()))
-            .orElseThrow(() -> notFound(profileId));
+    ComputeProfileSpec profile = usableSpec(profileId, grantId);
 
     ComputeSpec size = new ComputeSpec();
     size.setCpus(cpusOf(profile));
@@ -178,7 +183,11 @@ public class ComputeProfileService {
         && profile.getCpu().getType() == CpuSpec.TypeEnum.HOST_PASSTHROUGH) {
       size.setNestedVirtualization(true);
     }
+    size.setCpuType(profile.getCpuType());
     if (requested != null) {
+      if (requested.getCpuType() != null) {
+        size.setCpuType(requested.getCpuType());
+      }
       if (requested.getCpus() != null) {
         size.setCpus(requested.getCpus());
       }
@@ -196,6 +205,39 @@ public class ComputeProfileService {
     return size;
   }
 
+  /** The devices that VMs created from a profile ask for, or null. */
+  @Transactional(readOnly = true)
+  public List<DeviceRequest> devicesOf(UUID profileId, UUID grantId) {
+    List<DeviceRequest> devices = usableSpec(profileId, grantId).getDevices();
+    return devices == null || devices.isEmpty() ? null : devices;
+  }
+
+  private ComputeProfileSpec usableSpec(UUID profileId, UUID grantId) {
+    return computeProfileRepository
+        .findById(profileId)
+        .filter(p -> p.isSystem() || grantId.equals(p.getTenantDatacenterGrantId()))
+        .map(p -> jsonToSpec(p.getSpec()))
+        .orElseThrow(() -> notFound(profileId));
+  }
+
+  /** Refuses what a VM could not be created with. */
+  private void requireUsableHardware(Spec spec) {
+    if (spec == null) {
+      return;
+    }
+    boolean hasCpuType = spec.getCpuType() != null && !spec.getCpuType().isBlank();
+    boolean hasDevices = spec.getDevices() != null && !spec.getDevices().isEmpty();
+    if (hasCpuType || hasDevices) {
+      placement.requireEdition();
+    }
+    if (hasCpuType
+        && spec.getCpu() != null
+        && spec.getCpu().getType() == CpuSpec.TypeEnum.HOST_PASSTHROUGH) {
+      throw new IllegalArgumentException(
+          "A profile with nested virtualization cannot have a CPU type");
+    }
+  }
+
   /** Update a compute profile */
   @Transactional
   public ComputeProfile updateProfile(UUID profileId, ComputeProfileUpdate request) {
@@ -208,6 +250,7 @@ public class ComputeProfileService {
       entity.setDescription(request.getDescription());
     }
     if (request.getSpec() != null) {
+      requireUsableHardware(request.getSpec());
       entity.setSpec(specToJson(request.getSpec()));
     }
     if (request.getMetadata() != null) {

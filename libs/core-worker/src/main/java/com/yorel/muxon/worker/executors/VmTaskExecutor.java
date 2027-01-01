@@ -36,6 +36,9 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.SubnetEntity.SubnetStatus;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VmSnapshotEntity;
+import com.yorel.muxon.db.placement.DiskStorageNames;
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
@@ -48,7 +51,6 @@ import com.yorel.muxon.db.repository.VmSnapshotRepository;
 import com.yorel.muxon.providers.CustomizationSeed;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderContext;
-import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmCreationRequest;
@@ -166,6 +168,7 @@ public class VmTaskExecutor {
 
   @Autowired private TenantAwareVmProviderRegistry providerRegistry;
 
+  @Autowired private PlacementStore placementStore;
   @Autowired private NodeBuildSlots nodeBuildSlots;
   @Autowired private VmBackupCommands backupCommands;
   @Autowired private ExclusiveWork exclusiveWork;
@@ -278,9 +281,14 @@ public class VmTaskExecutor {
     VmEntity vm = requireVm(vmId, entry);
     if (vm == null) return;
 
-    Optional<ProviderContext> contextOpt =
-        providerRegistry.createContextForNewVm(
-            vm.getTenantDatacenterGrantId(), vmId, VmComputeSize.fromSpec(vm.getSpec()).memoryMb());
+    Optional<ProviderContext> contextOpt;
+    try {
+      contextOpt = providerRegistry.createContextForNewVm(vm.getTenantDatacenterGrantId(), vmId);
+    } catch (NoNodeFitsException e) {
+      log.warn("VM {} is not created: {}", vmId, e.getMessage());
+      failCreation(entry, vmId, NoNodeFitsException.CODE, e.getMessage());
+      return;
+    }
     if (contextOpt.isEmpty()) {
       log.debug(
           "VM create: no provider context for grantId={} vmId={}",
@@ -451,6 +459,8 @@ public class VmTaskExecutor {
               .diskStorageNames(
                   DiskStorageNames.resolve(
                       readSpec(specJson), provider.id(), storageOverrideRepository))
+              .cpuModel(placementStore.cpuModelOf(vmId))
+              .devices(placementStore.devicesOf(vmId))
               .build();
 
       if (log.isDebugEnabled()) {

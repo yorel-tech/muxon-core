@@ -97,6 +97,12 @@ public class VmEntity {
   @Column(name = "subnet_id", nullable = true)
   private UUID subnetId;
 
+  @Column(name = "placement_group_id")
+  private UUID placementGroupId;
+
+  @Column(name = "cpu_type_id")
+  private UUID cpuTypeId;
+
   // Network configuration
   @Column(name = "ip_addresses", nullable = true, columnDefinition = "TEXT[]")
   private List<String> ipAddresses;
@@ -467,5 +473,21 @@ public class VmEntity {
   protected void onUpdate() {
     this.updatedAt = Instant.now();
     this.version++;
+  }
+
+  public UUID getPlacementGroupId() {
+    return placementGroupId;
+  }
+
+  public void setPlacementGroupId(UUID placementGroupId) {
+    this.placementGroupId = placementGroupId;
+  }
+
+  public UUID getCpuTypeId() {
+    return cpuTypeId;
+  }
+
+  public void setCpuTypeId(UUID cpuTypeId) {
+    this.cpuTypeId = cpuTypeId;
   }
 }

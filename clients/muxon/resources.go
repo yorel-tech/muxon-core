@@ -61,6 +61,8 @@ type Limits struct {
 	MaxVolumes           *int64           `json:"maxVolumes,omitempty"`
 	MaxLoadBalancers     *int64           `json:"maxLoadBalancers,omitempty"`
 	StorageClassLimitsGb map[string]int64 `json:"storageClassLimitsGb,omitempty"`
+	// Devices is how many devices of each type the VMs can have. A type that is left out has none.
+	Devices map[string]int64 `json:"devices,omitempty"`
 }
 
 // Grant gives a tenant access to a datacenter.

@@ -55,7 +55,11 @@ public record VmCreationRequest(
     /** Images for the disks after the first, in disk order. Disks beyond the list start empty. */
     List<String> extraDiskImagePaths,
     /** Storage for each disk, in disk order. A blank or missing entry means the default. */
-    List<String> diskStorageNames) {
+    List<String> diskStorageNames,
+    /** The CPU model of the VM as the hypervisor calls it; null for the provider's default. */
+    String cpuModel,
+    /** Devices to pass through, in order. */
+    List<AttachedDevice> devices) {
   public VmCreationRequest {
     isoAttachments = isoAttachments == null ? List.of() : List.copyOf(isoAttachments);
     securityGroupIds = securityGroupIds == null ? List.of() : List.copyOf(securityGroupIds);
@@ -63,6 +67,7 @@ public record VmCreationRequest(
     extraDiskImagePaths =
         extraDiskImagePaths == null ? List.of() : List.copyOf(extraDiskImagePaths);
     diskStorageNames = diskStorageNames == null ? List.of() : List.copyOf(diskStorageNames);
+    devices = devices == null ? List.of() : List.copyOf(devices);
   }
 
   /** Storage the disk goes on, counting from 0; null for the provider's default. */
@@ -105,6 +110,8 @@ public record VmCreationRequest(
     private IsoAttachment installIso;
     private List<String> extraDiskImagePaths = Collections.emptyList();
     private List<String> diskStorageNames = Collections.emptyList();
+    private String cpuModel;
+    private List<AttachedDevice> devices = Collections.emptyList();
 
     public VmCreationRequestBuilder vmId(UUID vmId) {
       this.vmId = vmId;
@@ -206,6 +213,16 @@ public record VmCreationRequest(
       return this;
     }
 
+    public VmCreationRequestBuilder cpuModel(String cpuModel) {
+      this.cpuModel = cpuModel;
+      return this;
+    }
+
+    public VmCreationRequestBuilder devices(List<AttachedDevice> devices) {
+      this.devices = devices == null ? Collections.emptyList() : devices;
+      return this;
+    }
+
     public VmCreationRequest build() {
       return new VmCreationRequest(
           vmId,
@@ -227,7 +244,9 @@ public record VmCreationRequest(
           nicAttachments,
           installIso,
           extraDiskImagePaths,
-          diskStorageNames);
+          diskStorageNames,
+          cpuModel,
+          devices);
     }
   }
 }

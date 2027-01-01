@@ -25,9 +25,9 @@ import com.yorel.muxon.providers.GuestAgentInfo;
 import com.yorel.muxon.providers.IsoAttachment;
 import com.yorel.muxon.providers.ProviderCapabilities;
 import com.yorel.muxon.providers.ProviderError;
+import com.yorel.muxon.providers.Reference;
 import com.yorel.muxon.providers.ResourceLimits;
 import com.yorel.muxon.providers.ValidationResult;
-import com.yorel.muxon.providers.VmComputeSize;
 import com.yorel.muxon.providers.VmConsoleConnectionInfo;
 import com.yorel.muxon.providers.VmConsoleRequest;
 import com.yorel.muxon.providers.VmConsoleType;
@@ -95,7 +95,6 @@ public class LibvirtVmProvider implements VmProvider {
 
   private final UUID providerId;
   private final LibvirtMultiNodeConnectionManager multiNodeManager;
-  private final LibvirtNodePlacementService placementService;
   private final Map<UUID, UUID> vmToNodeMapping = new HashMap<>();
   private NetworkProvider networkProvider;
 
@@ -108,7 +107,6 @@ public class LibvirtVmProvider implements VmProvider {
   public LibvirtVmProvider(UUID providerId, NodeRepository nodeRepository) {
     this.providerId = providerId;
     this.multiNodeManager = new LibvirtMultiNodeConnectionManager(providerId, nodeRepository);
-    this.placementService = new LibvirtNodePlacementService();
   }
 
   public void setNetworkProvider(NetworkProvider networkProvider) {
@@ -134,35 +132,15 @@ public class LibvirtVmProvider implements VmProvider {
         () -> {
           Connect connection = null;
           try {
-            List<NodeEntity> activeNodes = multiNodeManager.getActiveNodes();
-            if (activeNodes.isEmpty()) {
-              return VmCreationResult.failure(
-                  ProviderError.builder()
-                      .code(ProviderError.ErrorCode.PROVIDER_ERROR)
-                      .message("No active nodes available for VM placement")
-                      .providerErrorCode("NO_ACTIVE_NODES")
-                      .retryable(true)
-                      .build());
-            }
+            // The worker has chosen it, by the same rules as on every other hypervisor.
+            UUID nodeId =
+                request
+                    .providerContext()
+                    .getTargetResource()
+                    .map(Reference::internalId)
+                    .orElseThrow(() -> new IllegalStateException("The VM has no node to go on"));
 
-            VmComputeSize size = VmComputeSize.fromSpec(request.spec());
-            Optional<NodeEntity> selectedNodeOpt =
-                placementService.selectNodeForPlacement(activeNodes, size.cpus(), size.memoryMb());
-
-            if (selectedNodeOpt.isEmpty()) {
-              return VmCreationResult.failure(
-                  ProviderError.builder()
-                      .code(ProviderError.ErrorCode.RESOURCE_UNAVAILABLE)
-                      .message("No node with sufficient resources found")
-                      .providerErrorCode("INSUFFICIENT_RESOURCES")
-                      .retryable(true)
-                      .build());
-            }
-
-            NodeEntity selectedNode = selectedNodeOpt.get();
-            logger.info("Selected node {} for VM {}", selectedNode.getName(), request.vmId());
-
-            connection = multiNodeManager.getConnection(selectedNode.getId());
+            connection = multiNodeManager.getConnection(nodeId);
 
             List<String> diskPaths = createDisks(connection, request);
             if (diskPaths == null) {
@@ -231,7 +209,7 @@ public class LibvirtVmProvider implements VmProvider {
             }
 
             String domainXml =
-                LibvirtXmlBuilder.buildDomainXmlWithNics(
+                LibvirtXmlBuilder.buildDomainXml(
                     request.vmId(),
                     request.spec(),
                     diskPaths,
@@ -240,7 +218,9 @@ public class LibvirtVmProvider implements VmProvider {
                     request.enableGuestAgent(),
                     !request.nicAttachments().isEmpty()
                         ? request.nicAttachments()
-                        : resolvedNic == null ? List.of() : List.of(resolvedNic));
+                        : resolvedNic == null ? List.of() : List.of(resolvedNic),
+                    request.cpuModel(),
+                    request.devices());
 
             logger.debug("Libvirt domain XML for VM {}: {}", request.vmId(), domainXml);
 
@@ -248,7 +228,7 @@ public class LibvirtVmProvider implements VmProvider {
             domain.create();
 
             synchronized (vmToNodeMapping) {
-              vmToNodeMapping.put(request.vmId(), selectedNode.getId());
+              vmToNodeMapping.put(request.vmId(), nodeId);
             }
 
             VmInfo vmInfo = getVmInfoFromDomain(domain);
@@ -256,7 +236,7 @@ public class LibvirtVmProvider implements VmProvider {
             logger.info(
                 "Successfully created VM {} on node {} with external ID: {}",
                 request.vmId(),
-                selectedNode.getName(),
+                nodeId,
                 domain.getName());
 
             return VmCreationResult.success(domain.getName(), vmInfo);

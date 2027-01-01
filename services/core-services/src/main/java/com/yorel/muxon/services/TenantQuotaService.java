@@ -21,6 +21,7 @@ import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -59,7 +60,12 @@ public class TenantQuotaService {
 
   /** Resources used by a set of VMs. Storage is also split by class where a class was requested. */
   public record Usage(
-      long vms, long cpus, long memoryMb, long storageMb, Map<String, Long> storageMbByClass) {}
+      long vms,
+      long cpus,
+      long memoryMb,
+      long storageMb,
+      Map<String, Long> storageMbByClass,
+      Map<String, Integer> devicesByType) {}
 
   /**
    * Checks that one more VM of the given size fits within the grant's limits.
@@ -82,11 +88,16 @@ public class TenantQuotaService {
 
   /** Fails if adding {@code requested} to what the grant uses would exceed one of its limits. */
   private void check(UUID grantId, TenantDatacenterGrantEntity grant, Usage requested) {
-    if (grant.getLimits() == null || grant.getLimits().isEmpty()) {
+    boolean hasLimits = grant.getLimits() != null && !grant.getLimits().isEmpty();
+    // Devices are scarce, so without a limit a tenant gets none.
+    if (!hasLimits && requested.devicesByType().isEmpty()) {
       return;
     }
 
-    ResourceLimits limits = objectMapper.convertValue(grant.getLimits(), ResourceLimits.class);
+    ResourceLimits limits =
+        hasLimits
+            ? objectMapper.convertValue(grant.getLimits(), ResourceLimits.class)
+            : new ResourceLimits();
     Usage used = getUsage(grantId);
 
     Map<String, String> violations = new LinkedHashMap<>();
@@ -119,6 +130,17 @@ public class TenantQuotaService {
                       used.storageMbByClass().getOrDefault(storageClass, 0L),
                       requestedMb));
     }
+    requested
+        .devicesByType()
+        .forEach(
+            (type, count) ->
+                checkCount(
+                    violations,
+                    "devices." + type,
+                    "devices of the type " + type,
+                    limits.getDevices() == null ? 0 : limits.getDevices().getOrDefault(type, 0),
+                    used.devicesByType().getOrDefault(type, 0),
+                    count));
     if (!violations.isEmpty()) {
       throw new QuotaExceededException(violations);
     }
@@ -136,7 +158,13 @@ public class TenantQuotaService {
     check(
         grantId,
         lockGrant(grantId),
-        new Usage(0, 0, 0, sizeMb, storageClass == null ? Map.of() : Map.of(storageClass, sizeMb)));
+        new Usage(
+            0,
+            0,
+            0,
+            sizeMb,
+            storageClass == null ? Map.of() : Map.of(storageClass, sizeMb),
+            Map.of()));
   }
 
   /** Holds the grant's limits until the caller's transaction ends, so that changes take turns. */
@@ -179,7 +207,9 @@ public class TenantQuotaService {
             after.cpus() - before.cpus(),
             after.memoryMb() - before.memoryMb(),
             after.storageMb() - before.storageMb(),
-            byClass));
+            byClass,
+            // The devices of a VM cannot change.
+            Map.of()));
   }
 
   /** Resources currently counted against a grant. */
@@ -197,8 +227,10 @@ public class TenantQuotaService {
     long memoryMb = 0;
     long storageMb = 0;
     Map<String, Long> byClass = new HashMap<>();
+    Map<String, Integer> devices = new HashMap<>();
     for (VmSpec spec : specs) {
       vms++;
+      VmPlacement.devices(spec).forEach((type, count) -> devices.merge(type, count, Integer::sum));
       if (spec.getCompute() != null) {
         cpus += orZero(spec.getCompute().getCpus());
         memoryMb += orZero(spec.getCompute().getMemorySizeMb());
@@ -218,7 +250,7 @@ public class TenantQuotaService {
         }
       }
     }
-    return new Usage(vms, cpus, memoryMb, storageMb, byClass);
+    return new Usage(vms, cpus, memoryMb, storageMb, byClass, devices);
   }
 
   private static long orZero(Integer value) {

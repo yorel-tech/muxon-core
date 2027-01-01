@@ -108,9 +108,9 @@ type RestoreOver struct {
 	BackUpFirst bool   `json:"backUpFirst"`
 }
 
-// backupCall calls the API. A server without backups refuses such a path in the same way as an object
-// that does not exist, so it is asked what it can do.
-func (c *Client) backupCall(ctx context.Context, method, path string, body, out any) error {
+// enterpriseCall calls the API. A server without the capability refuses such a path in the same way as
+// an object that does not exist, so it is asked what it can do.
+func (c *Client) enterpriseCall(ctx context.Context, capability string, missing error, method, path string, body, out any) error {
 	err := c.Do(ctx, method, path, nil, body, out)
 	var refused *APIError
 	if !errors.As(err, &refused) {
@@ -119,10 +119,14 @@ func (c *Client) backupCall(ctx context.Context, method, path string, body, out 
 	var info struct {
 		Capabilities []string `json:"capabilities"`
 	}
-	if c.Do(ctx, get, "/info", nil, nil, &info) == nil && !slices.Contains(info.Capabilities, "data.backup") {
-		return ErrNoBackups
+	if c.Do(ctx, get, "/info", nil, nil, &info) == nil && !slices.Contains(info.Capabilities, capability) {
+		return missing
 	}
 	return err
+}
+
+func (c *Client) backupCall(ctx context.Context, method, path string, body, out any) error {
+	return c.enterpriseCall(ctx, "data.backup", ErrNoBackups, method, path, body, out)
 }
 
 func tenantPath(tenantID string, more ...string) string {

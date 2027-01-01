@@ -114,6 +114,7 @@ type grantModel struct {
 	MaxStorageGb types.Int64  `tfsdk:"max_storage_gb"`
 	MaxVMs       types.Int64  `tfsdk:"max_vms"`
 	StorageClass types.Map    `tfsdk:"storage_class_limits_gb"`
+	Devices      types.Map    `tfsdk:"max_devices"`
 }
 
 func newGrantResource() resource.Resource { return &grantResource{} }
@@ -138,6 +139,8 @@ func (r *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"max_vms":        limit("Most VMs."),
 			"storage_class_limits_gb": schema.MapAttribute{Optional: true, ElementType: types.Int64Type,
 				Description: "Most storage in GB for each storage class."},
+			"max_devices": schema.MapAttribute{Optional: true, ElementType: types.Int64Type,
+				Description: "Most devices of each device type (Enterprise). A type that is left out gives none."},
 		},
 	}
 }
@@ -152,7 +155,24 @@ func (m *grantModel) limits(ctx context.Context) (*muxon.Limits, error) {
 			return nil, errorFrom(d)
 		}
 	}
+	if !m.Devices.IsNull() {
+		if d := m.Devices.ElementsAs(ctx, &l.Devices, false); d.HasError() {
+			return nil, errorFrom(d)
+		}
+	}
 	return l, nil
+}
+
+// limitMap treats an empty map and unset as the same.
+func limitMap(ctx context.Context, prior types.Map, limits map[string]int64) (types.Map, error) {
+	if len(limits) == 0 && (prior.IsNull() || len(prior.Elements()) > 0) {
+		return types.MapNull(types.Int64Type), nil
+	}
+	v, d := types.MapValueFrom(ctx, types.Int64Type, limits)
+	if d.HasError() {
+		return v, errorFrom(d)
+	}
+	return v, nil
 }
 
 func (m *grantModel) set(ctx context.Context, g *muxon.Grant) error {
@@ -164,17 +184,12 @@ func (m *grantModel) set(ctx context.Context, g *muxon.Grant) error {
 	m.TenantID, m.DatacenterID = types.StringValue(g.Tenant.ID), types.StringValue(g.Datacenter.ID)
 	m.MaxCPUs, m.MaxMemoryGb = types.Int64PointerValue(l.MaxCpus), types.Int64PointerValue(l.MaxMemoryGb)
 	m.MaxStorageGb, m.MaxVMs = types.Int64PointerValue(l.MaxStorageGb), types.Int64PointerValue(l.MaxVms)
-	// The server answers with an empty map when no class is limited.
-	if len(l.StorageClassLimitsGb) == 0 && (m.StorageClass.IsNull() || len(m.StorageClass.Elements()) > 0) {
-		m.StorageClass = types.MapNull(types.Int64Type)
-		return nil
+	var err error
+	if m.StorageClass, err = limitMap(ctx, m.StorageClass, l.StorageClassLimitsGb); err != nil {
+		return err
 	}
-	v, d := types.MapValueFrom(ctx, types.Int64Type, l.StorageClassLimitsGb)
-	if d.HasError() {
-		return errorFrom(d)
-	}
-	m.StorageClass = v
-	return nil
+	m.Devices, err = limitMap(ctx, m.Devices, l.Devices)
+	return err
 }
 
 func (r *grantResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {

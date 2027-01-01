@@ -33,7 +33,9 @@ import static org.mockito.Mockito.when;
 import com.yorel.muxon.api.model.BlueprintDeployRequest;
 import com.yorel.muxon.api.model.BlueprintDeployment;
 import com.yorel.muxon.api.model.BlueprintVm;
+import com.yorel.muxon.api.model.BlueprintWrite;
 import com.yorel.muxon.api.model.ComputeProfile;
+import com.yorel.muxon.api.model.DeviceRequest;
 import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmCreateResponse;
 import com.yorel.muxon.api.model.VmJob;
@@ -50,6 +52,7 @@ import com.yorel.muxon.db.model.SubnetEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VpcEntity;
+import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.repository.BlueprintRepository;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.SecurityGroupRepository;
@@ -61,6 +64,7 @@ import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.VmsService.NewVm;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.PermissionDeniedException;
 import jakarta.validation.Validation;
 import java.util.ArrayList;
@@ -195,7 +199,7 @@ class BlueprintDeployServiceTest {
     VmEntity vm = new VmEntity();
     vm.setId(UUID.randomUUID());
     vm.setName(request.getName());
-    return new NewVm(vm, request.getSpec(), request, null);
+    return new NewVm(vm, request.getSpec(), request, null, null);
   }
 
   private static SubnetEntity subnet(String vpcName, String name) {
@@ -529,5 +533,51 @@ class BlueprintDeployServiceTest {
     verify(transactions).rollback(any());
     verify(transactions, never()).commit(any());
     verify(vms, never()).dispatchCreate(any(), any());
+  }
+
+  @Test
+  void theStackGetsItsPlacementGroups() {
+    UUID placementGroup = UUID.randomUUID();
+    VmPlacement placement = mock(VmPlacement.class);
+    when(placement.createGroup(
+            tenantId, grantId, stackId, "shop-near", GroupRule.Kind.TOGETHER, false))
+        .thenReturn(placementGroup);
+    service.setPlacement(placement);
+    blueprint.setDefinition(
+        """
+        formatVersion: 1
+        placementGroups: {near: {rule: together}}
+        resources:
+          a: {type: vm, template: ubuntu, placementGroup: near, cpuType: v3,
+              devices: [{type: gpu}, {type: nic, count: 2}]}
+          b: {type: vm, template: ubuntu}
+        """);
+    request.setInputs(Map.of());
+
+    deploy();
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<VmCreateRequest>> captor = ArgumentCaptor.forClass(List.class);
+    verify(vms).saveVms(eq(tenantId), eq(grantId), captor.capture());
+    VmCreateRequest first = captor.getValue().get(0);
+    assertEquals(placementGroup, first.getPlacementGroupId());
+    assertEquals("v3", first.getSpec().getCompute().getCpuType());
+    assertEquals(
+        List.of(new DeviceRequest().type("gpu").count(1), new DeviceRequest().type("nic").count(2)),
+        first.getSpec().getDevices());
+    assertEquals(null, captor.getValue().get(1).getPlacementGroupId());
+  }
+
+  @Test
+  void aBlueprintWithPlacementRulesIsNotSavedWithoutTheEnterpriseEdition() {
+    BlueprintService saving = new BlueprintService(blueprints);
+    BlueprintWrite write =
+        new BlueprintWrite()
+            .name("gpu")
+            .definition("{formatVersion: 1, resources: {a: {type: vm, template: t, cpuType: v3}}}");
+
+    ResponseStatusException refused =
+        assertThrows(ResponseStatusException.class, () -> saving.create(tenantId, write));
+    assertEquals(422, refused.getStatusCode().value());
   }
 }

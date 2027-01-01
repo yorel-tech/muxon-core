@@ -152,6 +152,14 @@ components:
           additionalProperties:
             type: integer
             minimum: 0
+        devices:
+          type: object
+          description: >
+            How many devices of each type the VMs of the tenant can have, by the name of the device
+            type (Enterprise). Unlike for the other limits, a type that is not here allows none.
+          additionalProperties:
+            type: integer
+            minimum: 0
 
     Error:
       type: object

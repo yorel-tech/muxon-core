@@ -15,8 +15,10 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yorel.muxon.providers.AttachedDevice;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -69,5 +71,42 @@ class LibvirtXmlBuilderTest {
 
   private static String disk(String path, String target) {
     return "<source file='" + path + "'/>\n      <target dev='" + target + "' bus='virtio'/>";
+  }
+
+  @Test
+  void theCpuTypeReplacesTheCpuOfTheHost() {
+    assertTrue(xml("{}", null, List.of()).contains("<cpu mode='host-passthrough'>"));
+    String typed = xml("{}", "Haswell-noTSX", List.of());
+    assertTrue(typed.contains("<model fallback='forbid'>Haswell-noTSX</model>"), typed);
+    assertTrue(!typed.contains("host-passthrough"), typed);
+    assertTrue(
+        xml("{\"compute\":{\"nestedVirtualization\":true}}", "Haswell-noTSX", List.of())
+            .contains("host-passthrough"));
+  }
+
+  @Test
+  void devicesArePassedThroughOnQ35() {
+    String xml = xml("{}", null, List.of(new AttachedDevice("gpu", "10de:26b9", "0000:41:00.0")));
+
+    assertTrue(xml.contains("machine='q35'"), xml);
+    assertTrue(
+        xml.contains("<address domain='0x0000' bus='0x41' slot='0x00' function='0x0'/>"), xml);
+    assertTrue(!xml("{}", null, List.of()).contains("q35"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> xml("{}", null, List.of(new AttachedDevice("gpu", "10de:26b9", "'/><x"))));
+  }
+
+  private static String xml(String spec, String cpuModel, List<AttachedDevice> devices) {
+    return LibvirtXmlBuilder.buildDomainXml(
+        UUID.randomUUID(),
+        spec,
+        List.of("/pool/disk.qcow2"),
+        List.of(),
+        null,
+        false,
+        List.of(),
+        cpuModel,
+        devices);
   }
 }

@@ -17,7 +17,6 @@ package com.yorel.muxon.integration.network;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -26,6 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.CoreServicesApplication;
+import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
@@ -74,6 +74,7 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("test")
 class VmOnSubnetTest extends StorageIntegrationTestBase {
 
+  @Autowired private PlacementStore placementStore;
   @Autowired private JdbcTemplate db;
   @Autowired private VmRepository vms;
   @Autowired private SubnetRepository subnets;
@@ -187,8 +188,7 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
 
   private void connectWorker() {
     TenantAwareVmProviderRegistry hypervisors = mock(TenantAwareVmProviderRegistry.class);
-    when(hypervisors.createContextForNewVm(eq(grantId), eq(vmId), anyLong()))
-        .thenReturn(Optional.of(context));
+    when(hypervisors.createContextForNewVm(eq(grantId), eq(vmId))).thenReturn(Optional.of(context));
     when(hypervisors.resolveProviderForTenantDatacenter(grantId))
         .thenReturn(Optional.of(hypervisor));
     when(hypervisor.id()).thenReturn("proxmox");
@@ -198,6 +198,7 @@ class VmOnSubnetTest extends StorageIntegrationTestBase {
         worker, "nodeBuildSlots", new NodeBuildSlots(1, ExclusiveWork.withinProcess()));
     ReflectionTestUtils.setField(
         worker, "transactions", TransactionOperations.withoutTransaction());
+    ReflectionTestUtils.setField(worker, "placementStore", placementStore);
     Map.of(
             "commandQueue",
             commands,

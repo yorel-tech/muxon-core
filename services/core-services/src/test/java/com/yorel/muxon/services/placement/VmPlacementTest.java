@@ -1,0 +1,271 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.services.placement;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.VmPlacementGroup;
+import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.common.EntityNotFoundException;
+import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.ClusterState;
+import com.yorel.muxon.db.placement.GroupRule;
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.NodeState;
+import com.yorel.muxon.db.placement.PlacementRequest;
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.GroupView;
+import com.yorel.muxon.db.placement.PlacementStore.NamedType;
+import com.yorel.muxon.db.placement.PolicyRule;
+import com.yorel.muxon.db.placement.Strength;
+import com.yorel.muxon.db.placement.VmTraits;
+import com.yorel.muxon.web.exceptions.PermissionDeniedException;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.server.ResponseStatusException;
+
+class VmPlacementTest {
+
+  private final UUID tenantId = UUID.randomUUID();
+  private final UUID grantId = UUID.randomUUID();
+  private final UUID datacenterId = UUID.randomUUID();
+  private final UUID groupId = UUID.randomUUID();
+  private final UUID gpuId = UUID.randomUUID();
+  private final NamedType v3 = new NamedType(UUID.randomUUID(), "x86-64-v3");
+  private final PlacementStore store = mock(PlacementStore.class);
+  private final PlacementPolicy edition = mock(PlacementPolicy.class);
+  private final VmPlacement placement = VmPlacementsForTests.with(edition, store);
+  private final VmPlacement core = VmPlacementsForTests.with(null, store);
+  private final VmEntity vm = new VmEntity();
+  private final VmSpec spec = new VmSpec().compute(new ComputeSpec().cpus(2));
+
+  @BeforeEach
+  void setUp() {
+    when(store.isGroupOf(groupId, grantId)).thenReturn(true);
+    when(store.cpuType(datacenterId, "x86-64-v3")).thenReturn(Optional.of(v3));
+    when(store.defaultCpuType(datacenterId)).thenReturn(Optional.empty());
+    when(store.deviceTypes(datacenterId)).thenReturn(Map.of("gpu", gpuId));
+  }
+
+  private void prepare(VmPlacement by, UUID group) {
+    by.prepare(tenantId, grantId, datacenterId, group, spec, vm);
+  }
+
+  private static void assertUnprocessable(String text, Runnable call) {
+    ResponseStatusException refused = assertThrows(ResponseStatusException.class, call::run);
+    assertEquals(422, refused.getStatusCode().value());
+    assertTrue(refused.getReason().contains(text), refused.getReason());
+  }
+
+  @Test
+  void aPlainVmNeedsNoEdition() {
+    prepare(core, null);
+
+    assertNull(vm.getCpuTypeId());
+    assertNull(vm.getPlacementGroupId());
+    assertNull(spec.getDevices());
+  }
+
+  @Test
+  void rulesNeedTheEnterpriseEdition() {
+    assertUnprocessable("Enterprise", () -> prepare(core, groupId));
+    spec.getCompute().setCpuType("x86-64-v3");
+    assertUnprocessable("Enterprise", () -> prepare(core, null));
+    spec.getCompute().setCpuType(null);
+    spec.setDevices(List.of(new DeviceRequest().type("gpu")));
+    assertUnprocessable("Enterprise", () -> prepare(core, null));
+  }
+
+  @Test
+  void theVmKeepsWhatItAsksFor() {
+    spec.getCompute().setCpuType("x86-64-v3");
+    spec.setDevices(
+        List.of(new DeviceRequest().type("gpu"), new DeviceRequest().type("gpu").count(2)));
+
+    prepare(placement, groupId);
+
+    assertEquals(groupId, vm.getPlacementGroupId());
+    assertEquals(v3.id(), vm.getCpuTypeId());
+    assertEquals(List.of(new DeviceRequest().type("gpu").count(3)), spec.getDevices());
+    placement.created(datacenterId, vm.getId(), spec);
+    verify(store).addDevices(vm.getId(), List.of(gpuId, gpuId, gpuId));
+  }
+
+  @Test
+  void aGroupOfAnotherGrantIsNotFound() {
+    assertThrows(EntityNotFoundException.class, () -> prepare(placement, UUID.randomUUID()));
+    doThrow(new PermissionDeniedException("placement_group:read required"))
+        .when(edition)
+        .requireGroupAccess(tenantId);
+    assertThrows(PermissionDeniedException.class, () -> prepare(placement, groupId));
+  }
+
+  @Test
+  void theDefaultCpuTypeIsUsedUnlessTheVmIsNested() {
+    when(store.defaultCpuType(datacenterId)).thenReturn(Optional.of(v3));
+    prepare(core, null);
+    assertEquals("x86-64-v3", spec.getCompute().getCpuType());
+    assertEquals(v3.id(), vm.getCpuTypeId());
+
+    VmEntity nested = new VmEntity();
+    VmSpec nestedSpec = new VmSpec().compute(new ComputeSpec().nestedVirtualization(true));
+    core.prepare(tenantId, grantId, datacenterId, null, nestedSpec, nested);
+    assertNull(nested.getCpuTypeId());
+
+    nestedSpec.getCompute().setCpuType("x86-64-v3");
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> placement.prepare(tenantId, grantId, datacenterId, null, nestedSpec, nested));
+  }
+
+  @Test
+  void whatTheDatacenterDoesNotOfferIsRefused() {
+    spec.getCompute().setCpuType("v9");
+    assertUnprocessable("v9", () -> prepare(placement, null));
+    spec.getCompute().setCpuType(null);
+    spec.setDevices(List.of(new DeviceRequest().type("fpga")));
+    assertUnprocessable("fpga", () -> prepare(placement, null));
+    spec.setDevices(List.of(new DeviceRequest().type("gpu").count(17)));
+    assertThrows(IllegalArgumentException.class, () -> prepare(placement, null));
+  }
+
+  // The check of the API
+
+  private void cluster(List<NodeState> nodes, List<PolicyRule> policies, String os) {
+    when(store.nodesOf(grantId)).thenReturn(nodes.stream().map(NodeState::id).toList());
+    when(store.load(any(), any(), any()))
+        .thenReturn(new ClusterState(nodes, List.of(), policies, Set.of(), false));
+    when(store.requests(any()))
+        .thenReturn(
+            List.of(
+                new PlacementRequest(
+                    vm.getId(),
+                    "web",
+                    1024,
+                    1,
+                    new VmTraits(os, tenantId, null, Set.of()),
+                    null,
+                    null,
+                    List.of(),
+                    Set.of("local-lvm"))));
+  }
+
+  private static NodeState node(List<String> storages) {
+    return new NodeState(
+        UUID.randomUUID(), "pve1", true, 65536, 8, null, null, storages, null, 0, 0, 0);
+  }
+
+  private void check() {
+    placement.check(grantId, List.of(UUID.randomUUID()), true);
+  }
+
+  @Test
+  void aVmThatNoNodeCanTakeIsRefused() {
+    cluster(List.of(node(List.of("local-lvm"))), List.of(), null);
+    check();
+
+    cluster(List.of(node(List.of("nfs"))), List.of(), null);
+    assertThrows(NoNodeFitsException.class, this::check);
+  }
+
+  @Test
+  void withoutKnownNodesThereIsNothingToCheck() {
+    check();
+    verify(store, never()).load(any(), any(), any());
+  }
+
+  @Test
+  void aPolicyByOperatingSystemNeedsToKnowIt() {
+    NodeState node = node(null);
+    PolicyRule windows =
+        new PolicyRule(
+            UUID.randomUUID(),
+            "windows-hosts",
+            UUID.randomUUID(),
+            Set.of(node.id()),
+            PolicyRule.Effect.RUN_ON,
+            Strength.REQUIRED,
+            false,
+            Set.of("windows"),
+            Set.of(),
+            Set.of(),
+            Set.of());
+    cluster(List.of(node), List.of(windows), null);
+    assertUnprocessable("spec.os.type", this::check);
+    placement.check(grantId, List.of(UUID.randomUUID()), false);
+
+    cluster(List.of(node), List.of(windows), "linux");
+    check();
+  }
+
+  // Groups
+
+  @Test
+  void aStackGetsItsOwnGroup() {
+    UUID stackId = UUID.randomUUID();
+    placement.createGroup(tenantId, grantId, stackId, "shop-db", GroupRule.Kind.APART, true);
+    verify(store).createGroup(grantId, stackId, "shop-db", GroupRule.Kind.APART, Strength.REQUIRED);
+
+    when(store.hasGroupNamed(grantId, "shop-db")).thenReturn(true);
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            placement.createGroup(
+                tenantId, grantId, stackId, "shop-db", GroupRule.Kind.APART, true));
+  }
+
+  @Test
+  void aVmShowsItsGroup() {
+    UUID other = UUID.randomUUID();
+    UUID first = UUID.randomUUID();
+    UUID node = UUID.randomUUID();
+    when(store.groupIdsOf(List.of(first, other))).thenReturn(Map.of(first, groupId));
+    when(store.groups(any()))
+        .thenReturn(
+            List.of(
+                new GroupView(
+                    new GroupRule(groupId, "db", GroupRule.Kind.APART, Strength.PREFERRED),
+                    null,
+                    Map.of(first, node, UUID.randomUUID(), node))));
+
+    assertEquals(
+        Map.of(
+            first,
+            new VmPlacementGroup()
+                .id(groupId)
+                .name("db")
+                .rule(VmPlacementGroup.RuleEnum.APART)
+                .strength(VmPlacementGroup.StrengthEnum.PREFERRED)
+                .state(VmPlacementGroup.StateEnum.NOT_MET)),
+        placement.groupsOf(List.of(first, other)));
+  }
+}

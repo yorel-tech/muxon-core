@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.db.claims;
 
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.spi.work.ExclusiveWork;
 import java.time.Duration;
 import javax.sql.DataSource;
@@ -57,6 +59,12 @@ public class WorkClaimsConfiguration {
       DataSource dataSource, PlatformTransactionManager transactionManager) {
     return new VmPlacements(
         new NamedParameterJdbcTemplate(dataSource), ownTransaction(transactionManager));
+  }
+
+  @Bean
+  public PlacementStore placementStore(
+      DataSource dataSource, ObjectProvider<StorageOverrideRepository> overrides) {
+    return new PlacementStore(new NamedParameterJdbcTemplate(dataSource), overrides::getObject);
   }
 
   private static TransactionTemplate ownTransaction(PlatformTransactionManager manager) {

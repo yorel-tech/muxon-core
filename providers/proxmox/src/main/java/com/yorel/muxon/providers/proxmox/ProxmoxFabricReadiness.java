@@ -430,10 +430,17 @@ public final class ProxmoxFabricReadiness {
           default -> throw new IllegalStateException("Unhandled permission verdict: " + verdict);
         }
       }
-      for (CapabilityProbe probe : ProxmoxRequiredPrivileges.BACKUP_PROBES) {
+      warnOf("backups only", ProxmoxRequiredPrivileges.BACKUP_PROBES, verdicts);
+      warnOf("devices only", ProxmoxRequiredPrivileges.DEVICE_PROBES, verdicts);
+    }
+
+    private void warnOf(
+        String feature, List<CapabilityProbe> probes, Map<String, PermissionVerdict> verdicts) {
+      for (CapabilityProbe probe : probes) {
         if (verdicts.get(probe.id()) == PermissionVerdict.DENIED) {
           warnings.add(
-              "backups only: credential lacks '"
+              feature
+                  + ": credential lacks '"
                   + probe.privilege()
                   + "' on '"
                   + probe.path()

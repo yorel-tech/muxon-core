@@ -16,8 +16,10 @@
 package com.yorel.muxon.services.blueprint;
 
 import com.google.re2j.PatternSyntaxException;
+import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.Input;
 import com.yorel.muxon.services.blueprint.BlueprintDefinition.InputType;
+import com.yorel.muxon.services.blueprint.BlueprintDefinition.PlacementGroup;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -55,7 +57,7 @@ final class BlueprintParser {
   static BlueprintDefinition parse(String yaml) {
     JsonNode root = read(yaml);
     requireObject(root, "The blueprint");
-    requireKnownFields(root, Set.of("formatVersion", "inputs", "resources"), "");
+    requireKnownFields(root, Set.of("formatVersion", "inputs", "placementGroups", "resources"), "");
     JsonNode version = root.get("formatVersion");
     if (version == null || !version.isInt() || version.intValue() != 1) {
       throw new IllegalArgumentException("formatVersion must be 1");
@@ -67,6 +69,14 @@ final class BlueprintParser {
       root.get("inputs")
           .properties()
           .forEach(entry -> inputs.put(entry.getKey(), input(entry.getKey(), entry.getValue())));
+    }
+
+    Map<String, PlacementGroup> groups = new LinkedHashMap<>();
+    if (root.hasNonNull("placementGroups")) {
+      requireObject(root.get("placementGroups"), "placementGroups");
+      root.get("placementGroups")
+          .properties()
+          .forEach(entry -> groups.put(entry.getKey(), group(entry.getKey(), entry.getValue())));
     }
 
     Map<String, JsonNode> resources = new LinkedHashMap<>();
@@ -85,10 +95,14 @@ final class BlueprintParser {
         throw new IllegalArgumentException(path + ".type must be vm");
       }
       requireSecretsInPasswordsOnly(entry.getValue(), "", path, inputs);
+      JsonNode group = entry.getValue().path("placementGroup");
+      if (group.isString() && !BlueprintRenderer.hasExpression(group.stringValue())) {
+        requireDeclaredGroup(group.stringValue(), groups, path);
+      }
       resources.put(entry.getKey(), entry.getValue());
     }
 
-    BlueprintDefinition definition = new BlueprintDefinition(inputs, resources);
+    BlueprintDefinition definition = new BlueprintDefinition(inputs, resources, groups);
     // Replacing every input with a sample shows misspelled fields and wrong types on save, and not
     // only when someone deploys the blueprint.
     BlueprintRenderer.render(definition, samples(inputs), "stack");
@@ -106,6 +120,35 @@ final class BlueprintParser {
               + ": "
               + e.getOriginalMessage().lines().findFirst().orElse(""));
     }
+  }
+
+  /** A value from an input is only known, and checked, when the blueprint is deployed. */
+  static void requireDeclaredGroup(
+      String group, Map<String, PlacementGroup> groups, String resourcePath) {
+    if (!groups.containsKey(group)) {
+      throw new IllegalArgumentException(
+          resourcePath
+              + ".placementGroup: "
+              + group
+              + " is not one of the placementGroups of the blueprint");
+    }
+  }
+
+  private static PlacementGroup group(String name, JsonNode node) {
+    String path = "placementGroups." + name;
+    if (!RESOURCE_NAME.matcher(name).matches()) {
+      throw new IllegalArgumentException(
+          path + ": a group name can have up to 63 letters, digits and hyphens");
+    }
+    requireObject(node, path);
+    requireKnownFields(node, Set.of("rule", "required"), path + ".");
+    String rule = text(node, "rule", path);
+    boolean apart = "apart".equals(rule);
+    if (!apart && !"together".equals(rule)) {
+      throw new IllegalArgumentException(path + ".rule must be apart or together");
+    }
+    return new PlacementGroup(
+        apart ? GroupRule.Kind.APART : GroupRule.Kind.TOGETHER, bool(node, "required", path));
   }
 
   private static Input input(String name, JsonNode node) {

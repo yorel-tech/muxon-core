@@ -1,0 +1,595 @@
+/*
+ * Copyright 2026 Yorel.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.yorel.muxon.db.placement;
+
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
+import com.yorel.muxon.db.placement.PolicyRule.Effect;
+import com.yorel.muxon.db.repository.StorageOverrideRepository;
+import com.yorel.muxon.providers.AttachedDevice;
+import com.yorel.muxon.providers.VmComputeSize;
+import com.yorel.muxon.providers.usage.NodeDevices;
+import java.sql.Array;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Reads what {@link NodeChoice} needs, for the API and for the workers. */
+public class PlacementStore {
+
+  /** Where the drivers put the disks of a VM without a storage class. */
+  public static final String PROXMOX_DISKS = "local-lvm";
+
+  private static final String LIBVIRT_DISKS = "default";
+
+  /** Where the Proxmox driver keeps images, ISOs and first-boot disks. */
+  private static final String PROXMOX_IMAGES = "local";
+
+  /** VMs that are on a node or will be. One that failed before it was built is not. */
+  public static final String EXISTS =
+      " v.status::text <> 'DELETED' AND NOT (v.status::text = 'ERROR' AND v.external_id IS NULL) ";
+
+  /** The operating system of a VM: that of its template, or else the one it was created with. */
+  private static final String OS =
+      " lower(COALESCE(i.template_spec #>> '{metadata,osFamily}', v.spec #>> '{os,type}')) ";
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  private final NamedParameterJdbcOperations db;
+  private final Supplier<StorageOverrideRepository> overrides;
+
+  public PlacementStore(
+      NamedParameterJdbcOperations db, Supplier<StorageOverrideRepository> overrides) {
+    this.db = db;
+    this.overrides = overrides;
+  }
+
+  /** The nodes that the VMs of a grant can go on. */
+  public List<UUID> nodesOf(UUID grantId) {
+    return db.queryForList(
+        "SELECT n.id FROM nodes n JOIN datacenters d ON d.node_cluster_id = n.cluster_id"
+            + " JOIN tenant_datacenter_grants g ON g.datacenter_id = d.id WHERE g.id = :grant",
+        new MapSqlParameterSource("grant", grantId),
+        UUID.class);
+  }
+
+  /**
+   * @param nodeIds not empty
+   * @param except VMs to leave out, because they still need a node
+   */
+  public ClusterState load(UUID grantId, Collection<UUID> nodeIds, Collection<UUID> except) {
+    MapSqlParameterSource grant = new MapSqlParameterSource("grant", grantId);
+    String datacenter = "(SELECT datacenter_id FROM tenant_datacenter_grants WHERE id = :grant)";
+    Set<String> sources =
+        new LinkedHashSet<>(
+            db.queryForList(
+                "SELECT source FROM device_types WHERE datacenter_id = " + datacenter,
+                grant,
+                String.class));
+    boolean libvirt =
+        db.queryForList(
+                "SELECT p.type::text FROM nodes n JOIN providers p ON p.id = n.provider_id"
+                    + " WHERE n.id IN (:nodes)",
+                new MapSqlParameterSource("nodes", nodeIds),
+                String.class)
+            .contains("LIBVIRT");
+    return new ClusterState(
+        nodes(nodeIds), vmsOn(nodeIds, except), policies(datacenter, grant), sources, libvirt);
+  }
+
+  public List<NodeState> nodes(Collection<UUID> nodeIds) {
+    return nodeIds.isEmpty()
+        ? List.of()
+        : db.query(
+            "SELECT * FROM nodes WHERE id IN (:nodes) ORDER BY name",
+            new MapSqlParameterSource("nodes", nodeIds),
+            (row, i) ->
+                new NodeState(
+                    row.getObject("id", UUID.class),
+                    row.getString("name"),
+                    "READY".equals(row.getString("status")),
+                    row.getLong("mem_mb"),
+                    row.getInt("cpu_total"),
+                    row.getString("cpu_vendor"),
+                    texts(row.getArray("cpu_flags")),
+                    texts(row.getArray("storages")),
+                    devices(row.getString("devices")),
+                    row.getInt("other_guests"),
+                    row.getInt("other_vcpus"),
+                    row.getLong("other_memory_mb")));
+  }
+
+  private static List<NodeDevices> devices(String json) {
+    return json == null ? null : JSON.readValue(json, new TypeReference<List<NodeDevices>>() {});
+  }
+
+  /** The VMs that are on these nodes, down or not, and those being built there. */
+  private List<PlacedVm> vmsOn(Collection<UUID> nodeIds, Collection<UUID> except) {
+    MapSqlParameterSource nodes = new MapSqlParameterSource("nodes", nodeIds);
+    String from =
+        " FROM vms v LEFT JOIN vm_placements p ON p.vm_id = v.id"
+            + " WHERE COALESCE(v.node_id, p.node_id) IN (:nodes) AND"
+            + EXISTS;
+    Map<UUID, List<HeldDevice>> devices = new HashMap<>();
+    db.query(
+        "SELECT h.vm_id, t.source, h.address FROM vm_devices h"
+            + " JOIN device_types t ON t.id = h.device_type_id"
+            + " WHERE h.vm_id IN (SELECT v.id"
+            + from
+            + ")",
+        nodes,
+        row -> {
+          devices
+              .computeIfAbsent(row.getObject("vm_id", UUID.class), id -> new ArrayList<>())
+              .add(new HeldDevice(row.getString("source"), row.getString("address")));
+        });
+    return db
+        .query(
+            "SELECT v.id, COALESCE(v.node_id, p.node_id) AS node, v.placement_group_id,"
+                + " v.spec #>> '{compute}' AS size"
+                + from,
+            nodes,
+            (row, i) -> {
+              UUID id = row.getObject("id", UUID.class);
+              VmComputeSize size = size(row.getString("size"));
+              return new PlacedVm(
+                  id,
+                  row.getObject("node", UUID.class),
+                  size.memoryMb(),
+                  size.cpus(),
+                  row.getObject("placement_group_id", UUID.class),
+                  devices.getOrDefault(id, List.of()));
+            })
+        .stream()
+        .filter(vm -> !except.contains(vm.id()))
+        .toList();
+  }
+
+  private static VmComputeSize size(String compute) {
+    return VmComputeSize.fromSpec(compute == null ? null : "{\"compute\":" + compute + "}");
+  }
+
+  private List<PolicyRule> policies(String datacenter, MapSqlParameterSource parameters) {
+    Map<UUID, Set<UUID>> nodes = new HashMap<>();
+    db.query(
+        "SELECT m.host_group_id, m.node_id FROM host_group_nodes m"
+            + " JOIN host_groups h ON h.id = m.host_group_id WHERE h.datacenter_id = "
+            + datacenter,
+        parameters,
+        row -> {
+          nodes
+              .computeIfAbsent(row.getObject(1, UUID.class), id -> new LinkedHashSet<>())
+              .add(row.getObject(2, UUID.class));
+        });
+    return db.query(
+        "SELECT * FROM placement_policies WHERE datacenter_id = " + datacenter + " ORDER BY name",
+        parameters,
+        (row, i) -> {
+          UUID hostGroup = row.getObject("host_group_id", UUID.class);
+          return new PolicyRule(
+              row.getObject("id", UUID.class),
+              row.getString("name"),
+              hostGroup,
+              nodes.getOrDefault(hostGroup, Set.of()),
+              Effect.valueOf(row.getString("effect")),
+              Strength.valueOf(row.getString("strength")),
+              row.getBoolean("exclusive"),
+              Set.copyOf(texts(row.getArray("os_types"))),
+              ids(row.getArray("tenant_ids")),
+              ids(row.getArray("template_ids")),
+              ids(row.getArray("device_type_ids")));
+        });
+  }
+
+  public List<PolicyRule> policiesOf(UUID datacenterId) {
+    return policies(":datacenter", new MapSqlParameterSource("datacenter", datacenterId));
+  }
+
+  /** What stored VMs ask for. */
+  public List<PlacementRequest> requests(Collection<UUID> vmIds) {
+    MapSqlParameterSource vms = new MapSqlParameterSource("vms", vmIds);
+    Map<UUID, List<DeviceNeed>> devices = new HashMap<>();
+    db.query(
+        "SELECT h.vm_id, t.id, t.name, t.source, count(*) AS wanted FROM vm_devices h"
+            + " JOIN device_types t ON t.id = h.device_type_id WHERE h.vm_id IN (:vms)"
+            + " GROUP BY h.vm_id, t.id ORDER BY t.name",
+        vms,
+        row -> {
+          devices
+              .computeIfAbsent(row.getObject("vm_id", UUID.class), id -> new ArrayList<>())
+              .add(
+                  new DeviceNeed(
+                      row.getObject("id", UUID.class),
+                      row.getString("name"),
+                      row.getString("source"),
+                      row.getInt("wanted")));
+        });
+    return db.query(
+        "SELECT v.id, v.name, v.spec::text AS spec, v.content_item_id, g.tenant_id,"
+            + OS
+            + " AS os, p.type::text AS provider_type,"
+            + " (v.content_item_id IS NOT NULL OR v.install IS NOT NULL"
+            + "   OR v.customization IS NOT NULL"
+            + "   OR cardinality(COALESCE(v.attached_iso_item_ids, '{}')) > 0) AS has_images,"
+            + " r.id AS group_id, r.name AS group_name, r.rule, r.strength,"
+            + " t.name AS cpu_type, t.model, t.flags, t.vendor"
+            + " FROM vms v"
+            + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
+            + " JOIN datacenters d ON d.id = g.datacenter_id"
+            + " LEFT JOIN node_clusters c ON c.id = d.node_cluster_id"
+            + " LEFT JOIN providers p ON p.id = c.provider_id"
+            + " LEFT JOIN content_items i ON i.id = v.content_item_id"
+            + " LEFT JOIN placement_groups r ON r.id = v.placement_group_id"
+            + " LEFT JOIN cpu_types t ON t.id = v.cpu_type_id"
+            + " WHERE v.id IN (:vms)",
+        vms,
+        (row, i) -> request(row, devices));
+  }
+
+  private PlacementRequest request(ResultSet row, Map<UUID, List<DeviceNeed>> devicesByVm)
+      throws SQLException {
+    UUID id = row.getObject("id", UUID.class);
+    String spec = row.getString("spec");
+    VmComputeSize size = VmComputeSize.fromSpec(spec);
+    List<DeviceNeed> devices = devicesByVm.getOrDefault(id, List.of());
+    UUID group = row.getObject("group_id", UUID.class);
+    return new PlacementRequest(
+        id,
+        row.getString("name"),
+        size.memoryMb(),
+        size.cpus(),
+        new VmTraits(
+            row.getString("os"),
+            row.getObject("tenant_id", UUID.class),
+            row.getObject("content_item_id", UUID.class),
+            devices.stream().map(DeviceNeed::typeId).collect(Collectors.toSet())),
+        group == null
+            ? null
+            : new GroupRule(
+                group,
+                row.getString("group_name"),
+                GroupRule.Kind.valueOf(row.getString("rule")),
+                Strength.valueOf(row.getString("strength"))),
+        row.getString("cpu_type") == null
+            ? null
+            : new CpuNeed(
+                row.getString("cpu_type"),
+                row.getString("model"),
+                Set.copyOf(texts(row.getArray("flags"))),
+                row.getString("vendor")),
+        devices,
+        storages(
+            JSON.readTree(spec), row.getString("provider_type"), row.getBoolean("has_images")));
+  }
+
+  private Set<String> storages(JsonNode spec, String providerType, boolean hasImages) {
+    if (providerType == null) {
+      return Set.of();
+    }
+    boolean proxmox = "PROXMOX".equals(providerType);
+    Set<String> storages = new LinkedHashSet<>();
+    for (String name : DiskStorageNames.resolve(spec, providerType, overrides.get())) {
+      storages.add(name.isBlank() ? (proxmox ? PROXMOX_DISKS : LIBVIRT_DISKS) : name);
+    }
+    if (hasImages) {
+      storages.add(proxmox ? PROXMOX_IMAGES : LIBVIRT_DISKS);
+    }
+    return storages;
+  }
+
+  /** Writes down which device each slot of the VM got. */
+  public void saveDevices(PlacedVm vm) {
+    Map<String, List<String>> addresses = new HashMap<>();
+    for (HeldDevice device : vm.devices()) {
+      if (device.address() != null) {
+        addresses
+            .computeIfAbsent(device.source(), source -> new ArrayList<>())
+            .add(device.address());
+      }
+    }
+    if (addresses.isEmpty()) {
+      return;
+    }
+    db.query(
+            "SELECT h.slot, t.source FROM vm_devices h JOIN device_types t"
+                + " ON t.id = h.device_type_id WHERE h.vm_id = :vm ORDER BY h.slot",
+            new MapSqlParameterSource("vm", vm.id()),
+            (row, i) -> Map.entry(row.getInt("slot"), row.getString("source")))
+        .forEach(
+            slot ->
+                db.update(
+                    "UPDATE vm_devices SET address = :address WHERE vm_id = :vm AND slot = :slot",
+                    new MapSqlParameterSource("vm", vm.id())
+                        .addValue("slot", slot.getKey())
+                        .addValue("address", addresses.get(slot.getValue()).removeFirst())));
+  }
+
+  /** The devices of a VM in the order of its slots. */
+  public List<AttachedDevice> devicesOf(UUID vmId) {
+    return db.query(
+        "SELECT t.name, t.source, h.address FROM vm_devices h JOIN device_types t"
+            + " ON t.id = h.device_type_id WHERE h.vm_id = :vm ORDER BY h.slot",
+        new MapSqlParameterSource("vm", vmId),
+        (row, i) -> new AttachedDevice(row.getString(1), row.getString(2), row.getString(3)));
+  }
+
+  /** The CPU model of the VM's CPU type, or null. */
+  public String cpuModelOf(UUID vmId) {
+    return db
+        .queryForList(
+            "SELECT t.model FROM cpu_types t JOIN vms v ON v.cpu_type_id = t.id WHERE v.id = :vm",
+            new MapSqlParameterSource("vm", vmId),
+            String.class)
+        .stream()
+        .findFirst()
+        .orElse(null);
+  }
+
+  // What a request can name
+
+  public record NamedType(UUID id, String name) {}
+
+  public Optional<NamedType> cpuType(UUID datacenterId, String name) {
+    return cpuType(
+        "name = :name",
+        new MapSqlParameterSource("datacenter", datacenterId).addValue("name", name));
+  }
+
+  public Optional<NamedType> defaultCpuType(UUID datacenterId) {
+    return cpuType("is_default", new MapSqlParameterSource("datacenter", datacenterId));
+  }
+
+  private Optional<NamedType> cpuType(String condition, MapSqlParameterSource parameters) {
+    return db
+        .query(
+            "SELECT id, name FROM cpu_types WHERE datacenter_id = :datacenter AND " + condition,
+            parameters,
+            (row, i) -> new NamedType(row.getObject("id", UUID.class), row.getString("name")))
+        .stream()
+        .findFirst();
+  }
+
+  /** The IDs of the device types of a datacenter, by name. */
+  public Map<String, UUID> deviceTypes(UUID datacenterId) {
+    Map<String, UUID> types = new HashMap<>();
+    db.query(
+        "SELECT id, name FROM device_types WHERE datacenter_id = :datacenter",
+        new MapSqlParameterSource("datacenter", datacenterId),
+        row -> {
+          types.put(row.getString("name"), row.getObject("id", UUID.class));
+        });
+    return types;
+  }
+
+  /**
+   * @param typeIds one for each device
+   */
+  public void addDevices(UUID vmId, List<UUID> typeIds) {
+    for (int slot = 0; slot < typeIds.size(); slot++) {
+      db.update(
+          "INSERT INTO vm_devices (vm_id, slot, device_type_id) VALUES (:vm, :slot, :type)",
+          new MapSqlParameterSource("vm", vmId)
+              .addValue("slot", slot)
+              .addValue("type", typeIds.get(slot)));
+    }
+  }
+
+  // Groups
+
+  public boolean isGroupOf(UUID groupId, UUID grantId) {
+    return exists(
+        "id = :group AND tenant_datacenter_grant_id = :grant",
+        new MapSqlParameterSource("group", groupId).addValue("grant", grantId));
+  }
+
+  public boolean hasGroupNamed(UUID grantId, String name) {
+    return exists(
+        "name = :name AND tenant_datacenter_grant_id = :grant",
+        new MapSqlParameterSource("name", name).addValue("grant", grantId));
+  }
+
+  private boolean exists(String condition, MapSqlParameterSource parameters) {
+    return Boolean.TRUE.equals(
+        db.queryForObject(
+            "SELECT EXISTS (SELECT 1 FROM placement_groups WHERE " + condition + ")",
+            parameters,
+            Boolean.class));
+  }
+
+  /**
+   * @param stackId the stack that it is deleted with, or null
+   */
+  public UUID createGroup(
+      UUID grantId, UUID stackId, String name, GroupRule.Kind kind, Strength strength) {
+    UUID id = UUID.randomUUID();
+    db.update(
+        "INSERT INTO placement_groups"
+            + " (id, tenant_datacenter_grant_id, stack_id, name, rule, strength)"
+            + " VALUES (:id, :grant, CAST(:stack AS uuid), :name, :rule, :strength)",
+        new MapSqlParameterSource("id", id)
+            .addValue("grant", grantId)
+            .addValue("stack", stackId == null ? null : stackId.toString())
+            .addValue("name", name)
+            .addValue("rule", kind.name())
+            .addValue("strength", strength.name()));
+    return id;
+  }
+
+  /** The placement group of a VM as its tenant sees it. */
+  public record GroupView(GroupRule rule, UUID stackId, Map<UUID, UUID> nodeByVm) {
+    public GroupState state() {
+      return GroupState.of(rule.kind(), nodeByVm.values());
+    }
+  }
+
+  /** The groups with these IDs, and the node of each of their VMs, null when it has none yet. */
+  public List<GroupView> groups(Collection<UUID> groupIds) {
+    if (groupIds.isEmpty()) {
+      return List.of();
+    }
+    MapSqlParameterSource groups = new MapSqlParameterSource("groups", groupIds);
+    Map<UUID, Map<UUID, UUID>> vms = new HashMap<>();
+    db.query(
+        "SELECT v.placement_group_id, v.id, v.node_id FROM vms v"
+            + " WHERE v.placement_group_id IN (:groups) AND"
+            + EXISTS
+            + "ORDER BY v.name",
+        groups,
+        row -> {
+          vms.computeIfAbsent(row.getObject(1, UUID.class), id -> new java.util.LinkedHashMap<>())
+              .put(row.getObject(2, UUID.class), row.getObject(3, UUID.class));
+        });
+    return db.query(
+        "SELECT id, name, rule, strength, stack_id FROM placement_groups WHERE id IN (:groups)"
+            + " ORDER BY name",
+        groups,
+        (row, i) -> {
+          UUID id = row.getObject("id", UUID.class);
+          return new GroupView(
+              new GroupRule(
+                  id,
+                  row.getString("name"),
+                  GroupRule.Kind.valueOf(row.getString("rule")),
+                  Strength.valueOf(row.getString("strength"))),
+              row.getObject("stack_id", UUID.class),
+              vms.getOrDefault(id, Map.of()));
+        });
+  }
+
+  public Map<UUID, UUID> groupIdsOf(Collection<UUID> vmIds) {
+    Map<UUID, UUID> groups = new HashMap<>();
+    db.query(
+        "SELECT id, placement_group_id FROM vms"
+            + " WHERE id IN (:vms) AND placement_group_id IS NOT NULL",
+        new MapSqlParameterSource("vms", vmIds),
+        row -> {
+          groups.put(row.getObject(1, UUID.class), row.getObject(2, UUID.class));
+        });
+    return groups;
+  }
+
+  // Existing VMs and policies
+
+  /** A VM of a datacenter as policies see it. */
+  public record SettledVm(
+      UUID id,
+      String name,
+      UUID tenantId,
+      String tenantName,
+      UUID nodeId,
+      String nodeName,
+      VmTraits traits) {}
+
+  /** The VMs of a datacenter that are on a node. */
+  public List<SettledVm> settledVms(UUID datacenterId) {
+    return db.query(
+        "SELECT v.id, v.name, g.tenant_id, o.name AS tenant, v.node_id, n.name AS node,"
+            + " v.content_item_id,"
+            + OS
+            + " AS os, ARRAY(SELECT DISTINCT h.device_type_id FROM vm_devices h"
+            + "   WHERE h.vm_id = v.id) AS device_types"
+            + " FROM vms v"
+            + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
+            + " JOIN tenants o ON o.id = g.tenant_id"
+            + " JOIN nodes n ON n.id = v.node_id"
+            + " LEFT JOIN content_items i ON i.id = v.content_item_id"
+            + " WHERE g.datacenter_id = :datacenter AND"
+            + EXISTS
+            + "ORDER BY v.name",
+        new MapSqlParameterSource("datacenter", datacenterId),
+        (row, i) ->
+            new SettledVm(
+                row.getObject("id", UUID.class),
+                row.getString("name"),
+                row.getObject("tenant_id", UUID.class),
+                row.getString("tenant"),
+                row.getObject("node_id", UUID.class),
+                row.getString("node"),
+                new VmTraits(
+                    row.getString("os"),
+                    row.getObject("tenant_id", UUID.class),
+                    row.getObject("content_item_id", UUID.class),
+                    ids(row.getArray("device_types")))));
+  }
+
+  // The hypervisor's own reading
+
+  /**
+   * A VM that Muxon manages.
+   *
+   * @param name what Muxon calls it
+   * @param externalId null while it is being created
+   * @param adopted whether it was created outside Muxon
+   * @param hasDevices whether Muxon gave it devices
+   */
+  public record ManagedVm(
+      UUID id, String name, String externalId, UUID nodeId, boolean adopted, boolean hasDevices) {}
+
+  public List<ManagedVm> managedVms(UUID providerId) {
+    return db.query(
+        "SELECT v.id, v.name, v.external_id, v.node_id, v.adopted_at IS NOT NULL AS adopted,"
+            + " EXISTS (SELECT 1 FROM vm_devices h WHERE h.vm_id = v.id) AS has_devices"
+            + " FROM vms v"
+            + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
+            + " JOIN datacenters d ON d.id = g.datacenter_id"
+            + " JOIN node_clusters c ON c.id = d.node_cluster_id"
+            + " WHERE c.provider_id = :provider AND"
+            + EXISTS,
+        new MapSqlParameterSource("provider", providerId),
+        (row, i) ->
+            new ManagedVm(
+                row.getObject("id", UUID.class),
+                row.getString("name"),
+                row.getString("external_id"),
+                row.getObject("node_id", UUID.class),
+                row.getBoolean("adopted"),
+                row.getBoolean("has_devices")));
+  }
+
+  /** Follows a VM that was moved outside Muxon. */
+  public void moved(ManagedVm vm, UUID nodeId) {
+    db.update(
+        "UPDATE vms SET node_id = :node, updated_at = now()"
+            + " WHERE id = :vm AND external_id = :external"
+            + " AND node_id IS NOT DISTINCT FROM CAST(:before AS uuid)",
+        new MapSqlParameterSource("vm", vm.id())
+            .addValue("external", vm.externalId())
+            .addValue("node", nodeId)
+            .addValue("before", vm.nodeId() == null ? null : vm.nodeId().toString()));
+  }
+
+  private static List<String> texts(Array array) throws SQLException {
+    return array == null ? null : List.of((String[]) array.getArray());
+  }
+
+  private static Set<UUID> ids(Array array) throws SQLException {
+    return Set.of((UUID[]) array.getArray());
+  }
+}

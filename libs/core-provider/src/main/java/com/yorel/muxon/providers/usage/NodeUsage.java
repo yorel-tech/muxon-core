@@ -20,28 +20,71 @@ import java.util.List;
 /**
  * One reading of a hypervisor node. The measurements are meaningful only when {@code online}.
  *
- * @param cpuSockets physical CPU sockets, or 0 when the reading does not say
  * @param cpuUsed CPUs in use, fractional
+ * @param storageNames the storages that the node can use, or null when the reading does not say
+ * @param guests every VM and container on the node, or null when the reading does not say
+ * @param hardware null when it was not read this time
+ * @param devices what can be passed through, or null when it was not read this time
  */
 public record NodeUsage(
     boolean online,
     int cpuTotal,
-    int cpuSockets,
     double cpuUsed,
     long memoryTotalBytes,
     long memoryUsedBytes,
-    List<StorageUsage> storage) {
+    List<StorageUsage> storage,
+    List<String> storageNames,
+    List<Guest> guests,
+    NodeHardware hardware,
+    List<NodeDevices> devices) {
 
   public NodeUsage {
     storage = storage == null ? List.of() : List.copyOf(storage);
   }
 
   public static NodeUsage offline() {
-    return new NodeUsage(false, 0, 0, 0, 0, 0, List.of());
+    return new NodeUsage(false, 0, 0, 0, 0, List.of(), null, null, null, null);
   }
 
-  public NodeUsage withCpuSockets(int sockets) {
+  public NodeUsage withHardware(NodeHardware read) {
     return new NodeUsage(
-        online, cpuTotal, sockets, cpuUsed, memoryTotalBytes, memoryUsedBytes, storage);
+        online,
+        cpuTotal,
+        cpuUsed,
+        memoryTotalBytes,
+        memoryUsedBytes,
+        storage,
+        storageNames,
+        guests,
+        read,
+        devices);
+  }
+
+  public NodeUsage withDevices(List<NodeDevices> read) {
+    return new NodeUsage(
+        online,
+        cpuTotal,
+        cpuUsed,
+        memoryTotalBytes,
+        memoryUsedBytes,
+        storage,
+        storageNames,
+        guests,
+        hardware,
+        read);
+  }
+
+  public NodeUsage withGuests(List<Guest> read) {
+    return new NodeUsage(
+        online,
+        cpuTotal,
+        cpuUsed,
+        memoryTotalBytes,
+        memoryUsedBytes,
+        storage,
+        storageNames,
+        read,
+        hardware,
+        devices);
   }
 }

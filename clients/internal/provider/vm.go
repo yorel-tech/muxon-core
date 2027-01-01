@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -22,26 +23,34 @@ const vmTimeout = 30 * time.Minute
 type vmResource struct{ base }
 
 type vmModel struct {
-	ID               types.String `tfsdk:"id"`
-	TenantID         types.String `tfsdk:"tenant_id"`
-	GrantID          types.String `tfsdk:"datacenter_grant_id"`
-	Name             types.String `tfsdk:"name"`
-	Description      types.String `tfsdk:"description"`
-	StackID          types.String `tfsdk:"stack_id"`
-	ContentItemID    types.String `tfsdk:"content_item_id"`
-	ComputeProfileID types.String `tfsdk:"compute_profile_id"`
-	CPUs             types.Int64  `tfsdk:"cpus"`
-	MemoryMb         types.Int64  `tfsdk:"memory_mb"`
-	Disks            []diskModel  `tfsdk:"disk"`
-	NICs             []nicModel   `tfsdk:"network_interface"`
-	BackupPolicyID   types.String `tfsdk:"backup_policy_id"`
-	Status           types.String `tfsdk:"status"`
-	IPAddresses      types.List   `tfsdk:"ip_addresses"`
+	ID               types.String  `tfsdk:"id"`
+	TenantID         types.String  `tfsdk:"tenant_id"`
+	GrantID          types.String  `tfsdk:"datacenter_grant_id"`
+	Name             types.String  `tfsdk:"name"`
+	Description      types.String  `tfsdk:"description"`
+	StackID          types.String  `tfsdk:"stack_id"`
+	ContentItemID    types.String  `tfsdk:"content_item_id"`
+	ComputeProfileID types.String  `tfsdk:"compute_profile_id"`
+	CPUs             types.Int64   `tfsdk:"cpus"`
+	MemoryMb         types.Int64   `tfsdk:"memory_mb"`
+	Disks            []diskModel   `tfsdk:"disk"`
+	NICs             []nicModel    `tfsdk:"network_interface"`
+	BackupPolicyID   types.String  `tfsdk:"backup_policy_id"`
+	PlacementGroupID types.String  `tfsdk:"placement_group_id"`
+	CPUType          types.String  `tfsdk:"cpu_type"`
+	Devices          []deviceModel `tfsdk:"device"`
+	Status           types.String  `tfsdk:"status"`
+	IPAddresses      types.List    `tfsdk:"ip_addresses"`
 }
 
 type diskModel struct {
 	SizeGb       types.Int64  `tfsdk:"size_gb"`
 	StorageClass types.String `tfsdk:"storage_class"`
+}
+
+type deviceModel struct {
+	Type  types.String `tfsdk:"type"`
+	Count types.Int64  `tfsdk:"count"`
 }
 
 type nicModel struct {
@@ -62,7 +71,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	}
 	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A virtual machine. Apart from the description and the backup policy, every change replaces it.",
+		Description: "A virtual machine. Apart from the description, the backup policy and the placement group, every change replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id":                  idAttr(),
 			"tenant_id":           fixed("Tenant ID."),
@@ -77,6 +86,11 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"backup_policy_id": schema.StringAttribute{Optional: true, Computed: true,
 				Description:   "Backup policy (Enterprise). New VMs get the default of the tenant when unset, and an empty text means no backups.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"placement_group_id": schema.StringAttribute{Optional: true,
+				Description: "Placement group (Enterprise). A change does not move the VM."},
+			"cpu_type": schema.StringAttribute{Optional: true, Computed: true,
+				Description:   "Name of a CPU type of the datacenter (Enterprise). The default of the datacenter when unset.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplaceIfConfigured()}},
 			"status": schema.StringAttribute{Computed: true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"ip_addresses": schema.ListAttribute{Computed: true, ElementType: types.StringType,
@@ -89,6 +103,14 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				NestedObject: schema.NestedBlockObject{Attributes: map[string]schema.Attribute{
 					"size_gb":       schema.Int64Attribute{Required: true},
 					"storage_class": schema.StringAttribute{Optional: true},
+				}},
+			},
+			"device": schema.ListNestedBlock{
+				Description:   "Devices of the server, such as GPUs (Enterprise).",
+				PlanModifiers: replaceList,
+				NestedObject: schema.NestedBlockObject{Attributes: map[string]schema.Attribute{
+					"type":  schema.StringAttribute{Required: true, Description: "Name of a device type of the datacenter."},
+					"count": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(1), Description: "How many. 1 when unset."},
 				}},
 			},
 			"network_interface": schema.ListNestedBlock{
@@ -108,14 +130,18 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 		Name: m.Name.ValueString(), Description: m.Description.ValueString(), GrantID: m.GrantID.ValueString(),
 		StackID: m.StackID.ValueString(), ContentItemID: m.ContentItemID.ValueString(),
 		ComputeProfileID: m.ComputeProfileID.ValueString(), BackupPolicyID: m.BackupPolicyID.ValueString(),
-		Spec: muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
+		PlacementGroupID: m.PlacementGroupID.ValueString(),
+		Spec:             muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
 	}
-	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64()}); c != (muxon.Compute{}) {
+	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64(), CPUType: m.CPUType.ValueString()}); c != (muxon.Compute{}) {
 		req.Spec.Compute = &c
 	}
 	for _, d := range m.Disks {
 		req.Spec.Storage.Disks = append(req.Spec.Storage.Disks,
 			muxon.Disk{SizeMb: d.SizeGb.ValueInt64() * 1024, StorageClass: d.StorageClass.ValueString()})
+	}
+	for _, d := range m.Devices {
+		req.Spec.Devices = append(req.Spec.Devices, muxon.Device{Type: d.Type.ValueString(), Count: d.Count.ValueInt64()})
 	}
 	for i, n := range m.NICs {
 		nic := muxon.NIC{IsPrimary: i == 0, SubnetID: n.SubnetID.ValueString()}
@@ -132,7 +158,7 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 	return req, nil
 }
 
-// set copies what the server knows. Disks and network cards stay as configured: they cannot change.
+// set copies what the server knows. Disks, devices and network cards stay as configured: they cannot change.
 func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 	m.ID, m.Name, m.Status = types.StringValue(v.ID), types.StringValue(v.Name), types.StringValue(v.Status)
 	m.Description = keep(m.Description, v.Description)
@@ -141,6 +167,16 @@ func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 		policy = v.Backup.PolicyID
 	}
 	m.BackupPolicyID = keep(m.BackupPolicyID, policy)
+	group := ""
+	if v.PlacementGroup != nil {
+		group = v.PlacementGroup.ID
+	}
+	m.PlacementGroupID = keep(m.PlacementGroupID, group)
+	if v.Spec != nil && v.Spec.Compute != nil && v.Spec.Compute.CPUType != "" {
+		m.CPUType = types.StringValue(v.Spec.Compute.CPUType)
+	} else if m.CPUType.IsUnknown() {
+		m.CPUType = types.StringNull()
+	}
 	if v.GrantID != "" {
 		m.GrantID = types.StringValue(v.GrantID)
 	}
@@ -195,7 +231,8 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 	// The VM exists from here on. Record it first, so that a failure leaves it known to Terraform.
 	if err := m.set(ctx, &muxon.VM{ID: id, Name: in.Name, Description: in.Description, Status: "PENDING",
-		Backup: &muxon.VMBackupSummary{PolicyID: in.BackupPolicyID}}); err != nil {
+		Backup:         &muxon.VMBackupSummary{PolicyID: in.BackupPolicyID},
+		PlacementGroup: &muxon.VMPlacementGroup{ID: in.PlacementGroupID}}); err != nil {
 		resp.Diagnostics.AddError("Cannot create the VM", err.Error())
 		return
 	}
@@ -235,7 +272,7 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 		return
 	}
 	// After an import there is no configuration to keep, so take the hardware from the server.
-	if m.Disks == nil && m.NICs == nil && m.Name.IsNull() && v.Spec != nil {
+	if m.Disks == nil && m.NICs == nil && m.Devices == nil && m.Name.IsNull() && v.Spec != nil {
 		m.fromSpec(ctx, v.Spec)
 		m.ContentItemID = optString(v.ContentItemID)
 	}
@@ -249,6 +286,9 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 func (m *vmModel) fromSpec(ctx context.Context, spec *muxon.VMSpec) {
 	for _, d := range spec.Storage.Disks {
 		m.Disks = append(m.Disks, diskModel{SizeGb: types.Int64Value(d.SizeMb / 1024), StorageClass: optString(d.StorageClass)})
+	}
+	for _, d := range spec.Devices {
+		m.Devices = append(m.Devices, deviceModel{Type: types.StringValue(d.Type), Count: types.Int64Value(d.Count)})
 	}
 	if spec.Network == nil {
 		return
@@ -276,6 +316,16 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	if policy := m.BackupPolicyID.ValueString(); !m.BackupPolicyID.IsUnknown() && policy != old.BackupPolicyID.ValueString() {
 		if err := r.client.SetVMBackupPolicy(ctx, tenant, id, policy); err != nil {
 			resp.Diagnostics.AddError("Cannot change the backup policy of the VM", err.Error())
+			return
+		}
+	}
+	if group := m.PlacementGroupID.ValueString(); group != old.PlacementGroupID.ValueString() {
+		vm, err := r.client.GetVM(ctx, tenant, id)
+		if err == nil {
+			err = r.client.SetVMPlacementGroup(ctx, tenant, vm, group)
+		}
+		if err != nil {
+			resp.Diagnostics.AddError("Cannot change the placement group of the VM", err.Error())
 			return
 		}
 	}
