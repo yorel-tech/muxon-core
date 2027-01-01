@@ -97,10 +97,14 @@ class VmPlacementTest extends StorageIntegrationTestBase {
     }
   }
 
-  private void awaitStatus(List<UUID> vms, String status) {
+  private void startWorker() {
     if (worker == null || !worker.isAlive()) {
       worker = new OrchestratorProcess(core.getEnvironment()).awaitStart();
     }
+  }
+
+  private void awaitStatus(List<UUID> vms, String status) {
+    startWorker();
     datacenter.awaitStatus(vms, status, PATIENCE, worker::log);
   }
 
@@ -243,6 +247,50 @@ class VmPlacementTest extends StorageIntegrationTestBase {
     assertTrue(refused.refusal().textForTenant().contains("\"gpu\""));
     db.update("UPDATE vms SET status = 'DELETED' WHERE id = ?", rendering);
     placement.check(datacenter.grantId, List.of(second), true);
+  }
+
+  @Test
+  void twoWorkersGiveOneDeviceToOneVm() {
+    readCluster();
+    UUID gpu = gpuType();
+    List<UUID> vms = List.of(datacenter.storeVm("render-1"), datacenter.storeVm("render-2"));
+    vms.forEach(vm -> store.addDevices(vm, List.of(gpu)));
+    startWorker();
+    try (var other = new OrchestratorProcess(core.getEnvironment()).awaitStart()) {
+      vms.forEach(this::create);
+      Waiting.until(
+          "one VM to get the device and the other to fail",
+          PATIENCE,
+          () -> statusesOf(vms).equals(Set.of("ACTIVE", "ERROR")),
+          () -> statusesOf(vms) + other.log());
+    }
+    assertEquals(1, proxmox.vmNames().size());
+
+    // The one that failed holds nothing. The one that runs keeps its device while it is stopped.
+    UUID active =
+        db.queryForObject(
+            "SELECT id FROM vms WHERE status = 'ACTIVE' AND id IN (?, ?)",
+            UUID.class,
+            vms.toArray());
+    UUID next = datacenter.storeVm("render-3");
+    store.addDevices(next, List.of(gpu));
+    db.update("UPDATE vms SET status = 'STOPPED' WHERE id = ?", active);
+    assertThrows(
+        NoNodeFitsException.class, () -> placement.check(datacenter.grantId, List.of(next), true));
+    db.update("UPDATE vms SET status = 'DELETED' WHERE id = ?", active);
+    placement.check(datacenter.grantId, List.of(next), true);
+
+    // Somebody removes the mapping in Proxmox.
+    proxmox.unmapPciDevices("l40s");
+    readCluster();
+    assertThrows(
+        NoNodeFitsException.class, () -> placement.check(datacenter.grantId, List.of(next), true));
+  }
+
+  private Set<String> statusesOf(List<UUID> vms) {
+    return new HashSet<>(
+        db.queryForList(
+            "SELECT status::text FROM vms WHERE id IN (?, ?)", String.class, vms.toArray()));
   }
 
   @Test

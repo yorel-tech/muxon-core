@@ -214,6 +214,11 @@ public final class FakePveCluster implements AutoCloseable {
         .add("id=10de:26b9,node=" + node + ",path=" + address);
   }
 
+  /** Removes a PCI resource mapping. */
+  public void unmapPciDevices(String mapping) {
+    pciMappings.remove(mapping);
+  }
+
   /** Moves a VM as an administrator of Proxmox can. */
   public void move(String externalId, String node) {
     vms.computeIfPresent(
