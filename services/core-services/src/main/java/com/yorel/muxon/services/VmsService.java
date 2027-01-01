@@ -813,6 +813,9 @@ public class VmsService {
 
   public VmOperationResponse deleteVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
+    if (vm.getStatus() == com.yorel.muxon.api.enums.VmStatus.DELETED) {
+      throw new IllegalStateException("The VM is already deleted");
+    }
     requireNoTransfer(vm);
     actions.check(vm, VmAction.DELETE);
     log.debug(

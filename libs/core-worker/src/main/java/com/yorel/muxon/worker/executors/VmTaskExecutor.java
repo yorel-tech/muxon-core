@@ -900,6 +900,13 @@ public class VmTaskExecutor {
     UUID vmId = entry.entityId();
     VmEntity vm = requireVm(vmId, entry);
     if (vm == null) return;
+    // Two deletes can be queued together. The hypervisor may have given the VM's ID to another VM
+    // since the first one, so it must not be asked again.
+    if (vm.getStatus() == VmStatus.DELETED) {
+      log.info("VM {} is already deleted", vmId);
+      completeTask(entry);
+      return;
+    }
 
     VmProvider provider =
         providerRegistry

@@ -212,6 +212,12 @@ paths:
           $ref: './commons.yaml#/components/responses/Forbidden'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The VM is already deleted, or is being backed up or restored
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
 
   /api/v1/tenants/{tenantId}/vms/{vmId}/start:
     post:
