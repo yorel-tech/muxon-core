@@ -215,6 +215,18 @@ class VmEntityEventHandlerDayTwoTest {
     assertEquals(VmSnapshotStatus.AVAILABLE, snapshot.getStatus());
   }
 
+  @Test
+  void aFailedDeletionIsIgnoredOnceTheVmIsDeleted() {
+    EntityEventMessage failed =
+        event(EntityEventTypes.VM_DELETION_FAILED, Map.of("message", "VM not found"));
+    handler.onDeletionFailed(failed);
+    assertEquals(VmStatus.ERROR, vm.getStatus());
+
+    handler.onDeleted(event(EntityEventTypes.VM_DELETED, Map.of()));
+    handler.onDeletionFailed(failed);
+    assertEquals(VmStatus.DELETED, vm.getStatus());
+  }
+
   private EntityEventMessage snapshotEvent(Map<String, Object> extra) {
     var payload = new java.util.HashMap<>(extra);
     payload.put("snapshot_id", snapshot.getId().toString());

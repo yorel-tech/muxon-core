@@ -161,6 +161,11 @@ public class VmEntityEventHandler {
     updateVm(
         event.entityId(),
         vm -> {
+          // A second delete finds nothing on the hypervisor. The VM stays deleted.
+          if (vm.getStatus() == VmStatus.DELETED) {
+            log.info("VM {} is already deleted; ignoring a failed deletion", event.entityId());
+            return;
+          }
           vm.setStatus(VmStatus.ERROR);
           log.warn("VM {} deletion failed: {}", event.entityId(), event.payload().get("message"));
         });
