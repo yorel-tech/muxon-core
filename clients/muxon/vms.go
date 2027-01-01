@@ -63,6 +63,10 @@ type VM struct {
 	Backup *VMBackupSummary `json:"backup,omitempty"`
 	// PlacementGroup is nil when the VM is in none.
 	PlacementGroup *VMPlacementGroup `json:"placement_group,omitempty"`
+	// MoveWhileRunning is nil if the server is older than moves. It is always false with devices.
+	MoveWhileRunning *bool `json:"moveWhileRunning,omitempty"`
+	// MoveWaiting means that the VM moves to another server when it is next stopped.
+	MoveWaiting bool `json:"moveWaiting,omitempty"`
 }
 
 // VMCreate asks for a new VM.
@@ -79,6 +83,8 @@ type VMCreate struct {
 	// BackupPolicyID needs Enterprise. The default of the tenant applies when it is empty.
 	BackupPolicyID   string `json:"backup_policy_id,omitempty"`
 	PlacementGroupID string `json:"placement_group_id,omitempty"`
+	// MoveWhileRunning is allowed when it is nil, unless the VM has devices.
+	MoveWhileRunning *bool `json:"moveWhileRunning,omitempty"`
 }
 
 // Job is work the server does after it has accepted a request.

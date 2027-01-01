@@ -103,6 +103,10 @@ public class VmEntity {
   @Column(name = "cpu_type_id")
   private UUID cpuTypeId;
 
+  /** What the owner asked for. A VM with devices cannot move while it runs in any case. */
+  @Column(name = "move_while_running", nullable = false)
+  private boolean moveWhileRunning = true;
+
   // Network configuration
   @Column(name = "ip_addresses", nullable = true, columnDefinition = "TEXT[]")
   private List<String> ipAddresses;
@@ -473,6 +477,14 @@ public class VmEntity {
   protected void onUpdate() {
     this.updatedAt = Instant.now();
     this.version++;
+  }
+
+  public boolean isMoveWhileRunning() {
+    return moveWhileRunning;
+  }
+
+  public void setMoveWhileRunning(boolean moveWhileRunning) {
+    this.moveWhileRunning = moveWhileRunning;
   }
 
   public UUID getPlacementGroupId() {

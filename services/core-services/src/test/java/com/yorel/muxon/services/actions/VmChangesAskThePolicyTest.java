@@ -63,7 +63,8 @@ class VmChangesAskThePolicyTest {
           "suspendVM",
           "resumeVM",
           "backUpVM",
-          "deleteVMBackup");
+          "deleteVMBackup",
+          "moveVM");
 
   @Test
   void everyChangeOfAVmAsksOrIsListedAsOpen() throws IOException {

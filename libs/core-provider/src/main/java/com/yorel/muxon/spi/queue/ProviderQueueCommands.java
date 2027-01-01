@@ -33,6 +33,9 @@ public final class ProviderQueueCommands {
   /** Full inventory sync: capabilities (where applicable), node cluster + nodes, storage. */
   public static final String INVENTORY_SYNC = "PROVIDER_INVENTORY_SYNC_COMMAND";
 
+  /** Asks the hypervisor what keeps VMs from moving. The answer replaces the payload. */
+  public static final String MOVE_CHECK = "PROVIDER_MOVE_CHECK_COMMAND";
+
   /** Push content library artifacts to provider storage via provider API (e.g. Proxmox upload). */
   public static final String CONTENT_DATACENTER_REPLICATE = "CONTENT_DATACENTER_REPLICATE_COMMAND";
 

@@ -24,6 +24,8 @@ import com.yorel.muxon.providers.usage.NodeDevices;
 import java.sql.Array;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -100,8 +102,9 @@ public class PlacementStore {
                 new MapSqlParameterSource("nodes", nodeIds),
                 String.class)
             .contains("LIBVIRT");
-    return new ClusterState(
-        nodes(nodeIds), vmsOn(nodeIds, except), policies(datacenter, grant), sources, libvirt);
+    List<PlacedVm> vms = new ArrayList<>(vmsOn(nodeIds, except));
+    vms.addAll(arriving(nodeIds, except));
+    return new ClusterState(nodes(nodeIds), vms, policies(datacenter, grant), sources, libvirt);
   }
 
   public List<NodeState> nodes(Collection<UUID> nodeIds) {
@@ -166,6 +169,32 @@ public class PlacementStore {
                   size.cpus(),
                   row.getObject("placement_group_id", UUID.class),
                   devices.getOrDefault(id, List.of()));
+            })
+        .stream()
+        .filter(vm -> !except.contains(vm.id()))
+        .toList();
+  }
+
+  /** VMs that are on their way to these nodes, and so count there as well. */
+  private List<PlacedVm> arriving(Collection<UUID> nodeIds, Collection<UUID> except) {
+    return db
+        .query(
+            "SELECT v.id, m.to_node_id, m.devices::text AS devices, v.placement_group_id,"
+                + " v.spec #>> '{compute}' AS size"
+                + " FROM vm_moves m JOIN vms v ON v.id = m.vm_id"
+                + " WHERE m.state = 'RUNNING' AND m.to_node_id IN (:nodes)"
+                + " AND m.to_node_id IS DISTINCT FROM v.node_id",
+            new MapSqlParameterSource("nodes", nodeIds),
+            (row, i) -> {
+              VmComputeSize size = size(row.getString("size"));
+              return new PlacedVm(
+                  row.getObject("id", UUID.class),
+                  row.getObject("to_node_id", UUID.class),
+                  size.memoryMb(),
+                  size.cpus(),
+                  row.getObject("placement_group_id", UUID.class),
+                  JSON.readValue(
+                      row.getString("devices"), new TypeReference<List<HeldDevice>>() {}));
             })
         .stream()
         .filter(vm -> !except.contains(vm.id()))
@@ -251,6 +280,50 @@ public class PlacementStore {
             + " WHERE v.id IN (:vms)",
         vms,
         (row, i) -> request(row, devices));
+  }
+
+  /**
+   * What an existing VM asks of its next node, without storage. Where its disks are now is for the
+   * hypervisor to say.
+   *
+   * @param running whether it moves while it runs
+   */
+  public Optional<MoveRequest> moveRequest(UUID vmId, boolean running) {
+    return db
+        .query(
+            "SELECT v.node_id, v.spec::text AS spec, v.cpu_type_id, p.type::text AS provider_type,"
+                + " n.cpu_vendor, n.cpu_flags FROM vms v"
+                + " LEFT JOIN nodes n ON n.id = v.node_id"
+                + " LEFT JOIN providers p ON p.id = n.provider_id"
+                + " WHERE v.id = :vm",
+            new MapSqlParameterSource("vm", vmId),
+            (row, i) -> {
+              boolean libvirt = "LIBVIRT".equals(row.getString("provider_type"));
+              JsonNode spec = JSON.readTree(row.getString("spec"));
+              boolean hostCpu =
+                  size(spec.path("compute").toString()).nestedVirtualization()
+                      || (libvirt && row.getObject("cpu_type_id") == null);
+              PlacementRequest vm = requests(List.of(vmId)).getFirst();
+              return new MoveRequest(
+                  new PlacementRequest(
+                      vm.vmId(),
+                      vm.name(),
+                      vm.memoryMb(),
+                      vm.cpus(),
+                      vm.traits(),
+                      vm.group(),
+                      vm.cpuType(),
+                      vm.devices(),
+                      Set.of()),
+                  row.getObject("node_id", UUID.class),
+                  running && hostCpu
+                      ? new MoveRequest.HostCpu(
+                          row.getString("cpu_vendor"), texts(row.getArray("cpu_flags")))
+                      : null,
+                  Map.of());
+            })
+        .stream()
+        .findFirst();
   }
 
   private PlacementRequest request(ResultSet row, Map<UUID, List<DeviceNeed>> devicesByVm)
@@ -573,15 +646,23 @@ public class PlacementStore {
                 row.getBoolean("has_devices")));
   }
 
-  /** Follows a VM that was moved outside Muxon. */
-  public void moved(ManagedVm vm, UUID nodeId) {
+  /**
+   * Follows a VM that was moved outside Muxon. While Muxon moves it, the hypervisor may show it on
+   * either node, and what was read before the end of a move no longer holds.
+   *
+   * @param readAt when the hypervisor was asked
+   */
+  public void moved(ManagedVm vm, UUID nodeId, Instant readAt) {
     db.update(
         "UPDATE vms SET node_id = :node, updated_at = now()"
             + " WHERE id = :vm AND external_id = :external"
+            + " AND NOT EXISTS (SELECT 1 FROM vm_moves m WHERE m.vm_id = vms.id"
+            + "   AND (m.state = 'RUNNING' OR (m.started_at IS NOT NULL AND m.ended_at > :read)))"
             + " AND node_id IS NOT DISTINCT FROM CAST(:before AS uuid)",
         new MapSqlParameterSource("vm", vm.id())
             .addValue("external", vm.externalId())
             .addValue("node", nodeId)
+            .addValue("read", Timestamp.from(readAt))
             .addValue("before", vm.nodeId() == null ? null : vm.nodeId().toString()));
   }
 

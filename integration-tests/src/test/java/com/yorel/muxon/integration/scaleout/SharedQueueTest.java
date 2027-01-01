@@ -202,6 +202,24 @@ class SharedQueueTest extends StorageIntegrationTestBase {
   }
 
   @Test
+  void anAnswerInsideALongerTransactionEndsTheCommand() {
+    UUID id = send(UUID.randomUUID(), Map.of("question", 1));
+    CommandMessage command = claimOne();
+
+    // A long and a UUID come back from JSON as other types.
+    transactions.executeWithoutResult(
+        tx -> commands.completeWithPayload(command, Map.of("bytes", 5L, "vm", UUID.randomUUID())));
+
+    assertEquals(
+        1,
+        db.queryForObject(
+            "SELECT count(*) FROM orchestrator_queue WHERE id = ? AND status = 'COMPLETED'"
+                + " AND claim_id IS NULL AND payload ->> 'bytes' = '5'",
+            Integer.class,
+            id));
+  }
+
+  @Test
   void eventsOfAWorkerThatLostItsClaimAreNotStored() {
     UUID vm = UUID.randomUUID();
     send(vm, Map.of());

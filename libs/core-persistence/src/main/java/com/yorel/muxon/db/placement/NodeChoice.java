@@ -97,6 +97,79 @@ public final class NodeChoice {
     }
   }
 
+  /**
+   * What a node means for a VM that is to move.
+   *
+   * @param against the rules that keep it from there, none if it can go
+   * @param preferences those that it would break there
+   */
+  public record MoveTarget(NodeState node, List<Broken> against, List<Broken> preferences) {}
+
+  /**
+   * Every other node than the one that the VM is on.
+   *
+   * @param cluster without the VM itself
+   */
+  public static List<MoveTarget> targets(ClusterState cluster, MoveRequest move) {
+    NodeChoice choice = new NodeChoice(cluster);
+    return cluster.nodes().stream()
+        .filter(node -> !node.id().equals(move.from()))
+        .map(
+            node ->
+                new MoveTarget(
+                    node, choice.against(node, move), choice.brokenPreferences(node, move.vm())))
+        .toList();
+  }
+
+  /**
+   * The best node for a VM that is to move.
+   *
+   * @param cluster without the VM itself
+   * @param wanted the node that somebody asked for, or null
+   * @param orAnother whether another one may be taken when the VM cannot go on the wanted one
+   * @throws NoNodeFitsException if it cannot go anywhere, or not on the wanted node
+   */
+  public static PlacedVm chooseForMove(
+      ClusterState cluster, MoveRequest move, UUID wanted, boolean orAnother) {
+    List<MoveTarget> targets = targets(cluster, move);
+    List<NodeState> fitting =
+        targets.stream()
+            .filter(target -> target.against().isEmpty())
+            .map(MoveTarget::node)
+            .toList();
+    List<NodeState> wished = fitting.stream().filter(node -> node.id().equals(wanted)).toList();
+    boolean onlyWished = wanted != null && !orAnother;
+    List<NodeState> nodes = !wished.isEmpty() || onlyWished ? wished : fitting;
+    if (nodes.isEmpty()) {
+      Map<String, List<Broken>> byNode = new LinkedHashMap<>();
+      targets.stream()
+          .filter(target -> !onlyWished || target.node().id().equals(wanted))
+          .forEach(target -> byNode.put(target.node().name(), target.against()));
+      throw new NoNodeFitsException(new Refusal(move.vm().name(), byNode));
+    }
+    NodeChoice choice = new NodeChoice(cluster);
+    return choice.place(choice.best(nodes, move.vm()), move.vm());
+  }
+
+  private List<Broken> against(NodeState node, MoveRequest move) {
+    List<Broken> against = new ArrayList<>();
+    if (!node.ready()) {
+      against.add(new Broken(Rule.NOT_READY, null));
+    }
+    against.addAll(broken(node, move.vm()));
+    // For a new VM too little memory is only a drawback. Nobody should move a VM into it.
+    if (move.vm().devices().isEmpty() && !hasRoom(node, move.vm())) {
+      against.add(new Broken(Rule.MEMORY, null));
+    }
+    if (move.hostCpu() != null && !move.hostCpu().isSameAs(node.cpuVendor(), node.cpuFlags())) {
+      against.add(new Broken(Rule.SAME_CPU, null));
+    }
+    move.objections()
+        .getOrDefault(node.id(), List.of())
+        .forEach(text -> against.add(new Broken(Rule.HYPERVISOR, text)));
+    return against;
+  }
+
   private List<NodeState> candidates() {
     List<NodeState> ready = cluster.nodes().stream().filter(NodeState::ready).toList();
     // With none ready, the hypervisor may still know better.
@@ -112,7 +185,10 @@ public final class NodeChoice {
     if (fitting.isEmpty()) {
       throw new NoNodeFitsException(refusal(vm));
     }
-    NodeState node = best(fitting, vm);
+    return place(best(fitting, vm), vm);
+  }
+
+  private PlacedVm place(NodeState node, PlacementRequest vm) {
     return new PlacedVm(
         vm.vmId(),
         node.id(),
@@ -237,8 +313,9 @@ public final class NodeChoice {
 
   private NodeState best(List<NodeState> fitting, PlacementRequest vm) {
     List<NodeState> nodes = fitting;
-    int fewest = nodes.stream().mapToInt(node -> brokenPreferences(node, vm)).min().orElse(0);
-    nodes = nodes.stream().filter(node -> brokenPreferences(node, vm) == fewest).toList();
+    int fewest =
+        nodes.stream().mapToInt(node -> brokenPreferences(node, vm).size()).min().orElse(0);
+    nodes = nodes.stream().filter(node -> brokenPreferences(node, vm).size() == fewest).toList();
     if (vm.devices().isEmpty()) {
       nodes = preferring(nodes, node -> !hasFreeDevices(node) && hasRoom(node, vm));
     }
@@ -259,18 +336,19 @@ public final class NodeChoice {
     return found.isEmpty() ? nodes : found;
   }
 
-  private int brokenPreferences(NodeState node, PlacementRequest vm) {
-    int broken = 0;
+  private List<Broken> brokenPreferences(NodeState node, PlacementRequest vm) {
+    List<Broken> broken = new ArrayList<>();
     if (vm.group() != null
         && vm.group().strength() == Strength.PREFERRED
         && breaksGroup(node, vm.group())) {
-      broken++;
+      broken.add(
+          new Broken(Rule.PLACEMENT_GROUP, vm.group().name(), vm.group().kind() == Kind.TOGETHER));
     }
     for (PolicyRule policy : cluster.policies()) {
       if (policy.strength() == Strength.PREFERRED
           && policy.appliesTo(vm.traits())
           && policy.nodes().contains(node.id()) == (policy.effect() == Effect.KEEP_OFF)) {
-        broken++;
+        broken.add(new Broken(Rule.POLICY, policy.name()));
       }
     }
     return broken;

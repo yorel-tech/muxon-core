@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
@@ -37,6 +38,7 @@ type vmModel struct {
 	NICs             []nicModel    `tfsdk:"network_interface"`
 	BackupPolicyID   types.String  `tfsdk:"backup_policy_id"`
 	PlacementGroupID types.String  `tfsdk:"placement_group_id"`
+	MoveWhileRunning types.Bool    `tfsdk:"move_while_running"`
 	CPUType          types.String  `tfsdk:"cpu_type"`
 	Devices          []deviceModel `tfsdk:"device"`
 	Status           types.String  `tfsdk:"status"`
@@ -71,7 +73,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	}
 	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A virtual machine. Apart from the description, the backup policy and the placement group, every change replaces it.",
+		Description: "A virtual machine. Apart from the description, the backup policy, the placement group and move_while_running, every change replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id":                  idAttr(),
 			"tenant_id":           fixed("Tenant ID."),
@@ -88,6 +90,10 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 			"placement_group_id": schema.StringAttribute{Optional: true,
 				Description: "Placement group. A change does not move the VM."},
+			"move_while_running": schema.BoolAttribute{Optional: true, Computed: true,
+				Description: "Whether the VM may be moved to another server while it runs, which can pause it for a moment. " +
+					"True when unset, and always false for a VM with devices.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
 			"cpu_type": schema.StringAttribute{Optional: true, Computed: true,
 				Description:   "Name of a CPU type of the datacenter (Enterprise). The default of the datacenter when unset.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplaceIfConfigured()}},
@@ -133,6 +139,9 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 		PlacementGroupID: m.PlacementGroupID.ValueString(),
 		Spec:             muxon.VMSpec{Storage: muxon.Storage{Disks: []muxon.Disk{}}},
 	}
+	if !m.MoveWhileRunning.IsUnknown() {
+		req.MoveWhileRunning = m.MoveWhileRunning.ValueBoolPointer()
+	}
 	if c := (muxon.Compute{CPUs: m.CPUs.ValueInt64(), MemorySizeMb: m.MemoryMb.ValueInt64(), CPUType: m.CPUType.ValueString()}); c != (muxon.Compute{}) {
 		req.Spec.Compute = &c
 	}
@@ -172,6 +181,9 @@ func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 		group = v.PlacementGroup.ID
 	}
 	m.PlacementGroupID = keep(m.PlacementGroupID, group)
+	if v.MoveWhileRunning != nil || m.MoveWhileRunning.IsUnknown() {
+		m.MoveWhileRunning = types.BoolPointerValue(v.MoveWhileRunning)
+	}
 	if v.Spec != nil && v.Spec.Compute != nil && v.Spec.Compute.CPUType != "" {
 		m.CPUType = types.StringValue(v.Spec.Compute.CPUType)
 	} else if m.CPUType.IsUnknown() {
@@ -231,8 +243,9 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	}
 	// The VM exists from here on. Record it first, so that a failure leaves it known to Terraform.
 	if err := m.set(ctx, &muxon.VM{ID: id, Name: in.Name, Description: in.Description, Status: "PENDING",
-		Backup:         &muxon.VMBackupSummary{PolicyID: in.BackupPolicyID},
-		PlacementGroup: &muxon.VMPlacementGroup{ID: in.PlacementGroupID}}); err != nil {
+		MoveWhileRunning: in.MoveWhileRunning,
+		Backup:           &muxon.VMBackupSummary{PolicyID: in.BackupPolicyID},
+		PlacementGroup:   &muxon.VMPlacementGroup{ID: in.PlacementGroupID}}); err != nil {
 		resp.Diagnostics.AddError("Cannot create the VM", err.Error())
 		return
 	}
@@ -326,6 +339,12 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 		}
 		if err != nil {
 			resp.Diagnostics.AddError("Cannot change the placement group of the VM", err.Error())
+			return
+		}
+	}
+	if !m.MoveWhileRunning.IsUnknown() && !m.MoveWhileRunning.IsNull() && !m.MoveWhileRunning.Equal(old.MoveWhileRunning) {
+		if err := r.client.SetVMMoveWhileRunning(ctx, tenant, id, m.MoveWhileRunning.ValueBool()); err != nil {
+			resp.Diagnostics.AddError("Cannot change whether the VM may move while it runs", err.Error())
 			return
 		}
 	}

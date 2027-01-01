@@ -145,7 +145,7 @@ public class EntityEventProcessor {
       case EntityEventTypes.VM_DELETED -> vmEventHandler.onDeleted(event);
       case EntityEventTypes.VM_DELETION_FAILED -> vmEventHandler.onDeletionFailed(event);
       case EntityEventTypes.VM_OPERATION_FAILED -> vmEventHandler.onOperationFailed(event);
-      case EntityEventTypes.VM_MIGRATED -> vmEventHandler.onMigrated(event);
+      case EntityEventTypes.VM_MOVE_ENDED -> vmEventHandler.onMoveEnded(event);
       case EntityEventTypes.VM_ISO_ATTACHED -> vmEventHandler.onIsoAttached(event);
       case EntityEventTypes.VM_ISO_DETACHED -> vmEventHandler.onIsoDetached(event);
       case EntityEventTypes.VM_DEVICE_CHANGED -> vmEventHandler.onDeviceChanged(event);

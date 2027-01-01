@@ -46,6 +46,10 @@ import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
 import com.yorel.muxon.providers.VmListRequest;
+import com.yorel.muxon.providers.VmMoveCheck;
+import com.yorel.muxon.providers.VmMoveCheckRequest;
+import com.yorel.muxon.providers.VmMoveRequest;
+import com.yorel.muxon.providers.VmMoveResult;
 import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
@@ -473,6 +477,43 @@ public class ProxmoxVmProvider implements VmProvider {
             return powerFailure(operation, e);
           }
         });
+  }
+
+  @Override
+  public CompletableFuture<VmMoveCheck> checkMove(VmMoveCheckRequest request) {
+    return async(
+        () -> {
+          try {
+            return moves().check(vmid(request.externalVmId()), request.targets());
+          } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
+            logger.warn("Failed to check a move of VM {}: {}", request.vmId(), e.getMessage());
+            return VmMoveCheck.impossible("Proxmox could not be asked: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmMoveResult> moveVm(VmMoveRequest request) {
+    logger.info("Moving VM {} on Proxmox provider {}", request.vmId(), providerId);
+    return async(
+        () -> {
+          try {
+            return moves().move(vmid(request.externalVmId()), request);
+          } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
+            logger.error("Failed to move VM {}: {}", request.vmId(), e.getMessage(), e);
+            return VmMoveResult.failed(null, e.getMessage());
+          }
+        });
+  }
+
+  private ProxmoxVmMoves moves() {
+    ProviderEntity provider =
+        providerRepository
+            .findById(providerId)
+            .orElseThrow(() -> new IllegalStateException("Provider not found"));
+    return ProxmoxVmMoves.connect(provider.getEndpoint(), provider.getConnectionCredentials());
   }
 
   private ProxmoxVmDayTwo dayTwo() {

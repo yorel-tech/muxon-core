@@ -319,7 +319,7 @@ public class RoleRegistry {
             "manage", actions.contains("backup:manage"),
             "restore", actions.contains("backup:restore")));
 
-    // Groups are in Core, the rest in the enterprise edition.
+    // Groups and moves are in Core, the rest in the enterprise edition.
     out.put(
         "placement",
         Map.of(
@@ -328,7 +328,8 @@ public class RoleRegistry {
             "viewPolicies", actions.contains("placement_policy:read"),
             "managePolicies", actions.contains("placement_policy:manage"),
             "viewHardware", actions.contains("hardware_type:read"),
-            "manageHardware", actions.contains("hardware_type:manage")));
+            "manageHardware", actions.contains("hardware_type:manage"),
+            "moveVms", actions.contains("datacenter:manage")));
 
     out.put(
         "orchestration",
