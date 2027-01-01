@@ -35,6 +35,9 @@ type Compute struct {
 	MemorySizeMb int64 `json:"memorySizeMb,omitempty"`
 	// CPUType is the name of a CPU type of the datacenter (Enterprise).
 	CPUType string `json:"cpuType,omitempty"`
+	// GuaranteedCPUs and GuaranteedMemoryMb are what the VM always gets (Enterprise). Nil is the share of its tenant.
+	GuaranteedCPUs     *float64 `json:"guaranteedCpus,omitempty"`
+	GuaranteedMemoryMb *int64   `json:"guaranteedMemoryMb,omitempty"`
 }
 
 // Storage is the disks of a VM.
@@ -63,6 +66,16 @@ type VM struct {
 	Backup *VMBackupSummary `json:"backup,omitempty"`
 	// PlacementGroup is nil when the VM is in none.
 	PlacementGroup *VMPlacementGroup `json:"placement_group,omitempty"`
+	// Guarantee is nil when the tenant has no guaranteed share.
+	Guarantee *VMGuarantee `json:"guarantee,omitempty"`
+}
+
+// OwnGuarantee is what was guaranteed to this VM. Nil is the share of its tenant.
+func (v *VM) OwnGuarantee() (cpus *float64, memoryMb *int64) {
+	if v.Spec == nil || v.Spec.Compute == nil {
+		return nil, nil
+	}
+	return v.Spec.Compute.GuaranteedCPUs, v.Spec.Compute.GuaranteedMemoryMb
 }
 
 // VMCreate asks for a new VM.

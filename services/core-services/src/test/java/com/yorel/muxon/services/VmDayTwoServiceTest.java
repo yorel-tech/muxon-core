@@ -18,6 +18,7 @@ package com.yorel.muxon.services;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -36,6 +37,8 @@ import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.model.VmSnapshotStatus;
+import com.yorel.muxon.db.placement.NoNodeFitsException;
+import com.yorel.muxon.db.placement.Refusal;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.db.repository.VmSnapshotRepository;
@@ -47,6 +50,7 @@ import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import java.time.Instant;
 import java.util.List;
@@ -379,5 +383,61 @@ class VmDayTwoServiceTest {
         IllegalStateException.class,
         () -> service.createSnapshot(tenantId, vm.getId(), named("a").includeMemory(true)));
     verify(workflow, never()).createVMSnapshot(any());
+  }
+
+  @Test
+  void aSizeWithoutRoomOnTheServerIsNotReserved() {
+    VmPlacement placement = mock(VmPlacement.class);
+    org.mockito.Mockito.doThrow(
+            new NoNodeFitsException(
+                new Refusal(
+                    "web", Map.of("pve1", List.of(new Refusal.Broken(Refusal.Rule.MEMORY, null))))))
+        .when(placement)
+        .checkSize(any(), any(), any());
+    service.setPlacement(placement);
+
+    assertThrows(
+        NoNodeFitsException.class,
+        () -> service.resize(tenantId, vm.getId(), new VmResizeRequest().memorySizeMb(4096)));
+    assertNull(vm.getReservedSpec());
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void aSmallerVmLowersItsGuarantee() {
+    var spec =
+        (tools.jackson.databind.node.ObjectNode)
+            objectMapper.readTree(
+                "{\"compute\":{\"cpus\":4,\"memorySizeMb\":4096,"
+                    + "\"guaranteedCpus\":4,\"guaranteedMemoryMb\":1024}}");
+    var before = spec.deepCopy();
+    VmSpecs.applyResize(spec, 2, 2048, Map.of());
+
+    assertEquals(2, spec.path("compute").path("guaranteedCpus").asInt());
+    assertEquals(1024, spec.path("compute").path("guaranteedMemoryMb").asInt());
+    // While it changes, it keeps what it had.
+    assertEquals(4, VmSpecs.largest(before, spec).path("compute").path("guaranteedCpus").asInt());
+  }
+
+  @Test
+  void aGuaranteeIsKeptWithTheVmAndNeedsNoJob() {
+    service.changeGuarantee(tenantId, vm.getId(), 1.5, 1024L);
+    var compute = objectMapper.readTree(vm.getSpec()).path("compute");
+    assertEquals(1.5, compute.path("guaranteedCpus").asDouble());
+    assertEquals(1024, compute.path("guaranteedMemoryMb").asInt());
+
+    service.changeGuarantee(tenantId, vm.getId(), null, 0L);
+    compute = objectMapper.readTree(vm.getSpec()).path("compute");
+    assertTrue(compute.path("guaranteedCpus").isMissingNode());
+    assertEquals(0, compute.path("guaranteedMemoryMb").asInt(-1));
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> service.changeGuarantee(tenantId, vm.getId(), 2.1, null));
+    vm.setStatus(VmStatus.PENDING);
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.changeGuarantee(tenantId, vm.getId(), 1.0, null));
+    verifyNoInteractions(workflow);
   }
 }

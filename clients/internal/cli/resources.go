@@ -65,7 +65,7 @@ func (a *app) tenantCmd() *cobra.Command {
 }
 
 func (a *app) datacenterCmd() *cobra.Command {
-	return group("datacenter", "Datacenters",
+	return group("datacenter", "Datacenters", append(a.capacityCmds(),
 		a.run("list", "List all datacenters", cobra.NoArgs,
 			func(ctx context.Context, s *session, cmd *cobra.Command, _ []string) error {
 				items, err := s.ListDatacenters(ctx)
@@ -95,7 +95,7 @@ func (a *app) datacenterCmd() *cobra.Command {
 						}
 						return []string{g.Datacenter.ID, g.Datacenter.Name, g.ID, limit(l.MaxCpus), limit(l.MaxMemoryGb), limit(l.MaxVms)}
 					})
-			})))
+			})))...)
 }
 
 func (a *app) profileCmd() *cobra.Command {
@@ -443,7 +443,7 @@ func (a *app) vmCmd() *cobra.Command {
 	var datacenter, profileRef, image, stack, backupPolicy string
 	var cpus, memory int64
 	var disks, subnets, groups, devices []string
-	var cpuType, placementGroup string
+	var cpuType, placementGroup, guaranteedCPUs, guaranteedMemory string
 	create := a.run("create NAME", "Create a VM", cobra.ExactArgs(1),
 		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
 			grant, err := grantID(ctx, s, tenantID, datacenter)
@@ -476,6 +476,21 @@ func (a *app) vmCmd() *cobra.Command {
 			}
 			if cpus > 0 || memory > 0 || cpuType != "" {
 				in.Spec.Compute = &muxon.Compute{CPUs: cpus, MemorySizeMb: memory, CPUType: cpuType}
+			}
+			if guaranteedCPUs != "" || guaranteedMemory != "" {
+				if in.Spec.Compute == nil {
+					in.Spec.Compute = &muxon.Compute{}
+				}
+				if guaranteedCPUs != "" {
+					if in.Spec.Compute.GuaranteedCPUs, err = parseCPUs(guaranteedCPUs); err != nil {
+						return err
+					}
+				}
+				if guaranteedMemory != "" {
+					if in.Spec.Compute.GuaranteedMemoryMb, err = parseMemoryMb(guaranteedMemory); err != nil {
+						return err
+					}
+				}
 			}
 			for _, d := range devices {
 				device, err := parseDevice(d)
@@ -530,6 +545,8 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&backupPolicy, "backup-policy", "", "backup policy name or ID instead of the tenant's default (Enterprise)")
 	f.StringVar(&placementGroup, "placement-group", "", "placement group name or ID")
 	f.StringVar(&cpuType, "cpu-type", "", "name of a CPU type of the datacenter (Enterprise)")
+	f.StringVar(&guaranteedCPUs, "guaranteed-cpus", "", "CPUs that the VM always gets; the share of the tenant when not given (Enterprise)")
+	f.StringVar(&guaranteedMemory, "guaranteed-memory-mb", "", "memory in MB that the VM always gets; the share of the tenant when not given (Enterprise)")
 	f.StringArrayVar(&devices, "device", nil, "devices of the server as TYPE or TYPE:COUNT, such as a GPU; repeat for more types (Enterprise)")
 	_ = create.MarkFlagRequired("datacenter")
 
@@ -555,6 +572,7 @@ func (a *app) vmCmd() *cobra.Command {
 				return s.print(cmd, v, header, [][]string{row(*v)})
 			})),
 		create,
+		a.vmGuaranteeCmd(),
 		a.run("delete NAME|ID", "Delete a VM", cobra.ExactArgs(1),
 			inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
 				id, err := vmID(ctx, s, tenantID, args[0])

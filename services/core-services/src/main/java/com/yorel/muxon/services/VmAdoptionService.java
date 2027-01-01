@@ -180,6 +180,7 @@ public class VmAdoptionService {
 
     VmSpec spec = specOf(found, request.getStorageClass());
     vmsService.requireAllowedStorageClasses(grant.getTenant().getId(), grant, spec);
+    tenantQuotaService.fitGuarantee(grant.getId(), spec);
     tenantQuotaService.checkVmFits(grant.getId(), spec);
 
     VmEntity vm = new VmEntity();

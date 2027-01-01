@@ -106,15 +106,17 @@ func (r *tenantResource) ImportState(ctx context.Context, req resource.ImportSta
 type grantResource struct{ base }
 
 type grantModel struct {
-	ID           types.String `tfsdk:"id"`
-	TenantID     types.String `tfsdk:"tenant_id"`
-	DatacenterID types.String `tfsdk:"datacenter_id"`
-	MaxCPUs      types.Int64  `tfsdk:"max_cpus"`
-	MaxMemoryGb  types.Int64  `tfsdk:"max_memory_gb"`
-	MaxStorageGb types.Int64  `tfsdk:"max_storage_gb"`
-	MaxVMs       types.Int64  `tfsdk:"max_vms"`
-	StorageClass types.Map    `tfsdk:"storage_class_limits_gb"`
-	Devices      types.Map    `tfsdk:"max_devices"`
+	ID            types.String `tfsdk:"id"`
+	TenantID      types.String `tfsdk:"tenant_id"`
+	DatacenterID  types.String `tfsdk:"datacenter_id"`
+	MaxCPUs       types.Int64  `tfsdk:"max_cpus"`
+	MaxMemoryGb   types.Int64  `tfsdk:"max_memory_gb"`
+	MaxStorageGb  types.Int64  `tfsdk:"max_storage_gb"`
+	MaxVMs        types.Int64  `tfsdk:"max_vms"`
+	CPUPercent    types.Int64  `tfsdk:"guaranteed_cpu_percent"`
+	MemoryPercent types.Int64  `tfsdk:"guaranteed_memory_percent"`
+	StorageClass  types.Map    `tfsdk:"storage_class_limits_gb"`
+	Devices       types.Map    `tfsdk:"max_devices"`
 }
 
 func newGrantResource() resource.Resource { return &grantResource{} }
@@ -137,6 +139,10 @@ func (r *grantResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 			"max_memory_gb":  limit("Most memory in GB."),
 			"max_storage_gb": limit("Most storage in GB."),
 			"max_vms":        limit("Most VMs."),
+			"guaranteed_cpu_percent": schema.Int64Attribute{Optional: true,
+				Description: "Part of max_cpus that is always there for the tenant, 0 to 100 (Enterprise)."},
+			"guaranteed_memory_percent": schema.Int64Attribute{Optional: true,
+				Description: "Part of max_memory_gb that is always there for the tenant, 0 to 100 (Enterprise). The datacenter needs a memory ratio."},
 			"storage_class_limits_gb": schema.MapAttribute{Optional: true, ElementType: types.Int64Type,
 				Description: "Most storage in GB for each storage class."},
 			"max_devices": schema.MapAttribute{Optional: true, ElementType: types.Int64Type,
@@ -175,6 +181,23 @@ func limitMap(ctx context.Context, prior types.Map, limits map[string]int64) (ty
 	return v, nil
 }
 
+// percent treats 0 and unset as the same.
+func percent(prior types.Int64, value int64) types.Int64 {
+	if value == 0 && prior.ValueInt64() == 0 {
+		return prior
+	}
+	if value == 0 {
+		return types.Int64Null()
+	}
+	return types.Int64Value(value)
+}
+
+func (m *grantModel) guarantee(ctx context.Context, c *muxon.Client) error {
+	_, err := c.SetGrantGuarantee(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(),
+		m.CPUPercent.ValueInt64(), m.MemoryPercent.ValueInt64())
+	return err
+}
+
 func (m *grantModel) set(ctx context.Context, g *muxon.Grant) error {
 	l := g.Limits
 	if l == nil {
@@ -184,6 +207,11 @@ func (m *grantModel) set(ctx context.Context, g *muxon.Grant) error {
 	m.TenantID, m.DatacenterID = types.StringValue(g.Tenant.ID), types.StringValue(g.Datacenter.ID)
 	m.MaxCPUs, m.MaxMemoryGb = types.Int64PointerValue(l.MaxCpus), types.Int64PointerValue(l.MaxMemoryGb)
 	m.MaxStorageGb, m.MaxVMs = types.Int64PointerValue(l.MaxStorageGb), types.Int64PointerValue(l.MaxVms)
+	guarantee := g.Guarantee
+	if guarantee == nil {
+		guarantee = &muxon.GrantGuarantee{}
+	}
+	m.CPUPercent, m.MemoryPercent = percent(m.CPUPercent, guarantee.CPUPercent), percent(m.MemoryPercent, guarantee.MemoryPercent)
 	var err error
 	if m.StorageClass, err = limitMap(ctx, m.StorageClass, l.StorageClassLimitsGb); err != nil {
 		return err
@@ -199,6 +227,7 @@ func (r *grantResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	limits, err := m.limits(ctx)
+	planned := m
 	if err == nil {
 		var g *muxon.Grant
 		if g, err = r.client.CreateGrant(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(), limits); err == nil {
@@ -209,6 +238,15 @@ func (r *grantResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError("Cannot grant the datacenter", err.Error())
 		return
 	}
+	if planned.CPUPercent.ValueInt64() > 0 || planned.MemoryPercent.ValueInt64() > 0 {
+		if err := planned.guarantee(ctx, r.client); err != nil {
+			// The grant exists, so keep it in the state.
+			resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
+			resp.Diagnostics.AddError("Cannot guarantee a part of the datacenter", err.Error())
+			return
+		}
+	}
+	m.CPUPercent, m.MemoryPercent = planned.CPUPercent, planned.MemoryPercent
 	resp.Diagnostics.Append(resp.State.Set(ctx, &m)...)
 }
 
@@ -230,15 +268,30 @@ func (r *grantResource) Read(ctx context.Context, req resource.ReadRequest, resp
 }
 
 func (r *grantResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var m grantModel
+	var m, old grantModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &m)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &old)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	cpu, memory := m.CPUPercent.ValueInt64(), m.MemoryPercent.ValueInt64()
+	oldCPU, oldMemory := old.CPUPercent.ValueInt64(), old.MemoryPercent.ValueInt64()
+	changed := cpu != oldCPU || memory != oldMemory
+	// A limit can only go once nothing of it is guaranteed, and has to be there before.
+	smaller := cpu <= oldCPU && memory <= oldMemory
 	limits, err := m.limits(ctx)
+	if err == nil && changed && smaller {
+		err = m.guarantee(ctx, r.client)
+	}
+	if err == nil {
+		_, err = r.client.UpdateGrantLimits(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(), limits)
+	}
+	if err == nil && changed && !smaller {
+		err = m.guarantee(ctx, r.client)
+	}
 	if err == nil {
 		var g *muxon.Grant
-		if g, err = r.client.UpdateGrantLimits(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString(), limits); err == nil {
+		if g, err = r.client.GetGrant(ctx, m.TenantID.ValueString(), m.DatacenterID.ValueString()); err == nil {
 			err = m.set(ctx, g)
 		}
 	}

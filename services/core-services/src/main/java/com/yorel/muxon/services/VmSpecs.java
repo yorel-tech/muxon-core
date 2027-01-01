@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.db.placement.Guarantee;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -74,6 +75,7 @@ public final class VmSpecs {
     if (memoryMb != null) {
       spec.withObjectProperty("compute").put("memorySizeMb", memoryMb.intValue());
     }
+    lowerGuarantee(spec);
     diskSizesMb.forEach(
         (slot, size) -> {
           ObjectNode disk = disk(spec, slot);
@@ -81,6 +83,21 @@ public final class VmSpecs {
             disk.put("sizeMb", size.longValue());
           }
         });
+  }
+
+  /** A VM cannot have more guaranteed than its size. */
+  private static void lowerGuarantee(ObjectNode spec) {
+    if (!(spec.path("compute") instanceof ObjectNode compute)) {
+      return;
+    }
+    if (compute.hasNonNull(Guarantee.CPUS)
+        && compute.path(Guarantee.CPUS).asDouble() > compute.path("cpus").asInt(0)) {
+      compute.put(Guarantee.CPUS, compute.path("cpus").asInt(0));
+    }
+    if (compute.hasNonNull(Guarantee.MEMORY_MB)
+        && compute.path(Guarantee.MEMORY_MB).asLong() > compute.path("memorySizeMb").asLong(0)) {
+      compute.put(Guarantee.MEMORY_MB, compute.path("memorySizeMb").asLong(0));
+    }
   }
 
   /**
@@ -93,6 +110,13 @@ public final class VmSpecs {
       long size = current.path("compute").path(field).asLong(0);
       if (size > result.path("compute").path(field).asLong(0)) {
         result.withObjectProperty("compute").put(field, size);
+      }
+    }
+    for (String field : new String[] {Guarantee.CPUS, Guarantee.MEMORY_MB}) {
+      JsonNode guaranteed = current.path("compute").path(field);
+      if (guaranteed.isNumber()
+          && guaranteed.asDouble() > result.path("compute").path(field).asDouble(0)) {
+        result.withObjectProperty("compute").set(field, guaranteed);
       }
     }
     ArrayNode currentDisks = disks(current);

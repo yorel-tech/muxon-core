@@ -25,6 +25,9 @@ final class LibvirtDomainEdits {
   private static final Pattern CURRENT_MEMORY =
       Pattern.compile("<currentMemory(\\s[^>]*)?>\\d+</currentMemory>");
   private static final Pattern VCPU = Pattern.compile("<vcpu(\\s[^>]*)?>\\d+</vcpu>");
+  private static final Pattern CPU_TUNE = Pattern.compile("<cputune>");
+  private static final Pattern SHARES = Pattern.compile("<shares>\\d+</shares>\\s*");
+  private static final Pattern EMPTY_CPU_TUNE = Pattern.compile("<cputune>\\s*</cputune>\\s*");
   private static final Pattern DISK =
       Pattern.compile("<disk\\s[^>]*device=['\"]disk['\"].*?</disk>", Pattern.DOTALL);
   private static final Pattern SOURCE_FILE = Pattern.compile("<source\\s[^>]*file=['\"]([^'\"]+)");
@@ -47,6 +50,28 @@ final class LibvirtDomainEdits {
       xml = replace(xml, VCPU, "<vcpu placement='static'>" + cpus + "</vcpu>", "vcpu");
     }
     return xml;
+  }
+
+  /** The XML with this share of the CPU time. Null takes the domain's own share away. */
+  static String withCpuWeight(String domainXml, Integer weight) {
+    String xml = EMPTY_CPU_TUNE.matcher(SHARES.matcher(domainXml).replaceAll("")).replaceAll("");
+    if (weight == null) {
+      return xml;
+    }
+    String shares = "<shares>" + weight + "</shares>";
+    Matcher tune = CPU_TUNE.matcher(xml);
+    if (tune.find()) {
+      return xml.substring(0, tune.end()) + shares + xml.substring(tune.end());
+    }
+    Matcher vcpu = VCPU.matcher(xml);
+    if (!vcpu.find()) {
+      throw new IllegalStateException("The domain has no vcpu element");
+    }
+    return xml.substring(0, vcpu.end())
+        + "<cputune>"
+        + shares
+        + "</cputune>"
+        + xml.substring(vcpu.end());
   }
 
   private static String replace(String xml, Pattern pattern, String with, String element) {

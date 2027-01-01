@@ -33,6 +33,7 @@ import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.CapacityRules;
 import com.yorel.muxon.db.placement.ClusterState;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
@@ -322,5 +323,50 @@ class VmPlacementTest {
                 .strength(VmPlacementGroup.StrengthEnum.PREFERRED)
                 .state(VmPlacementGroup.StateEnum.NOT_MET)),
         placement.groupsOf(List.of(first, other)));
+  }
+
+  // Guarantees and sizes
+
+  @Test
+  void aGuaranteeNeedsTheEnterpriseEditionAndFitsTheVm() {
+    spec.getCompute().cpus(2).memorySizeMb(1024).setGuaranteedCpus(2.0);
+    assertUnprocessable("Enterprise", () -> prepare(core, null));
+
+    VmPlacement enterprise = VmPlacementsForTests.withGuarantees(store);
+    prepare(enterprise, null);
+    spec.getCompute().setGuaranteedCpus(2.5);
+    assertThrows(IllegalArgumentException.class, () -> prepare(enterprise, null));
+    spec.getCompute().guaranteedCpus(null).setGuaranteedMemoryMb(1025L);
+    assertThrows(IllegalArgumentException.class, () -> prepare(enterprise, null));
+  }
+
+  private static String size(int cpus, int memoryMb) {
+    return "{\"compute\":{\"cpus\":" + cpus + ",\"memorySizeMb\":" + memoryMb + "}}";
+  }
+
+  @Test
+  void aVmGrowsOnlyAsFarAsItsServerHasRoom() {
+    NodeState node = node(null);
+    cluster(List.of(node), List.of(), null);
+    when(store.load(any(), any(), any()))
+        .thenReturn(
+            new ClusterState(
+                List.of(node),
+                List.of(),
+                List.of(),
+                Set.of(),
+                false,
+                new CapacityRules(1.0, null, 0, 0L, List.of())));
+    when(store.share(grantId)).thenReturn(Optional.empty());
+    vm.setTenantDatacenterGrantId(grantId);
+
+    vm.setId(UUID.randomUUID());
+    // A VM on no known server is not checked.
+    core.checkSize(vm, size(1, 1024), size(1, 999_999));
+    vm.setNodeId(node.id());
+    core.checkSize(vm, size(1, 1024), size(1, 65536));
+    assertThrows(
+        NoNodeFitsException.class, () -> core.checkSize(vm, size(1, 1024), size(1, 65537)));
+    verify(store, org.mockito.Mockito.times(2)).lockCapacityOfGrant(grantId);
   }
 }

@@ -1548,6 +1548,8 @@ public class VmsService {
     if (requestSpec != null && requestSpec.getCompute() != null) {
       compute.setNestedVirtualization(requestSpec.getCompute().getNestedVirtualization());
       compute.setCpuType(requestSpec.getCompute().getCpuType());
+      compute.setGuaranteedCpus(requestSpec.getCompute().getGuaranteedCpus());
+      compute.setGuaranteedMemoryMb(requestSpec.getCompute().getGuaranteedMemoryMb());
     }
     out.setCompute(compute);
 

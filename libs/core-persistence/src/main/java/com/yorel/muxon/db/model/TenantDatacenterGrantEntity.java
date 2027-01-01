@@ -55,6 +55,15 @@ public class TenantDatacenterGrantEntity {
   @Column(columnDefinition = "jsonb")
   private Map<String, Object> limits;
 
+  /**
+   * Percent of the CPU limit that is always there for the tenant. Set by the Enterprise edition.
+   */
+  @Column(name = "guaranteed_cpu_percent", insertable = false, updatable = false)
+  private int guaranteedCpuPercent;
+
+  @Column(name = "guaranteed_memory_percent", insertable = false, updatable = false)
+  private int guaranteedMemoryPercent;
+
   @JdbcTypeCode(SqlTypes.ARRAY)
   @Column(name = "enabled_features", columnDefinition = "text[]")
   private List<String> enabledFeatures; // TEXT[]
@@ -143,5 +152,21 @@ public class TenantDatacenterGrantEntity {
 
   public void setUpdatedAt(Instant updatedAt) {
     this.updatedAt = updatedAt;
+  }
+
+  public int getGuaranteedCpuPercent() {
+    return guaranteedCpuPercent;
+  }
+
+  public void setGuaranteedCpuPercent(int guaranteedCpuPercent) {
+    this.guaranteedCpuPercent = guaranteedCpuPercent;
+  }
+
+  public int getGuaranteedMemoryPercent() {
+    return guaranteedMemoryPercent;
+  }
+
+  public void setGuaranteedMemoryPercent(int guaranteedMemoryPercent) {
+    this.guaranteedMemoryPercent = guaranteedMemoryPercent;
   }
 }

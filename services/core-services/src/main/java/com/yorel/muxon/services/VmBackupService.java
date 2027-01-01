@@ -300,6 +300,7 @@ public class VmBackupService {
           ObjectNode next = replaced(current, source.contents());
           quotaService.checkChangeFits(
               vm.getTenantDatacenterGrantId(), dayTwo.read(current), dayTwo.read(next));
+          placement.checkSize(vm, current.toString(), next.toString());
           dayTwo.reserve(vm, VmSpecs.largest(current, next));
           grpc.setSpecJson(objectMapper.writeValueAsString(next));
           record.accept(vm);

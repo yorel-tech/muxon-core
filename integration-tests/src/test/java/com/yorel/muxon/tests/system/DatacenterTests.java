@@ -129,7 +129,7 @@ public class DatacenterTests extends BaseIntegrationTest {
     assertStatusCode(createResponse, 201);
     String datacenterId = createResponse.jsonPath().getString("id");
 
-    // Update the datacenter settings (overcommit is enterprise-only, not in core)
+    // Update the datacenter settings (ratios are enterprise-only)
     DatacenterSettings newSettings = new DatacenterSettings();
     newSettings.setProviderType(ProviderType.LIBVIRT);
     newSettings.setVmClasses(Arrays.asList("small", "medium", "large"));
@@ -337,7 +337,7 @@ public class DatacenterTests extends BaseIntegrationTest {
     assertStatusCode(createResponse, 201);
     String datacenterId = createResponse.jsonPath().getString("id");
 
-    // Update settings to enable libvirt-specific features (overcommit is enterprise-only)
+    // Update settings to enable libvirt-specific features (ratios are enterprise-only)
     DatacenterSettings settings = new DatacenterSettings();
     settings.setProviderType(ProviderType.LIBVIRT);
     settings.setVmClasses(Arrays.asList("small", "medium", "large"));

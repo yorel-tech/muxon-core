@@ -31,6 +31,7 @@ class ScheduledWorkTest {
   private static final Set<String> SAFE_IN_ALL_COPIES =
       Set.of(
           "ProviderUsageRefresher.refreshAll", // claims each provider
+          "VmTuner.start", // claims the run
           "VmTaskExecutor.resumeCustomizationMonitors", // claims each VM
           "TaskEventProcessor.processTaskEvents", // the queue hands each event to one copy
           "UnifiedTaskPoller.pollAllQueues", // the queue hands each command to one copy

@@ -50,6 +50,7 @@ import com.yorel.muxon.providers.VmResizeResult;
 import com.yorel.muxon.providers.VmSnapshotRequest;
 import com.yorel.muxon.providers.VmTemplateExportRequest;
 import com.yorel.muxon.providers.VmTemplateExportResult;
+import com.yorel.muxon.providers.VmTuning;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -76,6 +77,8 @@ import org.libvirt.Domain;
 import org.libvirt.DomainInfo;
 import org.libvirt.DomainInterface;
 import org.libvirt.LibvirtException;
+import org.libvirt.SchedParameter;
+import org.libvirt.SchedUlongParameter;
 import org.libvirt.StoragePool;
 import org.libvirt.StorageVol;
 import org.slf4j.Logger;
@@ -1011,6 +1014,9 @@ public class LibvirtVmProvider implements VmProvider {
   }
 
   /** VIR_DOMAIN_XML_INACTIVE */
+  /** The weight of a VM that has none, with version 2 of the kernel's control groups. */
+  private static final int DEFAULT_CPU_WEIGHT = 100;
+
   private static final int XML_INACTIVE = 2;
 
   @Override
@@ -1051,6 +1057,32 @@ public class LibvirtVmProvider implements VmProvider {
             logger.error("Failed to resize VM {}: {}", request.vmId(), e.getMessage(), e);
             return new VmResizeResult(
                 cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
+          }
+        });
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> tuneVm(
+      UUID vmId, String externalVmId, VmTuning tuning) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            Connect connection = connectionFor(vmId);
+            Domain domain = connection.domainLookupByUUIDString(vmId.toString());
+            connection.domainDefineXML(
+                LibvirtDomainEdits.withCpuWeight(
+                    domain.getXMLDesc(XML_INACTIVE), tuning.cpuWeight()));
+            if (domain.isActive() == 1) {
+              // The definition counts from the next start only.
+              SchedUlongParameter weight =
+                  new SchedUlongParameter(
+                      tuning.cpuWeight() == null ? DEFAULT_CPU_WEIGHT : tuning.cpuWeight());
+              weight.field = "cpu_shares";
+              domain.setSchedulerParameters(new SchedParameter[] {weight});
+            }
+            return VmOperationResult.success(null);
+          } catch (LibvirtException | RuntimeException e) {
+            return VmOperationResult.failure(e.getMessage());
           }
         });
   }

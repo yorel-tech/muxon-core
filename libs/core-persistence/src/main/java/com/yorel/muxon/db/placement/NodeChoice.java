@@ -51,9 +51,11 @@ public final class NodeChoice {
 
   private final ClusterState cluster;
   private final Map<UUID, Load> loads = new HashMap<>();
+  private final Capacity capacity;
 
   private NodeChoice(ClusterState cluster) {
     this.cluster = cluster;
+    this.capacity = new Capacity(cluster);
     for (NodeState node : cluster.nodes()) {
       Load load = new Load();
       load.memoryMb = node.otherMemoryMb();
@@ -97,6 +99,27 @@ public final class NodeChoice {
     }
   }
 
+  /**
+   * Checks that a VM can have another size on the node where it is.
+   *
+   * @param cluster without the VM
+   * @throws NoNodeFitsException if the datacenter may not give it that much
+   */
+  public static void checkGrowth(
+      ClusterState cluster, UUID nodeId, PlacementRequest before, PlacementRequest after) {
+    cluster.nodes().stream()
+        .filter(node -> node.id().equals(nodeId))
+        .findFirst()
+        .ifPresent(
+            node -> {
+              List<Broken> broken = new Capacity(cluster).broken(node, before, after);
+              if (!broken.isEmpty()) {
+                throw new NoNodeFitsException(
+                    new Refusal(after.name(), Map.of(node.name(), broken)));
+              }
+            });
+  }
+
   private List<NodeState> candidates() {
     List<NodeState> ready = cluster.nodes().stream().filter(NodeState::ready).toList();
     // With none ready, the hypervisor may still know better.
@@ -119,7 +142,9 @@ public final class NodeChoice {
         vm.memoryMb(),
         vm.cpus(),
         vm.group() == null ? null : vm.group().id(),
-        pickDevices(node, vm));
+        pickDevices(node, vm),
+        vm.grantId(),
+        vm.guarantee());
   }
 
   private Refusal refusal(PlacementRequest vm) {
@@ -166,6 +191,9 @@ public final class NodeChoice {
     if (!vm.devices().isEmpty() && !hasRoom(node, vm)) {
       broken.add(new Broken(Rule.MEMORY, null));
     }
+    capacity.broken(node, null, vm).stream()
+        .filter(found -> !broken.contains(found))
+        .forEach(broken::add);
     return broken;
   }
 

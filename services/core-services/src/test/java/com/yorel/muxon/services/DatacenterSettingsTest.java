@@ -33,10 +33,13 @@ import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
+import com.yorel.muxon.services.capacity.DatacenterCapacityService;
 import com.yorel.muxon.services.storage.DefaultStorageClassService;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -48,6 +51,7 @@ class DatacenterSettingsTest {
 
   private final DatacenterRepository datacenters = mock(DatacenterRepository.class);
   private final DefaultStorageClassService defaults = mock(DefaultStorageClassService.class);
+  private final DatacenterCapacityService capacity = mock(DatacenterCapacityService.class);
   private final DatacentersService service = new DatacentersService();
   private final DatacenterEntity datacenter = new DatacenterEntity();
   private final UUID id = UUID.randomUUID();
@@ -56,6 +60,8 @@ class DatacenterSettingsTest {
   void setUp() {
     ReflectionTestUtils.setField(service, "datacenterRepository", datacenters);
     ReflectionTestUtils.setField(service, "defaultStorageClasses", defaults);
+    ReflectionTestUtils.setField(service, "capacity", capacity);
+    when(capacity.change(eq(id), any())).thenAnswer(call -> call.<Supplier<?>>getArgument(1).get());
     ProviderEntity provider = new ProviderEntity();
     provider.setType(ProviderType.PROXMOX);
     NodeClusterEntity cluster = new NodeClusterEntity();
@@ -79,6 +85,29 @@ class DatacenterSettingsTest {
         .check(
             argThat(settings -> settings.getStorageClasses().size() == 2),
             eq(ProviderType.PROXMOX));
+  }
+
+  @Test
+  void theSwitchForOvercommitKeepsTheDefault() {
+    DatacenterSettings off =
+        service.updateDatacenterSettings(
+            id, new DatacenterSettings().memoryOvercommitAllowed(false));
+
+    assertEquals("standard", off.getDefaultStorageClass());
+    assertEquals(false, off.getMemoryOvercommitAllowed());
+    assertEquals(BigDecimal.ONE, datacenter.getMemoryRatio());
+    assertEquals("standard", datacenter.getSettings().getDefaultStorageClass());
+  }
+
+  @Test
+  void theDefaultKeepsTheSwitchForOvercommit() {
+    datacenter.setMemoryRatio(BigDecimal.ONE);
+
+    DatacenterSettings changed =
+        service.updateDatacenterSettings(id, new DatacenterSettings().defaultStorageClass("fast"));
+
+    assertEquals("fast", changed.getDefaultStorageClass());
+    assertEquals(false, changed.getMemoryOvercommitAllowed());
   }
 
   @Test
