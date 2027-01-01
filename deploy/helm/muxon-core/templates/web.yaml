@@ -1,0 +1,69 @@
+{{- $service := dict "root" . "name" "web" "replicas" .Values.web.replicas -}}
+{{- $url := include "muxon-core.publicUrl" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  replicas: {{ .Values.web.replicas }}
+  {{- include "muxon-core.strategy" . | nindent 2 }}
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      {{- include "muxon-core.podDefaults" . | nindent 6 }}
+      {{- include "muxon-core.placement" $service | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "muxon-core.image" (dict "root" . "name" .Values.web.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: NEXT_PUBLIC_API_BASE
+              value: http://core-services:8080
+            - name: NEXT_PUBLIC_OIDC_AUTHORITY
+              value: {{ include "muxon-core.issuerUri" . }}
+            - name: NEXT_PUBLIC_OIDC_CLIENT_ID
+              value: {{ .Values.web.clientId }}
+            - name: NEXT_PUBLIC_OIDC_REDIRECT_URI
+              value: {{ $url }}/auth/callback
+            - name: NEXT_PUBLIC_OIDC_POST_LOGOUT_REDIRECT_URI
+              value: {{ $url }}/
+            {{- with .Values.web.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 4000 }
+          readinessProbe:
+            httpGet: { path: /api/oidc-config, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /api/oidc-config, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          lifecycle:
+            preStop: { sleep: { seconds: 8 } }
+          resources:
+            {{- toYaml .Values.web.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app: web
+  ports:
+    - { name: http, port: 4000, targetPort: http }
+{{- include "muxon-core.disruptionBudget" $service }}

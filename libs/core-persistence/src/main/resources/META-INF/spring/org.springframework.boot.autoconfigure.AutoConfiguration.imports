@@ -1,3 +1,4 @@
 com.yorel.muxon.db.queue.QueueDbConfiguration
 com.yorel.muxon.db.claims.WorkClaimsConfiguration
 com.yorel.muxon.db.cache.CacheChangesConfiguration
+com.yorel.muxon.db.instances.InstanceReportConfiguration

@@ -328,6 +328,8 @@ paths:
     $ref: './system_settings.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1settings~1appearance'
 
   # Monitoring
+  /api/v1/system/instances:
+    $ref: './monitoring.yaml#/paths/~1api~1v1~1system~1instances'
   /api/v1/alerts:
     $ref: './monitoring.yaml#/paths/~1api~1v1~1alerts'
   /api/v1/alerts/{alertId}/acknowledge:

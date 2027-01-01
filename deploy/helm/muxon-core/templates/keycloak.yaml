@@ -1,12 +1,57 @@
 {{- if .Values.keycloak.enabled }}
+{{- $service := dict "root" . "name" "keycloak" "replicas" .Values.keycloak.replicas -}}
+{{- $admin := .Values.bootstrap.initialConfig.systemAdminUserName -}}
+{{- $tenantAdmin := include "muxon-core.tenantAdmin" . -}}
+{{- $url := .Values.keycloak.database.url -}}
+{{- if not $url }}
+{{- if not .Values.postgres.enabled }}
+{{- fail "keycloak.database.url is required when postgres.enabled is false" }}
+{{- end }}
+{{- $url = "jdbc:postgresql://postgres:5432/keycloak" }}
+{{- end }}
+{{- /* The realm of the Compose install, with the administrators of this one. */ -}}
+{{- $realm := .Files.Get "files/realm-muxon-dev.json" | fromJson -}}
+{{- $users := list -}}
+{{- range $realm.users }}
+{{- if eq .username "admin@muxon.dev" }}
+{{- $users = append $users (merge (dict "username" $admin "email" $admin) .) }}
+{{- else if eq .username "tenantadmin@muxon.dev" }}
+{{- if ne $tenantAdmin $admin }}
+{{- $users = append $users (merge (dict "username" $tenantAdmin "email" $tenantAdmin) .) }}
+{{- end }}
+{{- else }}
+{{- $users = append $users . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $realm "users" $users -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: muxon-keycloak-realm
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+data:
+  muxon-dev.json: {{ $realm | toJson | quote }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: muxon-keycloak-cache
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+data:
+  muxon-cache.xml: |
+    {{- .Files.Get "files/keycloak-cache.xml" | nindent 4 }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: keycloak
   labels:
-    app: keycloak
+    {{- include "muxon-core.labels" $service | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.keycloak.replicas }}
+  {{- include "muxon-core.strategy" . | nindent 2 }}
   selector:
     matchLabels:
       app: keycloak
@@ -15,56 +60,110 @@ spec:
       labels:
         app: keycloak
     spec:
+      {{- include "muxon-core.podDefaults" . | nindent 6 }}
+      {{- include "muxon-core.placement" $service | nindent 6 }}
       containers:
         - name: keycloak
-          image: {{ .Values.keycloak.image | quote }}
+          image: {{ .Values.keycloak.image }}
           command: ["/bin/bash", "-c"]
+          # Keycloak does not read passwords from files itself.
           args:
             - |
               set -e
-              KEYCLOAK_ADMIN_PASSWORD="$(cat /run/secrets/{{ .Values.keycloak.adminSecretKey }})"
-              MUXON_API_CLIENT_SECRET="$(cat /run/secrets/{{ .Values.bootstrap.secretKeys.oidcSecret }})"
-              MUXON_ADMIN_PASSWORD="$(cat /run/secrets/{{ .Values.keycloak.loginSecretKey }})"
-              export KEYCLOAK_ADMIN_PASSWORD MUXON_API_CLIENT_SECRET MUXON_ADMIN_PASSWORD
-              exec /opt/keycloak/bin/kc.sh start-dev --http-port={{ .Values.keycloak.port }} --import-realm
+              read_secret() { cat "/run/secrets/$1"; }
+              KC_BOOTSTRAP_ADMIN_PASSWORD="$(read_secret {{ .Values.keycloak.secretKeys.adminPassword }})"
+              KC_DB_PASSWORD="$(read_secret {{ .Values.bootstrap.secretKeys.dbPassword }})"
+              MUXON_API_CLIENT_SECRET="$(read_secret {{ .Values.bootstrap.secretKeys.oidcSecret }})"
+              MUXON_ADMIN_PASSWORD="$(read_secret {{ .Values.keycloak.secretKeys.loginPassword }})"
+              {{- if ne $tenantAdmin $admin }}
+              MUXON_TENANT_ADMIN_PASSWORD="$(read_secret {{ .Values.keycloak.secretKeys.tenantLoginPassword }})"
+              export MUXON_TENANT_ADMIN_PASSWORD
+              {{- end }}
+              export KC_BOOTSTRAP_ADMIN_PASSWORD KC_DB_PASSWORD MUXON_API_CLIENT_SECRET MUXON_ADMIN_PASSWORD
+              exec /opt/keycloak/bin/kc.sh start --import-realm
           env:
-            - name: KEYCLOAK_ADMIN
-              value: {{ .Values.keycloak.adminUsername | quote }}
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: {{ .Values.keycloak.adminUsername | quote }} }
+            - { name: KC_DB, value: postgres }
+            - { name: KC_DB_URL, value: {{ $url | quote }} }
+            - { name: KC_DB_USERNAME, value: {{ .Values.keycloak.database.username | quote }} }
+            - { name: KC_HEALTH_ENABLED, value: "true" }
+            # The copies find each other through the cluster's DNS, and give up a silent copy after some
+            # seconds (files/keycloak-cache.xml). With the default, which keeps
+            # the list in the database, sign-in hangs for minutes when a server that holds both a
+            # copy and the primary database stops: the lost copy is only removed from the list once
+            # the database answers.
+            - { name: KC_CACHE_CONFIG_FILE, value: muxon-cache.xml }
+            - name: JAVA_OPTS_APPEND
+              value: -Djgroups.dns.query=keycloak-cluster.{{ .Release.Namespace }}.svc
+            # TLS ends at the gateway. Browsers use KC_HOSTNAME; Muxon's services call
+            # http://keycloak:8085 and still get tokens that carry the public issuer.
+            - { name: KC_HTTP_ENABLED, value: "true" }
+            - { name: KC_HTTP_PORT, value: "8085" }
+            - { name: KC_PROXY_HEADERS, value: xforwarded }
+            - { name: KC_HOSTNAME, value: {{ include "muxon-core.publicUrl" . | quote }} }
+            - { name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC, value: "true" }
+            - { name: MUXON_PUBLIC_URL, value: {{ include "muxon-core.publicUrl" . | quote }} }
           ports:
-            - containerPort: {{ .Values.keycloak.port }}
-              name: http
-          volumeMounts:
-            - name: keycloak-secrets
-              mountPath: /run/secrets
-              readOnly: true
-            - name: realm-import
-              mountPath: /opt/keycloak/data/import
-              readOnly: true
+            - { name: http, containerPort: 8085 }
+            - { name: management, containerPort: 9000 }
+            - { name: cluster, containerPort: 7800 }
+            - { name: cluster-check, containerPort: 57800 }
+          startupProbe:
+            httpGet: { path: /health/started, port: management }
+            periodSeconds: 5
+            failureThreshold: 120
           readinessProbe:
-            tcpSocket:
-              port: {{ .Values.keycloak.port }}
-            initialDelaySeconds: 60
+            httpGet: { path: /health/ready, port: management }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: management }
             periodSeconds: 10
-            failureThreshold: 12
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.keycloak.resources | nindent 12 }}
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: realm, mountPath: /opt/keycloak/data/import, readOnly: true }
+            - { name: cache, mountPath: /opt/keycloak/conf/muxon-cache.xml, subPath: muxon-cache.xml, readOnly: true }
       volumes:
-        - name: keycloak-secrets
+        - name: secrets
           secret:
-            secretName: {{ .Values.keycloak.adminExistingSecret }}
-        - name: realm-import
+            secretName: {{ .Values.bootstrap.existingSecret }}
+        - name: realm
           configMap:
-            name: {{ include "muxon-core.fullname" . }}-keycloak-realm
+            name: muxon-keycloak-realm
+        - name: cache
+          configMap:
+            name: muxon-keycloak-cache
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: keycloak
   labels:
-    app: keycloak
+    {{- include "muxon-core.labels" $service | nindent 4 }}
 spec:
+  clusterIP: None
   selector:
     app: keycloak
   ports:
-    - port: {{ .Values.keycloak.port }}
-      targetPort: {{ .Values.keycloak.port }}
-      name: http
+    - { name: http, port: 8085, targetPort: http }
+---
+# How the copies find each other, also while they are still starting
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-cluster
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: keycloak
+  ports:
+    - { name: cluster, port: 7800, targetPort: cluster }
+{{- include "muxon-core.disruptionBudget" $service }}
 {{- end }}

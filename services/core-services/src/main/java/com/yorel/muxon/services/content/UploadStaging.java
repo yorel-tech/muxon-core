@@ -63,7 +63,7 @@ class UploadStaging {
       Files.createDirectories(folder);
       Files.createFile(file(uploadId));
     } catch (IOException e) {
-      throw new IllegalStateException("Cannot store uploads in " + folder + ": " + e, e);
+      throw new ImageStorageUnavailableException(e);
     }
   }
 
@@ -71,15 +71,26 @@ class UploadStaging {
    * Writes one part and returns once it is on the disk.
    *
    * @throws IllegalArgumentException when the body ends too early
+   * @throws UncheckedIOException when the body cannot be read
+   * @throws ImageStorageUnavailableException when the folder does not work
    */
-  void write(UUID uploadId, long start, long length, InputStream body) throws IOException {
+  void write(UUID uploadId, long start, long length, InputStream body) {
     Path path = file(uploadId);
-    if (!Files.exists(path)) {
+    try {
+      Files.size(path);
+      writeTo(path, start, length, body);
+    } catch (NoSuchFileException e) {
       throw new IllegalStateException(
           "The earlier parts of this upload are missing. When Core runs in several copies,"
               + " all of them must share "
               + folder);
+    } catch (IOException e) {
+      throw new ImageStorageUnavailableException(e);
     }
+  }
+
+  private static void writeTo(Path path, long start, long length, InputStream body)
+      throws IOException {
     try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "rw")) {
       if (file.length() < start) {
         throw new IllegalStateException("The earlier parts of this upload are missing");
@@ -88,7 +99,12 @@ class UploadStaging {
       byte[] buffer = new byte[64 * 1024];
       long left = length;
       while (left > 0) {
-        int read = body.read(buffer, 0, (int) Math.min(buffer.length, left));
+        int read;
+        try {
+          read = body.read(buffer, 0, (int) Math.min(buffer.length, left));
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
         if (read < 0) {
           throw new IllegalArgumentException("Unexpected end of chunk body");
         }

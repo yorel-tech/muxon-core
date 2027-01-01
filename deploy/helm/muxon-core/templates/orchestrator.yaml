@@ -1,0 +1,84 @@
+{{- $service := dict "root" . "name" "orchestrator" "replicas" .Values.orchestrator.replicas -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orchestrator
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  replicas: {{ .Values.orchestrator.replicas }}
+  {{- include "muxon-core.strategy" . | nindent 2 }}
+  selector:
+    matchLabels:
+      app: orchestrator
+  template:
+    metadata:
+      labels:
+        app: orchestrator
+      annotations:
+        {{- include "muxon-core.settingsChecksum" . | nindent 8 }}
+    spec:
+      {{- include "muxon-core.podDefaults" . | nindent 6 }}
+      {{- include "muxon-core.placement" $service | nindent 6 }}
+      # Lets running jobs end, for as long as muxon.worker.shutdown-grace-seconds.
+      terminationGracePeriodSeconds: 75
+      initContainers:
+        {{- include "muxon-core.settingsContainer" . | nindent 8 }}
+      containers:
+        - name: orchestrator
+          image: {{ include "muxon-core.image" (dict "root" . "name" .Values.orchestrator.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --spring.config.additional-location=file:/etc/muxon/orchestrator-application.yaml
+            # Seed disks can hold passwords. They stay in the memory of this server until Proxmox has
+            # them, and VMs can be created while the volume for images is away.
+            - --muxon.customization.seed-storage-path=/run/muxon/seeds
+          env:
+            {{- include "muxon-core.javaEnv" . | nindent 12 }}
+            {{- with .Values.orchestrator.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: grpc, containerPort: 9090 }
+          startupProbe:
+            tcpSocket: { port: grpc }
+            periodSeconds: 5
+            failureThreshold: 60
+          # The health service of gRPC includes the database.
+          readinessProbe:
+            grpc: { port: 9090 }
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket: { port: grpc }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.orchestrator.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "muxon-core.settingsMounts" . | nindent 12 }}
+            - { name: data, mountPath: /var/lib/muxon }
+            - { name: seeds, mountPath: /run/muxon/seeds }
+      volumes:
+        {{- include "muxon-core.settingsVolumes" . | nindent 8 }}
+        - name: seeds
+          emptyDir: { medium: Memory, sizeLimit: 128Mi }
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.storage.existingClaim | default "muxon-data" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orchestrator
+  labels:
+    {{- include "muxon-core.labels" $service | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    app: orchestrator
+  ports:
+    - { name: grpc, port: 9090, targetPort: grpc }
+{{- include "muxon-core.disruptionBudget" $service }}

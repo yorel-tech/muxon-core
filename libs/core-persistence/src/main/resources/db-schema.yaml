@@ -218,6 +218,22 @@ tables:
       claim_id: { type: uuid, nullable: false }
       claimed_until: { type: timestamptz, nullable: false }
 
+  service_instances:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      service: { type: text, nullable: false }
+      name: { type: text, nullable: false }
+      server: { type: text, nullable: false }
+      version: { type: text, nullable: false }
+      started_at: { type: timestamptz, nullable: false }
+      last_seen_at: { type: timestamptz, nullable: false }
+      stopped_at: { type: timestamptz, nullable: true }
+
+  database_copies:
+    columns:
+      id: { type: boolean, nullable: false, primary_key: true }
+      complete_at: { type: timestamptz, nullable: false }
+
   content_uploads:
     columns:
       id: { type: uuid, nullable: false, primary_key: true }

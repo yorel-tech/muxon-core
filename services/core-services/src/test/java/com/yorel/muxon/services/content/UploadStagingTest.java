@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -108,5 +110,37 @@ class UploadStagingTest {
 
     assertEquals("new", Files.readString(target));
     assertFalse(Files.exists(staging.file(upload)));
+  }
+
+  /** A link to itself cannot be opened, like a share that is away. */
+  @Test
+  void aFolderThatDoesNotWorkIsNamedAsTheImageStorage() throws IOException {
+    Path loop = parent.resolve("loop");
+    UploadStaging broken = new UploadStaging(Files.createSymbolicLink(loop, loop).toString());
+
+    var create = assertThrows(ImageStorageUnavailableException.class, () -> broken.create(upload));
+    var write =
+        assertThrows(
+            ImageStorageUnavailableException.class,
+            () -> broken.write(upload, 0, 1, new ByteArrayInputStream(new byte[1])));
+
+    for (var refused : List.of(create, write)) {
+      assertEquals(503, refused.getStatusCode().value());
+      assertTrue(refused.getReason().contains("image storage"), refused.getReason());
+    }
+  }
+
+  @Test
+  void aBrokenRequestIsNotBlamedOnTheImageStorage() {
+    staging.create(upload);
+    InputStream cutOff =
+        new InputStream() {
+          @Override
+          public int read() throws IOException {
+            throw new IOException("Connection reset");
+          }
+        };
+
+    assertThrows(UncheckedIOException.class, () -> staging.write(upload, 0, 1, cutOff));
   }
 }

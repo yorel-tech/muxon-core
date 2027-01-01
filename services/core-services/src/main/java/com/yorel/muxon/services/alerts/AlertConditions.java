@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.services.alerts;
 
+import com.yorel.muxon.services.instances.PlatformInstancesService;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,11 +36,16 @@ public class AlertConditions {
 
   private static final int MAX_ERROR_LENGTH = 300;
 
+  /** Muxon itself, as the resource of an alert. */
+  static final UUID PLATFORM = new UUID(0, 0);
+
   private final JdbcTemplate db;
+  private final PlatformInstancesService instances;
   private final Duration unreachableAfter;
   private final Duration jobFailureLifetime;
   private final Thresholds memory;
   private final Thresholds storage;
+  private final Duration redundancyLostAfter;
 
   record Thresholds(double warning, double critical) {
 
@@ -53,13 +59,17 @@ public class AlertConditions {
 
   public AlertConditions(
       JdbcTemplate db,
+      PlatformInstancesService instances,
       @Value("${muxon.alerts.provider-unreachable-after:5m}") Duration unreachableAfter,
       @Value("${muxon.alerts.job-failure-lifetime:24h}") Duration jobFailureLifetime,
       @Value("${muxon.alerts.memory-warning-percent:90}") double memoryWarning,
       @Value("${muxon.alerts.memory-critical-percent:95}") double memoryCritical,
       @Value("${muxon.alerts.storage-warning-percent:85}") double storageWarning,
-      @Value("${muxon.alerts.storage-critical-percent:95}") double storageCritical) {
+      @Value("${muxon.alerts.storage-critical-percent:95}") double storageCritical,
+      @Value("${muxon.alerts.redundancy-lost-after:2m}") Duration redundancyLostAfter) {
     this.db = db;
+    this.instances = instances;
+    this.redundancyLostAfter = redundancyLostAfter;
     this.unreachableAfter = unreachableAfter;
     this.jobFailureLifetime = jobFailureLifetime;
     this.memory = new Thresholds(memoryWarning, memoryCritical);
@@ -82,6 +92,7 @@ public class AlertConditions {
     brokenVms(found);
     failedJobs(found, now);
     sources.forEach(source -> found.addAll(source.current(now)));
+    missingCopies(found);
     return found;
   }
 
@@ -256,5 +267,21 @@ public class AlertConditions {
                   AlertRule.JOB_FAILED + ":" + job + ":" + target));
         },
         Timestamp.from(now.minus(jobFailureLifetime)));
+  }
+
+  /** One alert for all missing copies, because they usually have the same cause: a lost server. */
+  private void missingCopies(List<AlertCondition> found) {
+    List<String> missing = instances.missingFor(redundancyLostAfter);
+    if (!missing.isEmpty()) {
+      found.add(
+          AlertCondition.of(
+              AlertRule.REDUNDANCY_LOST,
+              AlertSeverity.CRITICAL,
+              "PLATFORM",
+              PLATFORM,
+              "Muxon",
+              "Muxon may not survive the loss of another server. Copies running: "
+                  + String.join("; ", missing)));
+    }
   }
 }
