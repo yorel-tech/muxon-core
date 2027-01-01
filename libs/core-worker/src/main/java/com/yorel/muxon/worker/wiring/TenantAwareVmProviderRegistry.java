@@ -230,7 +230,7 @@ public class TenantAwareVmProviderRegistry {
     try {
       Map<String, Object> connectionInfo = new HashMap<>();
       connectionInfo.put("endpoint", providerEntity.getEndpoint());
-      connectionInfo.put("credentials", providerEntity.getCredentials());
+      connectionInfo.put("credentials", providerEntity.getConnectionCredentials());
       ProxmoxNodeInventoryProvider inventoryProvider = new ProxmoxNodeInventoryProvider();
       List<ProxmoxNodeInventoryProvider.DiscoveredNode> discovered =
           inventoryProvider.discoverNodes(connectionInfo);
@@ -402,7 +402,10 @@ public class TenantAwareVmProviderRegistry {
     return providerRepository
         .findById(providerId)
         .filter(provider -> provider.getType() == ProviderType.PROXMOX)
-        .map(provider -> ProxmoxBackups.connect(provider.getEndpoint(), provider.getCredentials()));
+        .map(
+            provider ->
+                ProxmoxBackups.connect(
+                    provider.getEndpoint(), provider.getConnectionCredentials()));
   }
 
   public Map<String, VmProvider> getAllProviders() {

@@ -88,6 +88,7 @@ class AuthorizationMatrixTest {
     {"GET", "/api/v1/node-clusters/{clusterId}", SYSTEM_ONLY},
     {"DELETE", "/api/v1/node-clusters/{clusterId}", SYSTEM_ONLY},
     {"GET", "/api/v1/providers", SYSTEM_ONLY},
+    {"GET", "/api/v1/providers/{providerId}/node-addresses", SYSTEM_ONLY},
     {"POST", "/api/v1/providers", SYSTEM_ONLY},
     {"GET", "/api/v1/provider-storage", SYSTEM_ONLY},
     {"POST", "/api/v1/provider-storage/sync-all", SYSTEM_ONLY},

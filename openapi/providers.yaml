@@ -26,6 +26,10 @@ components:
             endpoint:
               type: string
               example: "https://proxmox.example.com:8006/api2/json"
+            additionalEndpoints:
+              type: array
+              items:
+                $ref: '#/components/schemas/AdditionalEndpoint'
             status:
               $ref: '#/components/schemas/ProviderStatus'
             tlsMode:
@@ -57,6 +61,14 @@ components:
           description: >
             Provider API endpoint URL. For Libvirt SSH providers, this should be
             SSH connection string (e.g., "ssh://user@host:port")
+        additionalEndpoints:
+          type: array
+          maxItems: 16
+          description: >
+            PROXMOX only. Other nodes of the same cluster. Muxon uses them when the endpoint does
+            not answer. Each one must answer now and belong to the cluster.
+          items:
+            $ref: '#/components/schemas/AdditionalEndpoint'
         credentials:
           type: object
           additionalProperties:
@@ -72,6 +84,46 @@ components:
         metadata:
           $ref: './commons.yaml#/components/schemas/Metadata'
 
+    NodeAddressList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeAddress'
+
+    NodeAddress:
+      type: object
+      required: [node, endpoint, online, inUse]
+      properties:
+        node:
+          type: string
+          example: pve2
+        endpoint:
+          type: string
+          example: "https://192.168.1.12:8006"
+        online:
+          type: boolean
+        inUse:
+          type: boolean
+          description: Whether Muxon talks to this node now, or it is already an endpoint of the provider.
+
+    AdditionalEndpoint:
+      type: object
+      required:
+        - endpoint
+      properties:
+        endpoint:
+          type: string
+          example: "https://pve2.example.com:8006"
+        tlsFingerprint:
+          type: string
+          description: >
+            SHA-256 fingerprint of this node's certificate. The fingerprint in the credentials
+            counts only for the provider's endpoint. Without one, the certificate is checked
+            against the CA in the credentials or the system's CAs.
+
     ProviderUpdate:
       type: object
       properties:
@@ -80,6 +132,13 @@ components:
           maxLength: 255
         endpoint:
           type: string
+        additionalEndpoints:
+          type: array
+          nullable: true
+          maxItems: 16
+          description: Replaces the whole list. Leave it out to keep the list as it is.
+          items:
+            $ref: '#/components/schemas/AdditionalEndpoint'
         credentials:
           type: object
           additionalProperties:
@@ -358,6 +417,29 @@ paths:
             application/json:
               schema:
                 $ref: './commons.yaml#/components/schemas/Error'
+
+  /providers/{providerId}/node-addresses:
+    parameters:
+      - $ref: '#/components/parameters/providerId'
+    get:
+      tags: [Providers]
+      summary: List the addresses of the cluster's nodes
+      description: >
+        PROXMOX only. Asks Proxmox for its nodes, to offer them as additional endpoints. Empty for a
+        server that is not in a cluster. Proxmox reports the address that a node uses within the
+        cluster, which Muxon may not be able to reach.
+      operationId: listProviderNodeAddresses
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Nodes of the cluster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeAddressList'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
 
   /providers/{providerId}/metadata:
     parameters:

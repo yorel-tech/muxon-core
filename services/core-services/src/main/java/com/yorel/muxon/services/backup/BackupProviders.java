@@ -38,6 +38,9 @@ public class BackupProviders {
     return providers
         .findById(providerId)
         .filter(provider -> provider.getType() == ProviderType.PROXMOX)
-        .map(provider -> ProxmoxBackups.connect(provider.getEndpoint(), provider.getCredentials()));
+        .map(
+            provider ->
+                ProxmoxBackups.connect(
+                    provider.getEndpoint(), provider.getConnectionCredentials()));
   }
 }

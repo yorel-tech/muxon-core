@@ -15,7 +15,6 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
-import com.yorel.muxon.common.tls.HypervisorTls;
 import fr.freshperf.pve4j.Proxmox;
 import fr.freshperf.pve4j.SecurityConfig;
 import fr.freshperf.pve4j.request.ProxmoxHttpClient;
@@ -25,12 +24,12 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * The only place that creates PVE4J clients, so that each one checks the server's certificate as
- * the provider's {@link HypervisorTls} settings say.
+ * the provider's {@link com.yorel.muxon.common.tls.HypervisorTls} settings say.
  *
  * <p>PVE4J can only verify against the JVM's CAs or not verify at all, and its insecure mode also
  * turns off host name checks for every {@link HttpClient} in the process. This class therefore
@@ -41,7 +40,6 @@ import java.util.Map;
 public final class ProxmoxClients {
 
   private static final int DEFAULT_PORT = 8006;
-  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
   private ProxmoxClients() {}
 
@@ -63,11 +61,9 @@ public final class ProxmoxClients {
       throw new IllegalArgumentException("Unable to parse Proxmox host from endpoint");
     }
     int port = uri.getPort() != -1 ? uri.getPort() : DEFAULT_PORT;
+    String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
     HttpClient transport =
-        HttpClient.newBuilder()
-            .connectTimeout(CONNECT_TIMEOUT)
-            .sslContext(HypervisorTls.fromCredentials(credentials).sslContext())
-            .build();
+        new ProxmoxHttp(ProxmoxAddresses.of(scheme + "://" + host + ":" + port, credentials));
 
     String apiToken = credentials.get("apiToken");
     if (apiToken != null && !apiToken.isBlank()) {

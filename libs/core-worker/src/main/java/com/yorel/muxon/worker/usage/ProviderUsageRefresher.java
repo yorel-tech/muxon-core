@@ -149,10 +149,11 @@ public class ProviderUsageRefresher {
 
   private Map<UUID, NodeUsage> readProxmox(ProviderEntity provider, List<NodeEntity> nodes) {
     Map<String, NodeUsage> byName =
-        ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getCredentials()).read();
+        ProxmoxUsageReader.connect(provider.getEndpoint(), provider.getConnectionCredentials())
+            .read();
     Map<UUID, NodeUsage> usage = new HashMap<>();
     ProxmoxHardwareReader hardware =
-        ProxmoxHardwareReader.connect(provider.getEndpoint(), provider.getCredentials());
+        ProxmoxHardwareReader.connect(provider.getEndpoint(), provider.getConnectionCredentials());
     Optional<Map<String, List<NodeDevices>>> devices = hardware.mappedDevices();
     GuestsOnNodes guests = new GuestsOnNodes(placementStore.managedVms(provider.getId()));
     for (NodeEntity node : nodes) {

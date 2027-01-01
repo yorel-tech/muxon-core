@@ -19,7 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
+import com.yorel.muxon.api.model.AdditionalEndpoint;
 import com.yorel.muxon.api.model.Node;
 import com.yorel.muxon.api.model.Provider;
 import com.yorel.muxon.api.model.ProviderCreate;
@@ -49,6 +52,7 @@ class ProviderCredentialsTest {
 
   @Mock private ProviderRepository providerRepository;
   @Mock private NodeRepository nodeRepository;
+  @Mock private ProxmoxClusterCheck clusterCheck;
   @InjectMocks private ProvidersService providersService;
   @InjectMocks private NodesService nodesService;
 
@@ -79,6 +83,40 @@ class ProviderCredentialsTest {
     Provider updated = patch(Map.of("password", "", "tlsFingerprint", ""));
     assertEquals(Map.of("username", "root", "password", "old"), provider.getCredentials());
     assertEquals(Provider.TlsModeEnum.SYSTEM, updated.getTlsMode());
+  }
+
+  private Provider patchAddresses(AdditionalEndpoint... addresses) {
+    return providersService.updateProvider(
+        ID, new ProviderUpdate().additionalEndpoints(List.of(addresses)));
+  }
+
+  @Test
+  void additionalEndpointsAreCheckedWhenTheyChangeOnly() {
+    var second = new AdditionalEndpoint().endpoint("https://pve2:8006").tlsFingerprint(FINGERPRINT);
+    assertEquals(List.of(second), patchAddresses(second).getAdditionalEndpoints());
+    patchAddresses(second);
+    patch(Map.of("password", "new"));
+
+    verify(clusterCheck, times(1)).verify(any(), any());
+    assertEquals(Map.of("username", "root", "password", "new"), provider.getCredentials());
+
+    assertEquals(List.of(), patchAddresses().getAdditionalEndpoints());
+  }
+
+  @Test
+  void rejectsAdditionalEndpointsThatCannotBeUsed() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> patchAddresses(new AdditionalEndpoint().endpoint("http://pve2:8006")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            patchAddresses(
+                new AdditionalEndpoint().endpoint("https://pve2:8006").tlsFingerprint("AB")));
+    provider.setType(ProviderType.LIBVIRT);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> patchAddresses(new AdditionalEndpoint().endpoint("ssh://pve2")));
   }
 
   @Test

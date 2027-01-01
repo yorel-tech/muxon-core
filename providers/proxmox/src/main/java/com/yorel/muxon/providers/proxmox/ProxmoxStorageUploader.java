@@ -51,10 +51,11 @@ public final class ProxmoxStorageUploader {
   private static final int UPLOAD_COPY_BUFFER = 64 * 1024;
 
   /**
-   * Ticket cookie + CSRF token returned by {@code /access/ticket}, with the TLS settings of the
-   * provider that issued them.
+   * Ticket cookie + CSRF token returned by {@code /access/ticket}, with the addresses of the
+   * cluster that issued them. They count on every node.
    */
-  public record PveAuthSession(String pveAuthCookie, String csrfToken, HypervisorTls tls) {}
+  public record PveAuthSession(
+      String pveAuthCookie, String csrfToken, ProxmoxAddresses addresses) {}
 
   /**
    * Maps a leaf filename to Proxmox upload {@code content} parameter (multipart field {@code
@@ -172,7 +173,7 @@ public final class ProxmoxStorageUploader {
     Objects.requireNonNull(endpoint, "endpoint");
     Objects.requireNonNull(credentials, "credentials");
     Endpoint ep = Endpoint.parse(endpoint);
-    HypervisorTls tls = HypervisorTls.fromCredentials(credentials);
+    ProxmoxAddresses addresses = ProxmoxAddresses.of(ep.webUiOrigin(), credentials);
     String username = credentials.get("username");
     String password = credentials.get("password");
     String realm = credentials.get("realm");
@@ -197,7 +198,7 @@ public final class ProxmoxStorageUploader {
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(form, StandardCharsets.UTF_8))
             .build();
-    try (HttpClient httpClient = newHttpClient(tls)) {
+    try (HttpClient httpClient = new ProxmoxHttp(addresses)) {
       HttpResponse<String> response =
           httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
       if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -214,7 +215,7 @@ public final class ProxmoxStorageUploader {
       if (ticket == null || csrf == null) {
         throw new IOException("Proxmox ticket response missing ticket or CSRFPreventionToken");
       }
-      return new PveAuthSession(ticket, csrf, tls);
+      return new PveAuthSession(ticket, csrf, addresses);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IOException("Proxmox ticket interrupted", e);
@@ -243,7 +244,9 @@ public final class ProxmoxStorageUploader {
     if (!Files.isRegularFile(localFile)) {
       throw new IOException("Not a regular file: " + localFile);
     }
-    Endpoint ep = Endpoint.parse(endpoint);
+    // Signing in has just found an address that works.
+    ProxmoxAddresses.Address address = session.addresses().current();
+    Endpoint ep = Endpoint.parse(address.endpoint());
     String boundary = "----MuxonBoundary" + System.currentTimeMillis();
     String url =
         ep.baseApi()
@@ -259,7 +262,7 @@ public final class ProxmoxStorageUploader {
     long fileSize = Files.size(localFile);
     long totalLen = Math.addExact(Math.addExact(part1.length, fileSize), closing.length);
 
-    HttpURLConnection conn = openUploadConnection(ep, url, session.tls());
+    HttpURLConnection conn = openUploadConnection(ep, url, address.tls());
     conn.setRequestMethod("POST");
     conn.setDoOutput(true);
     conn.setUseCaches(false);
@@ -324,7 +327,7 @@ public final class ProxmoxStorageUploader {
   public void waitForTask(
       String endpoint, PveAuthSession session, String nodeName, String upid, int maxWaitSeconds)
       throws IOException {
-    try (HttpClient httpClient = newHttpClient(session.tls())) {
+    try (HttpClient httpClient = new ProxmoxHttp(session.addresses())) {
       waitForTask(httpClient, endpoint, session, nodeName, upid, maxWaitSeconds);
     }
   }
@@ -519,14 +522,6 @@ public final class ProxmoxStorageUploader {
     try (raw) {
       return new String(raw.readAllBytes(), StandardCharsets.UTF_8);
     }
-  }
-
-  private static HttpClient newHttpClient(HypervisorTls tls) {
-    return HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofSeconds(30))
-        .sslContext(tls.sslContext())
-        .build();
   }
 
   private record Endpoint(String host, int port, boolean https) {

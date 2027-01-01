@@ -23,6 +23,7 @@ import com.yorel.muxon.common.tls.HypervisorTls;
 import com.yorel.muxon.db.model.ConsoleSessionEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,6 +48,23 @@ class HypervisorTlsResolverTest {
     when(providers.findById(provider.getId())).thenReturn(Optional.of(provider));
     session.setProviderId(provider.getId());
 
+    assertEquals(HypervisorTls.Mode.FINGERPRINT, resolver.resolve(session).mode());
+  }
+
+  @Test
+  void aConsoleOnAnotherNodeIsNotCheckedWithTheFingerprintOfTheFirst() {
+    ProviderEntity provider = new ProviderEntity(UUID.randomUUID(), "pve");
+    provider.setCredentials(Map.of(HypervisorTls.FINGERPRINT_KEY, "AB".repeat(32)));
+    provider.setAdditionalEndpoints(
+        List.of(
+            new ProviderEntity.AdditionalEndpoint("https://pve2", null),
+            new ProviderEntity.AdditionalEndpoint("https://pve3:8006", "CD".repeat(32))));
+    when(providers.findById(provider.getId())).thenReturn(Optional.of(provider));
+    session.setProviderId(provider.getId());
+
+    session.setUpstreamWsUrl("wss://pve2:8006/api2/json/x?port=5900");
+    assertEquals(HypervisorTls.Mode.SYSTEM, resolver.resolve(session).mode());
+    session.setUpstreamWsUrl("wss://pve3:8006/api2/json/x?port=5900");
     assertEquals(HypervisorTls.Mode.FINGERPRINT, resolver.resolve(session).mode());
   }
 
