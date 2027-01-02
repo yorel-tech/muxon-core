@@ -17,24 +17,35 @@ package com.yorel.muxon.services;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkRole;
+import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkStatus;
 import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkType;
 import com.yorel.muxon.db.model.NodeClusterEntity;
+import com.yorel.muxon.db.model.ProviderEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.FabricNetworkRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
+import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.NetworkQueueCommands;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -47,10 +58,15 @@ class FabricNetworksServiceTest {
 
   @Mock private DatacenterRepository datacenterRepository;
 
+  @Mock private SubnetRepository subnetRepository;
+
+  @Mock private AfterCommitCommandSender commandSender;
+
   @InjectMocks private FabricNetworksService service;
 
   private UUID datacenterId;
   private UUID clusterId;
+  private final ProviderEntity provider = new ProviderEntity(UUID.randomUUID(), "pve");
 
   @BeforeEach
   void setUp() {
@@ -58,6 +74,8 @@ class FabricNetworksServiceTest {
     clusterId = UUID.randomUUID();
     NodeClusterEntity cluster = new NodeClusterEntity("test-cluster");
     cluster.setId(clusterId);
+    provider.setType(ProviderType.PROXMOX);
+    cluster.setProvider(provider);
     DatacenterEntity dc = new DatacenterEntity();
     dc.setId(datacenterId);
     dc.setName("dc1");
@@ -71,7 +89,14 @@ class FabricNetworksServiceTest {
         .thenReturn(false);
     lenient()
         .when(fabricNetworkRepository.save(any(FabricNetworkEntity.class)))
-        .thenAnswer(invocation -> invocation.getArgument(0));
+        .thenAnswer(
+            invocation -> {
+              FabricNetworkEntity saved = invocation.getArgument(0);
+              if (saved.getId() == null) {
+                saved.setId(UUID.randomUUID());
+              }
+              return saved;
+            });
   }
 
   private static final String SDN_CONFIG =
@@ -146,5 +171,89 @@ class FabricNetworksServiceTest {
                     null,
                     badConfig));
     assertEquals("mtu", failure.getField());
+  }
+
+  private static final String MANAGED =
+      "{\"schemaVersion\":1,\"realizationMode\":\"SDN\",\"zoneType\":\"vxlan\","
+          + "\"underlayBridge\":\"vmbr0\",\"manageZone\":true}";
+
+  @Test
+  void managedZoneIsCreatedByTheWorkerUnderANameOfMuxon() {
+    FabricNetworkEntity created =
+        service.create(
+            datacenterId,
+            "overlay",
+            FabricNetworkType.VXLAN,
+            FabricNetworkRole.TENANT_OVERLAY,
+            null,
+            null,
+            MANAGED);
+
+    assertEquals(FabricNetworkStatus.INACTIVE, created.getStatus());
+    assertTrue(created.isManagedZone());
+    assertTrue(created.getExternalId().matches("mx[a-z2-7]{6}"), created.getExternalId());
+    assertTrue(created.getConfig().contains(created.getExternalId()));
+    ArgumentCaptor<CommandMessage> command = ArgumentCaptor.forClass(CommandMessage.class);
+    verify(commandSender).send(command.capture());
+    assertEquals(NetworkQueueCommands.FABRIC_PROVISION, command.getValue().queueType());
+    assertEquals(created.getId(), command.getValue().entityId());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "LIBVIRT, VXLAN, TENANT_OVERLAY, , vxlan, manageZone",
+    "PROXMOX, BRIDGE, TENANT_OVERLAY, , simple, zoneType",
+    "PROXMOX, VXLAN, STORAGE, , vxlan, role",
+    "PROXMOX, VXLAN, TENANT_OVERLAY, lab, vxlan, zoneId",
+  })
+  void managedZoneIsRefusedWhereMuxonCannotCreateIt(
+      ProviderType hypervisor,
+      FabricNetworkType type,
+      FabricNetworkRole role,
+      String externalId,
+      String zoneType,
+      String field) {
+    provider.setType(hypervisor);
+
+    FabricNetworkValidationException failure =
+        assertThrows(
+            FabricNetworkValidationException.class,
+            () ->
+                service.create(
+                    datacenterId,
+                    "overlay",
+                    type,
+                    role,
+                    externalId,
+                    null,
+                    MANAGED.replace("vxlan", zoneType)));
+
+    assertEquals(field, failure.getField());
+    verify(fabricNetworkRepository, never()).save(any(FabricNetworkEntity.class));
+  }
+
+  @Test
+  void networkWithSubnetsIsNotDeleted() {
+    FabricNetworkEntity network =
+        service.create(
+            datacenterId,
+            "overlay",
+            FabricNetworkType.BRIDGE,
+            FabricNetworkRole.TENANT_OVERLAY,
+            "mxzone1",
+            null,
+            SDN_CONFIG);
+    when(fabricNetworkRepository.findByIdForUpdate(network.getId()))
+        .thenReturn(Optional.of(network));
+    when(subnetRepository.countByFabricNetworkId(network.getId())).thenReturn(2L, 0L);
+
+    IllegalStateException refused =
+        assertThrows(
+            IllegalStateException.class, () -> service.delete(datacenterId, network.getId()));
+    assertTrue(refused.getMessage().contains("2 subnets use"), refused.getMessage());
+
+    service.delete(datacenterId, network.getId());
+    verify(fabricNetworkRepository).delete(network);
+    verify(commandSender, never()).send(any());
   }
 }

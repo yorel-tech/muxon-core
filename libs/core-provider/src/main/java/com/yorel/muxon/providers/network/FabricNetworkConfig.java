@@ -35,7 +35,12 @@ public sealed interface FabricNetworkConfig
 
   Integer mtu();
 
-  /** SDN mode: Muxon owns per-subnet VNets/subnets inside an operator-owned zone. */
+  /**
+   * SDN mode: Muxon owns per-subnet VNets/subnets inside a zone.
+   *
+   * @param zoneId may be null for a managed zone that has no name yet
+   * @param manageZone whether Muxon creates the zone itself
+   */
   record Sdn(
       String zoneId,
       String zoneType,

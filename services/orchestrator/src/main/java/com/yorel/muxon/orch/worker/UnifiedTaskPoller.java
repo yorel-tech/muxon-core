@@ -54,6 +54,7 @@ public class UnifiedTaskPoller {
           EntityType.CONTENT_LIBRARY,
           EntityType.SUBNET,
           EntityType.VPC,
+          EntityType.FABRIC_NETWORK,
           EntityType.PLUGIN_RESOURCE);
 
   /** By then every living worker has renewed its claims after an outage of the database. */

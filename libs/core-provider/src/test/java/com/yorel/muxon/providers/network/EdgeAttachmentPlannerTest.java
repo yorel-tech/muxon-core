@@ -102,4 +102,13 @@ class EdgeAttachmentPlannerTest {
     assertEquals(
         "NOOP", EdgeAttachmentPlanner.planDetach("vnet1", null, List.of(management)).action());
   }
+
+  @Test
+  void aNewCardGetsTheMtuOfItsNetwork() {
+    Request request = new Request("SDN_VNET", "vmbr1", null, "mx4f7k2q", null, 8, 8, 1450);
+
+    Plan plan = EdgeAttachmentPlanner.plan(request, List.of(new NicSlot(0, "virtio,bridge=vmbr9")));
+
+    assertEquals("virtio,bridge=mx4f7k2q,firewall=1,mtu=1450", plan.device());
+  }
 }

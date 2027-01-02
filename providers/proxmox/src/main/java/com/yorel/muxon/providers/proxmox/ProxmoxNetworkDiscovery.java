@@ -99,6 +99,18 @@ public final class ProxmoxNetworkDiscovery {
     return List.copyOf(vnets);
   }
 
+  /** The status of a zone on one node, or null when the node does not have it. */
+  public String nodeZoneStatus(String node, String zone) {
+    requireNode(node);
+    for (JsonNode row :
+        client.get("/nodes/" + ProxmoxApiClient.encodeSegment(node) + "/sdn/zones")) {
+      if (zone.equals(row.path("zone").asText(null))) {
+        return row.path("status").asText("");
+      }
+    }
+    return null;
+  }
+
   /** One VNet of a zone as a node reports it; {@code status} is {@code available} when it works. */
   public record NodeVnet(String vnet, String status, String message) {
 

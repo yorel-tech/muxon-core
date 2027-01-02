@@ -40,6 +40,9 @@ public final class NetworkQueuePayloadKeys {
   /** 1-based attempt number; incremented on every retry re-enqueue. */
   public static final String ATTEMPT = "attempt";
 
+  /** True for a command that comes again by itself, so it is not tried again when it fails. */
+  public static final String PERIODIC = "periodic";
+
   /** {@link java.util.UUID} of the triggering {@code network_operation} row (string form). */
   public static final String OPERATION_ID = "operationId";
 

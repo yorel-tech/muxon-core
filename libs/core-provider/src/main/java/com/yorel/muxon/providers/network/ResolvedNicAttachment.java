@@ -112,6 +112,23 @@ public record ResolvedNicAttachment(
         AttachmentType.VNET, vnetName, vnetName, null, "virtio", null, true, null, null, Map.of());
   }
 
+  /** The same card with this MTU, or unchanged when {@code mtu} is null. */
+  public ResolvedNicAttachment withMtu(Integer mtu) {
+    return mtu == null
+        ? this
+        : new ResolvedNicAttachment(
+            attachmentType,
+            networkName,
+            bridgeName,
+            vlanTag,
+            model,
+            macAddress,
+            firewallEnabled,
+            rateLimitMbps,
+            mtu,
+            providerMetadata);
+  }
+
   /** Name rendered into provider config: bridge for BRIDGE, VNet/network name otherwise. */
   public String getEffectiveName() {
     return attachmentType == AttachmentType.BRIDGE ? bridgeName : networkName;

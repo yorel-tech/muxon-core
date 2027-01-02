@@ -276,12 +276,47 @@ components:
         status:
           type: string
           enum: [ACTIVE, INACTIVE]
+          description: Subnets are only created in ACTIVE networks
+        state:
+          type: string
+          enum: [CREATING, READY, ERROR, DELETING]
+          description: >
+            What Muxon does with the zone of this network. CREATING and DELETING with a lastError
+            are tried again by Muxon.
+        lastError:
+          type: string
+          nullable: true
+          description: >
+            Why the zone could not be created, changed or deleted. A READY network can have one, for
+            example when a node that joined has no address on the underlay bridge.
+        manageZone:
+          type: boolean
+          description: Muxon created the zone, keeps its peers up to date and deletes it
+        mtu:
+          type: integer
+          nullable: true
+          description: MTU for the network cards of VMs in a managed zone
+        peers:
+          type: array
+          description: The nodes that exchange the traffic of a managed zone
+          items:
+            $ref: '#/components/schemas/FabricNetworkPeer'
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+
+    FabricNetworkPeer:
+      type: object
+      required: [node, address]
+      properties:
+        node:
+          type: string
+        address:
+          type: string
+          description: IPv4 address on the underlay bridge
 
     FabricNetworkCreate:
       type: object
@@ -304,6 +339,11 @@ components:
         config:
           type: object
           additionalProperties: true
+          description: >
+            With realizationMode SDN, zoneType vxlan and manageZone true, Muxon creates the zone on
+            the cluster. It chooses the name, so leave zoneId and externalId out. The network is
+            INACTIVE until the zone exists on every online node. Without manageZone, zoneId names a
+            zone that exists.
 
     PublicIpPool:
       type: object
@@ -732,11 +772,44 @@ paths:
         - BearerAuth: []
       responses:
         '204':
-          description: Deleted
+          description: >
+            Deleted. A network with a managed zone stays in the list with state DELETING until the
+            zone is gone.
         '403':
           $ref: './commons.yaml#/components/responses/Unauthorized'
         '404':
           $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
+
+  /datacenters/{datacenterId}/fabric-networks/{fabricNetworkId}/provision:
+    parameters:
+      - $ref: '#/components/parameters/dcId'
+      - name: fabricNetworkId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Datacenters]
+      summary: Create or adjust the managed zone of a fabric network again
+      operationId: provisionFabricNetwork
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: Muxon tries again
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FabricNetwork'
+        '403':
+          $ref: './commons.yaml#/components/responses/Unauthorized'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: './commons.yaml#/components/responses/Conflict'
 
   # Public IP pools (system-admin only)
   /datacenters/{datacenterId}/public-ip-pools:

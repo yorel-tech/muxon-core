@@ -22,6 +22,7 @@ import com.yorel.muxon.providers.network.FabricValidationRequest;
 import com.yorel.muxon.providers.proxmox.ProxmoxNetworkProvider;
 import com.yorel.muxon.providers.proxmox.ProxmoxReadinessReport;
 import jakarta.persistence.EntityNotFoundException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -81,6 +82,9 @@ public class ProxmoxFabricReadinessService {
         provider.getId());
     ProxmoxNetworkProvider network =
         new ProxmoxNetworkProvider(provider.getEndpoint(), provider.getConnectionCredentials());
+    Map<String, Object> config = new HashMap<>(parseConfig(fabric.getConfig()));
+    // The request of a release that did not manage zones may have asked for it all the same.
+    config.computeIfPresent("manageZone", (key, asked) -> fabric.isManagedZone());
     FabricValidationRequest request =
         new FabricValidationRequest(
             provider.getId(),
@@ -88,7 +92,7 @@ public class ProxmoxFabricReadinessService {
             fabric.getType().name(),
             fabric.getRole().name(),
             fabric.getExternalId(),
-            parseConfig(fabric.getConfig()),
+            config,
             List.of());
     try {
       return network.validateFabricDetailed(request).get(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS);

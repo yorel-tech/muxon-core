@@ -19,6 +19,7 @@ import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.ProviderQueueCommands;
 import com.yorel.muxon.worker.executors.ContentTaskExecutor;
+import com.yorel.muxon.worker.executors.FabricNetworkExecutor;
 import com.yorel.muxon.worker.executors.NetworkTaskExecutor;
 import com.yorel.muxon.worker.executors.ProviderTaskExecutor;
 import com.yorel.muxon.worker.executors.VmTaskExecutor;
@@ -42,6 +43,7 @@ public class TaskRouter {
   @Autowired private ProviderTaskExecutor providerTaskExecutor;
   @Autowired private ContentTaskExecutor contentTaskExecutor;
   @Autowired private NetworkTaskExecutor networkTaskExecutor;
+  @Autowired private FabricNetworkExecutor fabricNetworkExecutor;
   @Autowired private ResourceTypeRegistry resourceTypeRegistry;
   @Autowired private PluginResourceDispatcher pluginResourceDispatcher;
 
@@ -52,6 +54,7 @@ public class TaskRouter {
         EntityType.PROVIDER,
         EntityType.SUBNET,
         EntityType.VPC,
+        EntityType.FABRIC_NETWORK,
         EntityType.CONTENT_LIBRARY,
         EntityType.PLUGIN_RESOURCE);
   }
@@ -86,6 +89,7 @@ public class TaskRouter {
           networkTaskExecutor.execute(command);
         }
       }
+      case FABRIC_NETWORK -> fabricNetworkExecutor.execute(command);
       case CONTENT_LIBRARY -> contentTaskExecutor.execute(command);
       case PLUGIN_RESOURCE -> routePluginResource(command);
       default -> throw new IllegalStateException("No executor for entity type " + type);

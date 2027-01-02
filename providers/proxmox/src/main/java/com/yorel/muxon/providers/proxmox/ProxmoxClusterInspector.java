@@ -75,7 +75,7 @@ public final class ProxmoxClusterInspector {
 
     Map<String, String> zoneTypes = readZoneTypes();
     Boolean firewallEnabled = readFirewallFlag();
-    Map<String, PermissionVerdict> verdicts = readPermissionVerdicts();
+    Map<String, PermissionVerdict> verdicts = permissionVerdicts();
 
     ProxmoxClusterState state =
         new ProxmoxClusterState(scope, networks, zoneTypes, firewallEnabled, verdicts);
@@ -127,7 +127,8 @@ public final class ProxmoxClusterInspector {
     }
   }
 
-  private Map<String, PermissionVerdict> readPermissionVerdicts() {
+  /** What the account of Muxon may do, by the ID of each probe. */
+  Map<String, PermissionVerdict> permissionVerdicts() {
     JsonNode data;
     try {
       // No params: PVE returns the caller's own effective permissions as

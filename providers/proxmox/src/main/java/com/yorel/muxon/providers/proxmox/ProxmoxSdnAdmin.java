@@ -16,6 +16,7 @@
 package com.yorel.muxon.providers.proxmox;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,8 +44,16 @@ public final class ProxmoxSdnAdmin {
     this.client = client;
   }
 
-  /** Desired state for an SDN zone (e.g. evpn production zone, vlan lab zone). */
-  public record SdnZoneSpec(String zone, String type, String bridge, Integer mtu) {}
+  /**
+   * An SDN zone.
+   *
+   * @param peers the addresses of the nodes, for a VXLAN zone
+   */
+  public record SdnZone(String zone, String type, List<String> peers, Integer mtu) {
+    public SdnZone {
+      peers = peers == null ? List.of() : List.copyOf(peers);
+    }
+  }
 
   /** Desired state for an SDN VNet; {@code alias} carries the Muxon ownership comment. */
   public record SdnVnetSpec(String vnet, String zone, Integer tag, String alias) {}
@@ -80,28 +89,62 @@ public final class ProxmoxSdnAdmin {
   /** A listed SDN VNet row; {@code alias} carries the Muxon ownership comment, if any. */
   public record SdnVnet(String vnet, String zone, Integer tag, String alias) {}
 
-  /** Ensures the zone exists; returns {@code true} when it was created by this call. */
-  public boolean ensureZone(SdnZoneSpec spec) {
-    requireNonBlank(spec.zone(), "zone");
-    requireNonBlank(spec.type(), "zone type");
+  /** Returns the zone as configured, applied or not, or null when it does not exist. */
+  public SdnZone getZone(String zone) {
+    requireNonBlank(zone, "zone");
     for (JsonNode row : listRows("/cluster/sdn/zones")) {
-      if (spec.zone().equals(row.path("zone").asText())) {
-        return false;
+      if (zone.equals(row.path("zone").asText())) {
+        String mtu = blankToNull(row.path("mtu").asText(null));
+        String peers = row.path("peers").asText("");
+        return new SdnZone(
+            zone,
+            blankToNull(row.path("type").asText(null)),
+            Arrays.stream(peers.split("[,;\\s]+")).filter(peer -> !peer.isBlank()).toList(),
+            mtu == null ? null : Integer.valueOf(mtu));
       }
     }
+    return null;
+  }
+
+  /** Creates a zone. Fails when one with this name exists, because it is someone else's. */
+  public void createZone(SdnZone zone) {
+    requireNonBlank(zone.zone(), "zone");
+    requireNonBlank(zone.type(), "zone type");
     Map<String, String> params = new LinkedHashMap<>();
-    params.put("zone", spec.zone());
-    params.put("type", spec.type());
-    params.put("bridge", spec.bridge());
-    params.put("mtu", spec.mtu() == null ? null : String.valueOf(spec.mtu()));
+    params.put("zone", zone.zone());
+    params.put("type", zone.type());
+    params.putAll(zoneOptions(zone));
+    client.postForm("/cluster/sdn/zones", params);
+  }
+
+  /** Changes the peers and the MTU of a zone that the caller owns. */
+  public void updateZone(SdnZone zone) {
+    requireNonBlank(zone.zone(), "zone");
+    client.putForm(
+        "/cluster/sdn/zones/" + ProxmoxApiClient.encodeSegment(zone.zone()), zoneOptions(zone));
+  }
+
+  /** Deletes a zone that the caller owns. Succeeds when it is gone already. */
+  public void deleteZone(String zone) {
+    requireNonBlank(zone, "zone");
     try {
-      client.postForm("/cluster/sdn/zones", params);
+      client.delete("/cluster/sdn/zones/" + ProxmoxApiClient.encodeSegment(zone));
     } catch (ProxmoxApiException e) {
-      if (!e.isAlreadyExists()) {
+      if (!e.isAbsent()) {
         throw e;
       }
     }
-    return true;
+  }
+
+  private static Map<String, String> zoneOptions(SdnZone zone) {
+    Map<String, String> params = new LinkedHashMap<>();
+    if (!zone.peers().isEmpty()) {
+      params.put("peers", String.join(",", zone.peers()));
+    }
+    if (zone.mtu() != null) {
+      params.put("mtu", String.valueOf(zone.mtu()));
+    }
+    return params;
   }
 
   /**

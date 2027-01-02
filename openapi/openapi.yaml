@@ -499,6 +499,8 @@ paths:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1fabric-networks'
   /api/v1/datacenters/{datacenterId}/fabric-networks/{fabricNetworkId}:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1fabric-networks~1{fabricNetworkId}'
+  /api/v1/datacenters/{datacenterId}/fabric-networks/{fabricNetworkId}/provision:
+    $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1fabric-networks~1{fabricNetworkId}~1provision'
   /api/v1/datacenters/{datacenterId}/public-ip-pools:
     $ref: './datacenters.yaml#/paths/~1datacenters~1{datacenterId}~1public-ip-pools'
   /api/v1/datacenters/{datacenterId}/public-ip-pools/{poolId}:

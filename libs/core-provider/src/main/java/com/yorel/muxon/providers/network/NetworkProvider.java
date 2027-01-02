@@ -102,6 +102,27 @@ public interface NetworkProvider {
   }
 
   /**
+   * Creates the zone for a provider network, or adjusts it to the nodes that the cluster has now.
+   *
+   * @param beforeCreate called right before the zone is created, to record that it is Muxon's
+   */
+  default CompletableFuture<ManagedZone> ensureManagedZone(
+      ManagedZoneSpec spec, Runnable beforeCreate) {
+    return CompletableFuture.failedFuture(
+        new NetworkProviderException(
+            ProviderErrorCategory.UNSUPPORTED,
+            "managed zones are not supported by provider " + id()));
+  }
+
+  /** Deletes a zone that Muxon created. Succeeds when it is gone already. */
+  default CompletableFuture<Void> deleteManagedZone(ManagedZoneSpec spec) {
+    return CompletableFuture.failedFuture(
+        new NetworkProviderException(
+            ProviderErrorCategory.UNSUPPORTED,
+            "managed zones are not supported by provider " + id()));
+  }
+
+  /**
    * Read observed provider state for a handle (existence, convergence, fingerprint). Used by
    * reconciliation to detect drift without mutating anything.
    */

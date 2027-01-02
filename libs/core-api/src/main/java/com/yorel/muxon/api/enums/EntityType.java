@@ -26,5 +26,6 @@ public enum EntityType {
   CONTENT_LIBRARY,
   PLUGIN_RESOURCE,
   SUBNET,
-  VPC
+  VPC,
+  FABRIC_NETWORK
 }

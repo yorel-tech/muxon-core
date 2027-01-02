@@ -39,7 +39,19 @@ public final class EdgeAttachmentPlanner {
       String vnetName,
       Integer vlan,
       int maxNics,
-      int maxSubnets) {}
+      int maxSubnets,
+      Integer mtu) {
+    public Request(
+        String attachmentMode,
+        String publicBridge,
+        String tenantBridge,
+        String vnetName,
+        Integer vlan,
+        int maxNics,
+        int maxSubnets) {
+      this(attachmentMode, publicBridge, tenantBridge, vnetName, vlan, maxNics, maxSubnets, null);
+    }
+  }
 
   public record Plan(String action, int netIndex, String device, String reason) {
 
@@ -124,7 +136,8 @@ public final class EdgeAttachmentPlanner {
     if (next >= request.maxNics()) {
       return reject("edge NIC capacity exceeded");
     }
-    return new Plan("ADD", next, device, "attach tenant NIC");
+    String sized = request.mtu() == null ? device : device + ",mtu=" + request.mtu();
+    return new Plan("ADD", next, sized, "attach tenant NIC");
   }
 
   private static int countTenant(Request request, List<NicSlot> slots) {

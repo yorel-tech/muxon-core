@@ -38,6 +38,12 @@ public final class NetworkQueueCommands {
   /** Reconcile edge desired state for routes/gateways/FIPs/LB (handler in the edge group). */
   public static final String EDGE_STATE_RECONCILE = "EDGE_STATE_RECONCILE_COMMAND";
 
+  /** Create the managed zone of a provider network, or adjust it to the nodes of the cluster. */
+  public static final String FABRIC_PROVISION = "FABRIC_PROVISION_COMMAND";
+
+  /** Delete the managed zone of a provider network, and then the network. */
+  public static final String FABRIC_DELETE = "FABRIC_DELETE_COMMAND";
+
   /** Re-run fabric readiness for a fabric network (handler in the reconciliation group). */
   public static final String FABRIC_READINESS_REFRESH = "FABRIC_READINESS_REFRESH_COMMAND";
 }

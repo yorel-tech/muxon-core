@@ -20,6 +20,8 @@ import com.yorel.muxon.providers.network.FabricNetworkConfig;
 import com.yorel.muxon.providers.network.FabricNetworkConfigCodec;
 import com.yorel.muxon.providers.network.FabricValidationRequest;
 import com.yorel.muxon.providers.network.FabricValidationResult;
+import com.yorel.muxon.providers.network.ManagedZone;
+import com.yorel.muxon.providers.network.ManagedZoneSpec;
 import com.yorel.muxon.providers.network.NetworkCapabilities;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
@@ -34,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -60,6 +63,7 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
   private final ExclusiveWork work;
   private volatile ProxmoxSubnetProvisioner provisioner;
   private volatile ProxmoxBridgeVlanProvisioner bridgeProvisioner;
+  private final ProxmoxSdnApplyCoordinator applies;
 
   /** For reading, and for tests: applies are only kept apart within this process. */
   public ProxmoxNetworkProvider(String endpoint, Map<String, String> credentials) {
@@ -80,6 +84,8 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
     this.endpoint = endpoint;
     this.credentials = Map.copyOf(credentials);
     this.work = work;
+    this.applies =
+        new ProxmoxSdnApplyCoordinator(() -> this.work.claim("sdn:" + endpoint, APPLY_WAIT));
   }
 
   @Override
@@ -132,6 +138,30 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
     return bridgeVlan(spec)
         ? CompletableFuture.completedFuture(null)
         : CompletableFuture.runAsync(() -> provisioner().deleteUnfinishedSubnet(spec));
+  }
+
+  @Override
+  public CompletableFuture<ManagedZone> ensureManagedZone(
+      ManagedZoneSpec spec, Runnable beforeCreate) {
+    return CompletableFuture.supplyAsync(() -> managedZones().ensure(spec, beforeCreate));
+  }
+
+  @Override
+  public CompletableFuture<Void> deleteManagedZone(ManagedZoneSpec spec) {
+    return CompletableFuture.runAsync(() -> managedZones().delete(spec));
+  }
+
+  /** The name of the zone that Muxon creates for a provider network. */
+  public static String managedZoneName(UUID fabricNetworkId) {
+    return ProxmoxManagedZones.zoneFor(fabricNetworkId);
+  }
+
+  private ProxmoxManagedZones managedZones() {
+    return new ProxmoxManagedZones(
+        new ProxmoxApiClient(endpoint, credentials),
+        applies,
+        Duration.ofMinutes(3),
+        duration -> Thread.sleep(duration.toMillis()));
   }
 
   @Override
@@ -238,7 +268,7 @@ public class ProxmoxNetworkProvider implements NetworkProvider {
                 new ProxmoxSdnAdmin(client),
                 new ProxmoxNetworkDiscovery(client),
                 new ProxmoxTaskPoller(client),
-                new ProxmoxSdnApplyCoordinator(() -> work.claim("sdn:" + endpoint, APPLY_WAIT)),
+                applies,
                 null,
                 null,
                 null,

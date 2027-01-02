@@ -27,6 +27,7 @@ import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -68,6 +69,30 @@ public class FabricNetworkEntity {
   @JdbcTypeCode(SqlTypes.NAMED_ENUM)
   @Column(nullable = false)
   private FabricNetworkStatus status = FabricNetworkStatus.ACTIVE;
+
+  /** Muxon creates and deletes the zone, and keeps its peers up to date. */
+  @Column(name = "managed_zone", nullable = false)
+  private boolean managedZone;
+
+  /** Muxon has begun to create the zone, so a zone with this name is its own. */
+  @Column(name = "zone_claimed", nullable = false)
+  private boolean zoneClaimed;
+
+  /** The MTU for network cards in the managed zone. */
+  @Column(name = "zone_mtu")
+  private Integer zoneMtu;
+
+  /** The address of each node on the underlay bridge, by the name of the node. */
+  @Column(name = "zone_peers", columnDefinition = "JSONB")
+  @JdbcTypeCode(SqlTypes.JSON)
+  private Map<String, String> zonePeers;
+
+  @Column(name = "deleting", nullable = false)
+  private boolean deleting;
+
+  /** Why the last attempt to create, adjust or delete the zone failed. */
+  @Column(name = "last_error")
+  private String lastError;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -174,6 +199,54 @@ public class FabricNetworkEntity {
 
   public void setUpdatedAt(Instant updatedAt) {
     this.updatedAt = updatedAt;
+  }
+
+  public boolean isManagedZone() {
+    return managedZone;
+  }
+
+  public void setManagedZone(boolean managedZone) {
+    this.managedZone = managedZone;
+  }
+
+  public boolean isZoneClaimed() {
+    return zoneClaimed;
+  }
+
+  public void setZoneClaimed(boolean zoneClaimed) {
+    this.zoneClaimed = zoneClaimed;
+  }
+
+  public Integer getZoneMtu() {
+    return zoneMtu;
+  }
+
+  public void setZoneMtu(Integer zoneMtu) {
+    this.zoneMtu = zoneMtu;
+  }
+
+  public Map<String, String> getZonePeers() {
+    return zonePeers;
+  }
+
+  public void setZonePeers(Map<String, String> zonePeers) {
+    this.zonePeers = zonePeers;
+  }
+
+  public boolean isDeleting() {
+    return deleting;
+  }
+
+  public void setDeleting(boolean deleting) {
+    this.deleting = deleting;
+  }
+
+  public String getLastError() {
+    return lastError;
+  }
+
+  public void setLastError(String lastError) {
+    this.lastError = lastError;
   }
 
   public enum FabricNetworkType {
