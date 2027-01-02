@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -44,14 +46,85 @@ type VMMove struct {
 	FromNode *Named `json:"fromNode,omitempty"`
 	ToNode   *Named `json:"toNode,omitempty"`
 	// State is WAITING, RUNNING, DONE, FAILED or CANCELLED.
-	State              string     `json:"state"`
-	WhenStopped        bool       `json:"whenStopped"`
-	CancelRequested    bool       `json:"cancelRequested"`
-	LocalDiskBytes     int64      `json:"localDiskBytes,omitempty"`
-	ProgressPercentage *int       `json:"progressPercentage,omitempty"`
-	CurrentStep        string     `json:"currentStep,omitempty"`
-	Error              string     `json:"error,omitempty"`
-	CreatedAt          *time.Time `json:"createdAt,omitempty"`
+	State              string `json:"state"`
+	WhenStopped        bool   `json:"whenStopped"`
+	CancelRequested    bool   `json:"cancelRequested"`
+	LocalDiskBytes     int64  `json:"localDiskBytes,omitempty"`
+	ProgressPercentage *int   `json:"progressPercentage,omitempty"`
+	CurrentStep        string `json:"currentStep,omitempty"`
+	Error              string `json:"error,omitempty"`
+	// Cause is ADMIN for a move that somebody asked Muxon for, and OUTSIDE for one made at the hypervisor.
+	Cause string `json:"cause,omitempty"`
+	// RequestedBy is who asked for the move, or the user of the hypervisor who made it.
+	RequestedBy string     `json:"requestedBy,omitempty"`
+	CreatedAt   *time.Time `json:"createdAt,omitempty"`
+}
+
+// BrokenRule is a placement group, a placement policy or a CPU type that a VM breaks.
+type BrokenRule struct {
+	// Kind is GROUP, POLICY or CPU_TYPE.
+	Kind     string `json:"kind"`
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+}
+
+// ComplianceFix says what a fix would do now.
+type ComplianceFix struct {
+	// State is NOW, WHEN_STOPPED or NEVER.
+	State          string   `json:"state"`
+	Reasons        []string `json:"reasons"`
+	TargetNode     *Named   `json:"targetNode,omitempty"`
+	LocalDiskBytes int64    `json:"localDiskBytes,omitempty"`
+}
+
+// NoncompliantVM is a VM that is not where the placement rules want it.
+type NoncompliantVM struct {
+	VMID       string `json:"vmId"`
+	VMName     string `json:"vmName"`
+	TenantID   string `json:"tenantId"`
+	TenantName string `json:"tenantName"`
+	Node       *Named `json:"node"`
+	// State is NOT_COMPLIANT, or PREFERENCE_NOT_MET when the rules only hold when possible.
+	State string       `json:"state"`
+	Rules []BrokenRule `json:"rules"`
+	Since *time.Time   `json:"since,omitempty"`
+	// Cause is MOVED_OUTSIDE, POLICY_CHANGED, GROUP_CHANGED or UNKNOWN.
+	Cause       string         `json:"cause"`
+	OutsideMove *VMMove        `json:"outsideMove,omitempty"`
+	OpenMove    *VMMove        `json:"openMove,omitempty"`
+	Fix         *ComplianceFix `json:"fix,omitempty"`
+}
+
+// FixResult is the move that fixes a VM, or why there is none.
+type FixResult struct {
+	VMID  string  `json:"vmId"`
+	Move  *VMMove `json:"move,omitempty"`
+	Error string  `json:"error,omitempty"`
+}
+
+// NoncompliantVMs is what breaks a placement rule in a datacenter.
+type NoncompliantVMs struct {
+	Items []NoncompliantVM `json:"items"`
+	// FixError says why the fixes could not be checked.
+	FixError string `json:"fixError,omitempty"`
+}
+
+// ListNoncompliantVMs returns the VMs that break a placement rule. With withFix it also asks the hypervisor what a
+// fix would do.
+func (c *Client) ListNoncompliantVMs(ctx context.Context, datacenterID string, withFix bool) (*NoncompliantVMs, error) {
+	var out NoncompliantVMs
+	query := url.Values{"withFix": {strconv.FormatBool(withFix)}}
+	return &out, c.Do(ctx, get, seg("datacenters", datacenterID, "noncompliant-vms"), query, nil, &out)
+}
+
+// FixNoncompliantVMs starts a move for each of these VMs, at most 20 at once.
+func (c *Client) FixNoncompliantVMs(ctx context.Context, datacenterID string, vmIDs []string) ([]FixResult, error) {
+	var out struct {
+		Items []FixResult `json:"items"`
+	}
+	return out.Items, c.Do(ctx, post, seg("datacenters", datacenterID, "noncompliant-vms", "fix"), nil,
+		map[string]any{"vmIds": vmIDs}, &out)
 }
 
 func movesPath(datacenterID string, more ...string) string {

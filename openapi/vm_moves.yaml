@@ -70,10 +70,18 @@ components:
           type: string
           nullable: true
           description: Why it failed
+        cause:
+          type: string
+          enum: [ADMIN, OUTSIDE]
+          description: >
+            ADMIN: somebody asked Muxon for it. OUTSIDE: somebody made it at the hypervisor, and
+            Muxon noticed it.
         requestedBy:
           type: string
           nullable: true
-          description: Name of the user who asked for it
+          description: >
+            Name of the user who asked for it. For OUTSIDE the user of the hypervisor, where it
+            tells.
         jobId:
           type: string
           format: uuid
@@ -198,6 +206,135 @@ components:
             $ref: '#/components/schemas/VmMoveTarget'
           description: Every other server of the datacenter
 
+    BrokenRule:
+      type: object
+      required: [kind, name, required]
+      properties:
+        kind:
+          type: string
+          enum: [GROUP, POLICY, CPU_TYPE]
+        id:
+          type: string
+          format: uuid
+          description: The placement group or policy. A CPU type has none here.
+        name:
+          type: string
+        required:
+          type: boolean
+          description: False when the rule only holds when possible
+        groupRule:
+          type: string
+          enum: [APART, TOGETHER]
+          nullable: true
+          description: For a placement group
+
+    ComplianceFix:
+      type: object
+      description: What a fix would do now.
+      required: [state, reasons]
+      properties:
+        state:
+          $ref: '#/components/schemas/MoveReadinessState'
+        reasons:
+          type: array
+          items:
+            type: string
+          description: What keeps the VM from moving now, or at all
+        targetNode:
+          $ref: '#/components/schemas/MoveNode'
+        localDiskBytes:
+          type: integer
+          format: int64
+          nullable: true
+
+    NoncompliantVm:
+      type: object
+      description: >
+        A VM that is not where the rules want it. Of a placement group, only the VMs are listed that
+        should move so that the group is right again.
+      required: [vmId, vmName, tenantId, tenantName, node, state, rules, since, cause]
+      properties:
+        vmId:
+          type: string
+          format: uuid
+        vmName:
+          type: string
+        tenantId:
+          type: string
+          format: uuid
+        tenantName:
+          type: string
+        node:
+          $ref: '#/components/schemas/MoveNode'
+        state:
+          type: string
+          enum: [NOT_COMPLIANT, PREFERENCE_NOT_MET]
+          description: PREFERENCE_NOT_MET when all rules that it breaks only hold when possible
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/BrokenRule'
+        since:
+          type: string
+          format: date-time
+        cause:
+          type: string
+          enum: [MOVED_OUTSIDE, POLICY_CHANGED, GROUP_CHANGED, UNKNOWN]
+        outsideMove:
+          $ref: '#/components/schemas/VmMoveInfo'
+        openMove:
+          $ref: '#/components/schemas/VmMoveInfo'
+        fix:
+          $ref: '#/components/schemas/ComplianceFix'
+
+    NoncompliantVmList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NoncompliantVm'
+        fixError:
+          type: string
+          nullable: true
+          description: Why the fixes could not be checked
+
+    ComplianceFixRequest:
+      type: object
+      required: [vmIds]
+      properties:
+        vmIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: uuid
+
+    ComplianceFixResult:
+      type: object
+      description: The move that fixes the VM, or why there is none.
+      required: [vmId]
+      properties:
+        vmId:
+          type: string
+          format: uuid
+        move:
+          $ref: '#/components/schemas/VmMoveInfo'
+        error:
+          type: string
+          nullable: true
+
+    ComplianceFixResults:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceFixResult'
+
   parameters:
     vmId:
       name: vmId
@@ -218,6 +355,70 @@ components:
             $ref: './commons.yaml#/components/schemas/Error'
 
 paths:
+  /datacenters/{datacenterId}/noncompliant-vms:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+    get:
+      tags: [VM Moves]
+      summary: List VMs that break a placement rule
+      description: >
+        Covers placement groups. In Enterprise also placement policies and CPU types, for callers
+        who may see policies.
+      operationId: listNoncompliantVms
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: withFix
+          in: query
+          required: false
+          description: Whether to ask the hypervisor what a fix would do, which takes longer
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: VMs of every tenant in the datacenter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NoncompliantVmList'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+
+  /datacenters/{datacenterId}/noncompliant-vms/fix:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+    post:
+      tags: [VM Moves]
+      summary: Move VMs to where the rules want them
+      description: >
+        Starts a move for each VM, to the server that fits best. A running VM that must not move
+        while it runs gets a move that waits until it is stopped.
+      operationId: fixNoncompliantVms
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComplianceFixRequest'
+      responses:
+        '202':
+          description: One result for each VM
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceFixResults'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+
   /datacenters/{datacenterId}/vm-moves:
     parameters:
       - $ref: './datacenters.yaml#/components/parameters/dcId'

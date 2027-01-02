@@ -79,6 +79,29 @@ public class VmMoves {
     return id;
   }
 
+  /** Writes down a move that somebody made at the hypervisor. */
+  public UUID addOutside(UUID vmId, UUID fromNodeId, UUID toNodeId) {
+    UUID id = UUID.randomUUID();
+    db.update(
+        "INSERT INTO vm_moves (id, vm_id, datacenter_id, from_node_id, to_node_id, cause, state,"
+            + " started_at, ended_at)"
+            + " SELECT :id, v.id, g.datacenter_id, :from, :to, 'OUTSIDE', 'DONE', now(), now()"
+            + " FROM vms v JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
+            + " WHERE v.id = :vm",
+        new MapSqlParameterSource("id", id)
+            .addValue("vm", vmId)
+            .addValue("from", fromNodeId)
+            .addValue("to", toNodeId));
+    return id;
+  }
+
+  /** Writes down who made a move at the hypervisor. */
+  public void setOutsideUser(UUID id, String user) {
+    db.update(
+        "UPDATE vm_moves SET outside_user = :user WHERE id = :id",
+        new MapSqlParameterSource("id", id).addValue("user", user));
+  }
+
   private static String text(UUID id) {
     return id == null ? null : id.toString();
   }

@@ -258,6 +258,58 @@ class ProxmoxVmDayTwoTest {
     assertTrue(config.contains("memory=2048") && config.contains("balloon=2048"), config);
   }
 
+  private Map<String, String> sent() {
+    return java.util.Arrays.stream(pve.lastRequest("PUT", VM + "/config").body().split("&"))
+        .map(pair -> pair.split("=", 2))
+        .collect(
+            java.util.stream.Collectors.toMap(
+                pair -> pair[0],
+                pair ->
+                    java.net.URLDecoder.decode(pair[1], java.nio.charset.StandardCharsets.UTF_8)));
+  }
+
+  @Test
+  void theMarkKeepsTheTagsAndNotesOfOthers() {
+    located();
+    pve.enqueueGet(
+        VM + "/config",
+        "{\"digest\":\"d1\",\"tags\":\"prod;web\",\"description\":\"Ask Ann\\nmuxon-vm=1\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    vms.mark(101);
+
+    assertEquals(
+        Map.of(
+            "digest", "d1",
+            "tags", "prod;web;muxon",
+            "description", ProxmoxVmDayTwo.MANAGED_NOTE + "\n\nAsk Ann\nmuxon-vm=1"),
+        sent());
+  }
+
+  @Test
+  void aVmThatIsMarkedIsLeftAlone() {
+    located();
+    pve.enqueueGet(
+        VM + "/config",
+        "{\"tags\":\"muxon\",\"description\":\"" + ProxmoxVmDayTwo.MANAGED_NOTE + "\"}");
+
+    vms.mark(101);
+
+    assertEquals(0, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void theNoteIsWrittenWhenTheTagIsRefused() {
+    located();
+    pve.enqueueGet(VM + "/config", "{}");
+    pve.enqueue("PUT", VM + "/config", 403, "{\"data\":null}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+
+    vms.mark(101);
+
+    assertEquals(Map.of("description", ProxmoxVmDayTwo.MANAGED_NOTE), sent());
+  }
+
   @Test
   void tellsProxmoxWhatIsGuaranteed() {
     located();

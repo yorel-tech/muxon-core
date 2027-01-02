@@ -28,6 +28,7 @@ import com.yorel.muxon.api.model.DeviceType;
 import com.yorel.muxon.api.model.DeviceTypeRequest;
 import com.yorel.muxon.api.model.VmDevice;
 import com.yorel.muxon.api.model.VmDeviceAddRequest;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
@@ -144,6 +145,7 @@ class VmDevicesTest extends StorageIntegrationTestBase {
             core.getBean(NodeRepository.class),
             core.getBean(NodeClusterRepository.class),
             store,
+            core.getBean(VmMoves.class),
             core.getBean(PlatformTransactionManager.class),
             ExclusiveWork.withinProcess(),
             20)

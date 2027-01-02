@@ -179,6 +179,14 @@ public interface VmProvider {
         VmOperationResult.failure("This provider cannot give VMs a part of their server"));
   }
 
+  /**
+   * Says on the hypervisor that Muxon manages the VM, for those who work there. Keeps what others
+   * wrote. Doing it twice changes nothing.
+   */
+  default CompletableFuture<VmOperationResult> markVm(UUID vmId, String externalVmId) {
+    return CompletableFuture.completedFuture(VmOperationResult.success(null));
+  }
+
   /** Take a snapshot of the VM's disks and, when asked, its memory. */
   default CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
     return CompletableFuture.completedFuture(

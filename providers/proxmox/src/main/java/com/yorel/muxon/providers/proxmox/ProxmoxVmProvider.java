@@ -454,6 +454,20 @@ public class ProxmoxVmProvider implements VmProvider {
   }
 
   @Override
+  public CompletableFuture<VmOperationResult> markVm(UUID vmId, String externalVmId) {
+    return async(
+        () -> {
+          try {
+            dayTwo().mark(vmid(externalVmId));
+            return VmOperationResult.success(null);
+          } catch (RuntimeException e) {
+            Interruptions.rethrow(e);
+            return VmOperationResult.failure(e.getMessage());
+          }
+        });
+  }
+
+  @Override
   public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
     return snapshotOperation(
         "snapshot",

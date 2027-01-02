@@ -226,6 +226,10 @@ paths:
     $ref: './vm_adoption.yaml#/paths/~1datacenters~1{datacenterId}~1adopted-vms~1{vmId}'
 
   # Moving VMs between servers (system-scoped)
+  /api/v1/datacenters/{datacenterId}/noncompliant-vms:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1noncompliant-vms'
+  /api/v1/datacenters/{datacenterId}/noncompliant-vms/fix:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1noncompliant-vms~1fix'
   /api/v1/datacenters/{datacenterId}/vm-moves:
     $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1vm-moves'
   /api/v1/datacenters/{datacenterId}/vm-moves/{moveId}/cancel:

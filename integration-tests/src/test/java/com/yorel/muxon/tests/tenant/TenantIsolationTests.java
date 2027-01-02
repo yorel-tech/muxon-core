@@ -25,6 +25,7 @@ import static org.hamcrest.Matchers.not;
 import com.yorel.muxon.tests.BaseIntegrationTest;
 import com.yorel.muxon.tests.RestConstants;
 import io.restassured.path.json.JsonPath;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
@@ -144,6 +145,14 @@ public class TenantIsolationTests extends BaseIntegrationTest {
         .then()
         .statusCode(403);
     as(accessToken).get("/datacenters/{dc}/vm-moves", datacenter).then().statusCode(404);
+
+    String broken = "/datacenters/{dc}/noncompliant-vms";
+    Map<String, List<String>> one = Map.of("vmIds", List.of(UUID.randomUUID().toString()));
+    as(tenantAdminToken).get(broken, datacenter).then().statusCode(403);
+    as(tenantAdminToken).body(one).post(broken + "/fix", datacenter).then().statusCode(403);
+    as(accessToken).get(broken, datacenter).then().statusCode(404);
+    as(accessToken).body(one).post(broken + "/fix", datacenter).then().statusCode(404);
+    as(accessToken).body("{\"vmIds\":[]}").post(broken + "/fix", datacenter).then().statusCode(400);
   }
 
   @Test

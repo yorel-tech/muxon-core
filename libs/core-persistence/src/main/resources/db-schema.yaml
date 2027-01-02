@@ -616,6 +616,7 @@ tables:
       placement_group_id: { type: uuid, nullable: true, references: placement_groups.id }
       cpu_type_id: { type: uuid, nullable: true, references: cpu_types.id }
       move_while_running: { type: boolean, nullable: false }
+      marked_at: { type: timestamptz, nullable: true }
 
   vm_moves:
     columns:
@@ -638,6 +639,16 @@ tables:
       created_at: { type: timestamptz, nullable: false }
       started_at: { type: timestamptz, nullable: true }
       ended_at: { type: timestamptz, nullable: true }
+      outside_user: { type: text, nullable: true }
+
+  placement_breaks:
+    columns:
+      vm_id: { type: uuid, nullable: false, primary_key: true, references: vms.id }
+      rule_kind: { type: text, nullable: false, primary_key: true }
+      rule_id: { type: uuid, nullable: false, primary_key: true }
+      cause: { type: text, nullable: false }
+      move_id: { type: uuid, nullable: true, references: vm_moves.id }
+      since: { type: timestamptz, nullable: false }
 
   vm_devices:
     columns:
