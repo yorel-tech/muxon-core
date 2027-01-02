@@ -127,7 +127,7 @@ components:
 
     PlacementCapabilities:
       type: object
-      description: Rules for where VMs run. In Core only the flags for groups can be true.
+      description: Rules for where VMs run. In Core only the flags for groups and for moving VMs can be true.
       properties:
         viewGroups: { type: boolean, description: "See placement groups (placement_group:read)." }
         manageGroups: { type: boolean, description: "Change placement groups (placement_group:manage)." }
@@ -135,6 +135,7 @@ components:
         managePolicies: { type: boolean, description: "Change placement policies and host groups (placement_policy:manage)." }
         viewHardware: { type: boolean, description: "See CPU types and device types with their servers (hardware_type:read)." }
         manageHardware: { type: boolean, description: "Change CPU types and device types (hardware_type:manage)." }
+        moveVms: { type: boolean, description: "Move VMs to another server (datacenter:manage)." }
 
     ShowbackCapabilities:
       type: object

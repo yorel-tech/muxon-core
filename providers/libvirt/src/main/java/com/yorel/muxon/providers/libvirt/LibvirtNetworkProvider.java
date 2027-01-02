@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.providers.network.NetworkProvider;
 import com.yorel.muxon.providers.network.NicAttachmentRef;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
@@ -23,6 +24,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import org.libvirt.Connect;
+import org.libvirt.LibvirtException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,26 +63,16 @@ public class LibvirtNetworkProvider implements NetworkProvider {
         () -> {
           String networkName = "muxon-subnet-" + spec.subnetId();
           try {
-            // Get a connection to any available hypervisor node
-            Connect conn = connectionManager.getAnyConnection();
-            if (conn == null) {
-              logger.warn(
-                  "No libvirt connection available; subnet {} created with stub handle",
-                  spec.subnetId());
-              return networkName;
-            }
-
             String networkXml = buildNetworkXml(networkName, spec);
-            try {
-              var network = conn.networkDefineXML(networkXml);
-              network.create();
-              network.setAutostart(true);
-              logger.info("Created libvirt network {} for subnet {}", networkName, spec.subnetId());
-            } catch (Exception e) {
-              // Network may already exist on this host — log and continue
-              logger.warn(
-                  "Libvirt network creation for {} returned: {}", networkName, e.getMessage());
-            }
+            // On every host, because its VMs can be on any of them. A host that is down now gets
+            // the network when the first VM moves there.
+            onEveryHost(
+                "create the network " + networkName,
+                conn -> {
+                  var network = conn.networkDefineXML(networkXml);
+                  network.create();
+                  network.setAutostart(true);
+                });
             return networkName;
           } catch (Exception e) {
             logger.error(
@@ -96,29 +88,37 @@ public class LibvirtNetworkProvider implements NetworkProvider {
   public CompletableFuture<Void> deleteSubnetSegment(String providerHandle) {
     return CompletableFuture.runAsync(
         () -> {
-          try {
-            Connect conn = connectionManager.getAnyConnection();
-            if (conn == null) {
-              logger.warn("No libvirt connection; skipping deletion of network {}", providerHandle);
-              return;
-            }
-            try {
-              var network = conn.networkLookupByName(providerHandle);
-              if (network.isActive() == 1) {
-                network.destroy();
-              }
-              network.undefine();
-              logger.info("Deleted libvirt network {}", providerHandle);
-            } catch (Exception e) {
-              logger.warn(
-                  "Libvirt network {} not found or already deleted: {}",
-                  providerHandle,
-                  e.getMessage());
-            }
-          } catch (Exception e) {
-            logger.error("Failed to delete libvirt network {}: {}", providerHandle, e.getMessage());
-          }
+          onEveryHost(
+              "delete the network " + providerHandle,
+              conn -> {
+                var network = conn.networkLookupByName(providerHandle);
+                if (network.isActive() == 1) {
+                  network.destroy();
+                }
+                network.undefine();
+              });
         });
+  }
+
+  @FunctionalInterface
+  private interface HostWork {
+    void on(Connect connection) throws LibvirtException;
+  }
+
+  /** A host where it fails, for example because it is done there already, holds up no other. */
+  private void onEveryHost(String what, HostWork work) {
+    List<NodeEntity> nodes = connectionManager.getActiveNodes();
+    if (nodes.isEmpty()) {
+      logger.warn("No libvirt host is ready to {}", what);
+    }
+    for (NodeEntity node : nodes) {
+      try {
+        work.on(connectionManager.getConnection(node.getId()));
+        logger.info("Libvirt node {}: {}", node.getName(), what);
+      } catch (LibvirtException | RuntimeException e) {
+        logger.warn("Libvirt node {} did not {}: {}", node.getName(), what, e.getMessage());
+      }
+    }
   }
 
   @Override

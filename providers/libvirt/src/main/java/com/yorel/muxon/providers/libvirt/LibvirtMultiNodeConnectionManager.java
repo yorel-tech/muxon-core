@@ -50,6 +50,15 @@ public class LibvirtMultiNodeConnectionManager {
     return connectionManager.getConnection();
   }
 
+  /** A connection of the caller's own, which the caller closes. */
+  Connect open(UUID nodeId) throws LibvirtException {
+    LibvirtConnectionManager connectionManager = getOrCreateConnectionManager(nodeId);
+    if (connectionManager == null) {
+      throw new IllegalStateException("Node not found or invalid: " + nodeId);
+    }
+    return connectionManager.open();
+  }
+
   public List<NodeEntity> getActiveNodes() {
     List<NodeEntity> allNodes = nodeRepository.findByProviderId(providerId);
     return allNodes.stream().filter(node -> node.getStatus() == Node.StatusEnum.READY).toList();

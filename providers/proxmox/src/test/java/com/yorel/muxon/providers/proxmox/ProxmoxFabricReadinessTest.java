@@ -93,12 +93,14 @@ class ProxmoxFabricReadinessTest {
   }
 
   @Test
-  void missingRightsForBackupsAndDevicesOnlyWarn() {
+  void missingRightsForBackupsDevicesAndMovesOnlyWarn() {
     InspectionResult granted = inspection(twoNodes(), Map.of(), true, PermissionVerdict.GRANTED);
     Map<String, PermissionVerdict> verdicts = new HashMap<>(granted.state().permissionVerdicts());
     ProxmoxRequiredPrivileges.BACKUP_PROBES.forEach(
         probe -> verdicts.put(probe.id(), PermissionVerdict.DENIED));
     ProxmoxRequiredPrivileges.DEVICE_PROBES.forEach(
+        probe -> verdicts.put(probe.id(), PermissionVerdict.DENIED));
+    ProxmoxRequiredPrivileges.MOVE_PROBES.forEach(
         probe -> verdicts.put(probe.id(), PermissionVerdict.DENIED));
 
     ProxmoxReadinessReport report =
@@ -117,6 +119,10 @@ class ProxmoxFabricReadinessTest {
     assertEquals(2, report.warnings().stream().filter(w -> w.startsWith("devices only: ")).count());
     assertTrue(
         report.warnings().stream().anyMatch(w -> w.contains("'Mapping.Use' on '/mapping/pci'")));
+    assertTrue(
+        report.warnings().stream()
+            .anyMatch(
+                w -> w.startsWith("moving VMs only: ") && w.contains("'VM.Migrate' on '/vms'")));
   }
 
   @Test

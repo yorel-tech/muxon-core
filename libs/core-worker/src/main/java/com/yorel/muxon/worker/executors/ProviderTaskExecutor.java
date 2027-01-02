@@ -88,6 +88,7 @@ public class ProviderTaskExecutor {
   @Autowired private StorageDiscoveryProviderRegistry storageDiscoveryProviderRegistry;
   @Autowired private JobEventPublisher jobEvents;
   @Autowired private NodeRepository nodeRepository;
+  @Autowired private VmMoveChecks moveChecks;
   @Autowired private NodeClusterRepository nodeClusterRepository;
 
   @Value("${muxon.provider.storage-discovery-execution-timeout-seconds:300}")
@@ -120,6 +121,15 @@ public class ProviderTaskExecutor {
     }
     if (Objects.equals(queueType, ProviderQueueCommands.INVENTORY_SYNC)) {
       processInventorySync(entry);
+      return;
+    }
+    if (Objects.equals(queueType, ProviderQueueCommands.MOVE_CHECK)) {
+      try {
+        commandQueue.completeWithPayload(entry, moveChecks.answer(entry));
+      } catch (RuntimeException e) {
+        Interruptions.rethrow(e);
+        commandQueue.markFailed(entry, e.getMessage());
+      }
       return;
     }
 

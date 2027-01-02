@@ -201,11 +201,14 @@ public class VmStateMachine {
   }
 
   public static VmStatus getTargetStateForTask(JobType jobType, JobStatus taskStatus) {
+    if (jobType == JobType.VM_MIGRATE) {
+      // The VM runs or stands still as before, on one server or the other.
+      return null;
+    }
     if (taskStatus == JobStatus.RUNNING) {
       return switch (jobType) {
         case VM_CREATE -> VmStatus.PROVISIONING;
         case VM_DELETE -> VmStatus.DELETING;
-        case VM_MIGRATE -> VmStatus.MIGRATING;
         case VM_RESIZE -> VmStatus.RESIZING;
         default -> null;
       };
@@ -217,7 +220,6 @@ public class VmStateMachine {
         case VM_STOP -> VmStatus.STOPPED;
         case VM_SUSPEND -> VmStatus.SUSPENDED;
         case VM_RESUME -> VmStatus.ACTIVE;
-        case VM_MIGRATE -> VmStatus.ACTIVE;
         case VM_RESIZE -> VmStatus.ACTIVE;
         default -> null;
       };

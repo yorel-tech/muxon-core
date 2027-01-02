@@ -390,6 +390,7 @@ public class BlueprintDeployService {
             .tenantDatacenterGrantId(grantId)
             .stackId(stackId)
             .tags(properties.tags())
+            .moveWhileRunning(properties.moveWhileRunning())
             .customization(properties.customization())
             .spec(spec);
     if (properties.template() != null) {

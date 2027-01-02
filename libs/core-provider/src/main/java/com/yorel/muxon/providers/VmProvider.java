@@ -185,6 +185,22 @@ public interface VmProvider {
         VmOperationResult.failure("Snapshots are not supported by this provider"));
   }
 
+  /** Says what keeps a VM from moving to other nodes. Changes nothing. */
+  default CompletableFuture<VmMoveCheck> checkMove(VmMoveCheckRequest request) {
+    return CompletableFuture.completedFuture(
+        VmMoveCheck.impossible("This provider cannot move VMs"));
+  }
+
+  /**
+   * Moves a VM to another node. A running VM keeps running, and a stopped one stays stopped. When
+   * the move fails or is cancelled, the VM stays where it was. The driver never skips a safety
+   * check of the hypervisor.
+   */
+  default CompletableFuture<VmMoveResult> moveVm(VmMoveRequest request) {
+    return CompletableFuture.completedFuture(
+        VmMoveResult.failed(null, "This provider cannot move VMs"));
+  }
+
   /** Attach an ISO (file path on provider storage) to a running or defined VM. */
   CompletableFuture<VmOperationResult> attachIso(VmIsoAttachProviderRequest request);
 

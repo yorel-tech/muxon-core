@@ -17,6 +17,7 @@ package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.grpc.workflow.v1.CancelJobRequest;
 import com.yorel.muxon.grpc.workflow.v1.CancelJobResponse;
 import com.yorel.muxon.grpc.workflow.v1.GetJobRequest;
@@ -63,6 +64,8 @@ public class JobsController {
   @Autowired private JobTargetNameService jobTargetNameService;
 
   @Autowired private OperationErrorText operationErrorText;
+
+  @Autowired private VmMoves moves;
 
   /**
    * List jobs, optionally filtered by entity.
@@ -160,6 +163,17 @@ public class JobsController {
   public ResponseEntity<?> cancelJob(
       @PathVariable UUID jobId, @RequestBody(required = false) Map<String, String> body) {
     try {
+      if (moves.runningOfJob(jobId).isPresent()) {
+        // Ending the job alone would leave the hypervisor at work.
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(
+                Map.of(
+                    "accepted",
+                    false,
+                    "error",
+                    "This job moves the VM to another server. A system administrator can cancel the"
+                        + " move. Stopping the VM cancels it as well."));
+      }
       String reason =
           body != null
               ? body.getOrDefault("reason", "User requested cancellation")

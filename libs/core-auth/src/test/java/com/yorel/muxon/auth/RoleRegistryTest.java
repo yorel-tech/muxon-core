@@ -102,7 +102,7 @@ class RoleRegistryTest {
   }
 
   @Test
-  void placementGroupsAreInCoreAndTheOtherPlacementActionsAreNot() {
+  void placementGroupsAndMovesAreInCoreAndTheOtherPlacementActionsAreNot() {
     PermissionRegistry registry = PermissionRegistry.coreOnly();
     registry.register(
         "enterprise",
@@ -119,6 +119,7 @@ class RoleRegistryTest {
 
     assertEquals(true, operator.get("manageGroups"));
     assertEquals(false, operator.get("viewPolicies"));
+    assertEquals(false, operator.get("moveVms"));
     assertEquals(true, user.get("viewGroups"));
     assertEquals(false, user.get("manageGroups"));
     assertEquals(
@@ -128,7 +129,8 @@ class RoleRegistryTest {
             "viewPolicies", false,
             "managePolicies", false,
             "viewHardware", false,
-            "manageHardware", false),
+            "manageHardware", false,
+            "moveVms", true),
         roles.getCapabilitiesForRoles(List.of(RoleRegistry.SYSTEM_ADMIN)).get("placement"));
   }
 

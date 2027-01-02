@@ -25,7 +25,7 @@ import com.yorel.muxon.grpc.workflow.v1.DeleteVMBackupRequest;
 import com.yorel.muxon.grpc.workflow.v1.DeleteVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.DetachIsoVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
-import com.yorel.muxon.grpc.workflow.v1.MigrateVMRequest;
+import com.yorel.muxon.grpc.workflow.v1.MoveVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PowerOffVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PowerOnVMRequest;
 import com.yorel.muxon.grpc.workflow.v1.PublishVMTemplateRequest;
@@ -235,27 +235,19 @@ public class VmWorkflowGrpcService extends VMWorkflowServiceGrpc.VMWorkflowServi
   }
 
   @Override
-  public void migrateVM(MigrateVMRequest request, StreamObserver<JobResponse> responseObserver) {
+  public void moveVM(MoveVMRequest request, StreamObserver<JobResponse> responseObserver) {
     handleRequest(
         responseObserver,
         () -> {
-          log.debug(
-              "VM workflow gRPC migrateVM: vmId={}, correlationId={}, targetNodeIdSet={}, grantIdSet={}",
-              request.getVmId(),
-              request.getCorrelationId(),
-              !request.getTargetNodeId().isBlank(),
-              !request.getGrantId().isBlank());
           Map<String, Object> payload =
               simpleVmPayload(request.getExternalId(), request.getGrantId());
-          if (!request.getTargetNodeId().isBlank()) {
-            payload.put("targetNodeId", request.getTargetNodeId());
-          }
+          payload.put("moveId", request.getMoveId());
           return jobService.createJob(
               JobType.VM_MIGRATE,
               EntityType.VM,
               UUID.fromString(request.getVmId()),
               request.getCorrelationId(),
-              "VM_MIGRATE_COMMAND",
+              VmQueueCommands.MOVE,
               payload);
         });
   }

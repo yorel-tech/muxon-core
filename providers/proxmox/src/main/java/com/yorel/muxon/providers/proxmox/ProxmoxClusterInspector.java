@@ -148,7 +148,10 @@ public final class ProxmoxClusterInspector {
       }
     }
     for (List<CapabilityProbe> optional :
-        List.of(ProxmoxRequiredPrivileges.BACKUP_PROBES, ProxmoxRequiredPrivileges.DEVICE_PROBES)) {
+        List.of(
+            ProxmoxRequiredPrivileges.BACKUP_PROBES,
+            ProxmoxRequiredPrivileges.DEVICE_PROBES,
+            ProxmoxRequiredPrivileges.MOVE_PROBES)) {
       for (CapabilityProbe probe : optional) {
         verdicts.put(
             probe.id(),

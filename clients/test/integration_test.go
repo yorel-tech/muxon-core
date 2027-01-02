@@ -312,6 +312,14 @@ func TestCLI(t *testing.T) {
 	if out := ok("vm", "list"); !strings.Contains(out, "web") {
 		t.Error(out)
 	}
+	ok("vm", "update", "web", "--move-while-running=false")
+	if out := ok("vm", "get", "web", "-o", "json"); !strings.Contains(out, `"moveWhileRunning": false`) {
+		t.Error(out)
+	}
+	ok("vm", "moves", "--datacenter", dc)
+	if out, err := run("vm", "move", "web"); err == nil || !strings.Contains(err.Error(), "409") {
+		t.Errorf("a VM that was never built: %v\n%s", err, out)
+	}
 	if out := ok("job", "list"); !strings.Contains(out, "VM_CREATE") {
 		t.Error(out)
 	}

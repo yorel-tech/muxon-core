@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -213,7 +214,7 @@ class ProviderUsageRefresherTest {
     assertEquals(List.of("local", "nfs"), first.getStorages());
     assertEquals(1, first.getOtherGuests());
     assertEquals(1024, first.getOtherMemoryMb());
-    verify(placements).moved(moved, first.getId());
+    verify(placements).moved(eq(moved), eq(first.getId()), any());
     // The mappings could not be read, which says nothing about the devices.
     assertNull(first.getDevices());
   }

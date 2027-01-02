@@ -432,6 +432,7 @@ public final class ProxmoxFabricReadiness {
       }
       warnOf("backups only", ProxmoxRequiredPrivileges.BACKUP_PROBES, verdicts);
       warnOf("devices only", ProxmoxRequiredPrivileges.DEVICE_PROBES, verdicts);
+      warnOf("moving VMs only", ProxmoxRequiredPrivileges.MOVE_PROBES, verdicts);
     }
 
     private void warnOf(

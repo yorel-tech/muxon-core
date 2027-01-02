@@ -61,6 +61,19 @@ muxon vm create ai --datacenter east --compute-profile Large --disk 100 --cpu-ty
 muxon placement-group add-vm db web --datacenter east   # web stays on its server
 ```
 
+Platform administrators move VMs to another server of their datacenter:
+
+```bash
+muxon vm move-targets web            # which servers fit, and why the others do not
+muxon vm move web --to pve2          # without --to, Muxon chooses the server
+muxon vm move db --when-stopped      # waits until the VM is stopped for another reason
+muxon vm moves --datacenter east
+muxon vm cancel-move db
+```
+
+`muxon vm create --move-while-running=false` and `muxon vm update db --move-while-running=false` mark a VM that
+must not be moved while it runs.
+
 `muxon datacenter` shows how much of a datacenter is given out, and says whether its VMs may have more memory than its
 servers. Guarantees (Enterprise) are a part of the limits of a tenant, or an amount for one VM:
 
@@ -101,7 +114,7 @@ See [`examples/basic`](examples/basic/main.tf).
 | `muxon_security_group_rule` | none | `tenant_id/vpc_id/security_group_id/id` |
 | `muxon_stack` | name, description | `tenant_id/datacenter_id/id` |
 | `muxon_placement_group` | name, rule, strength | `tenant_id/datacenter_id/id` |
-| `muxon_vm` | description, backup policy, placement group, guarantee | `tenant_id/id` |
+| `muxon_vm` | description, backup policy, placement group, guarantee, `move_while_running` | `tenant_id/id` |
 
 A change that cannot be made in place replaces the object, which destroys a VM and its disks. Check the
 plan.
@@ -116,6 +129,10 @@ has. An empty text means no backups.
 `placement_group_id` needs a datacenter with at least three servers, and `cpu_type` and `device` blocks need
 Enterprise. Another group does not move a VM, and another CPU type or device replaces it. `max_devices` of a
 grant says how many devices the tenant can use.
+
+`move_while_running = false` keeps Muxon from moving the VM to another server while it runs, which can pause it
+for a moment. The VM then only moves while it is stopped. Terraform does not move VMs, and a VM that was moved
+causes no change in the plan.
 
 `guaranteed_cpu_percent` and `guaranteed_memory_percent` of a grant, and `guaranteed_cpus` and `guaranteed_memory_mb` of a
 VM need Enterprise. A VM without them gets the percentage of its tenant.

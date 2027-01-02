@@ -96,6 +96,7 @@ import com.yorel.muxon.services.content.ContentLibraryProviderPathBuilder;
 import com.yorel.muxon.services.content.ContentLibraryService;
 import com.yorel.muxon.services.leases.LeaseService;
 import com.yorel.muxon.services.leases.LeaseTarget;
+import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.services.storage.DefaultStorageClassService;
 import com.yorel.muxon.services.storage.StorageClassValidationService;
@@ -201,6 +202,10 @@ public class VmsService {
   @Autowired private TransactionalGrantProviderResolver grantProviderResolver;
 
   @Autowired private LeaseService leaseService;
+
+  @Autowired private VmMoveJobs moveJobs;
+
+  @Autowired private AuditService auditService;
 
   @PersistenceContext private EntityManager entityManager;
 
@@ -432,6 +437,10 @@ public class VmsService {
         finalSpec,
         vm);
     vm.setSpec(vmSpecToJson(finalSpec));
+    if (request.getMoveWhileRunning() != null) {
+      requireMovableWhileRunning(vm, request.getMoveWhileRunning());
+      vm.setMoveWhileRunning(request.getMoveWhileRunning());
+    }
     vm.setStatus(com.yorel.muxon.api.enums.VmStatus.PENDING);
     vm.setPowerState(com.yorel.muxon.api.enums.VmPowerState.UNKNOWN);
     vm.setCreatedAt(Instant.now());
@@ -711,11 +720,47 @@ public class VmsService {
     if (request.getContentItemId() != null) {
       vm.setContentItemId(request.getContentItemId());
     }
+    Boolean moveWhileRunning = request.getMoveWhileRunning();
+    boolean marks = moveWhileRunning != null && moveWhileRunning != vm.isMoveWhileRunning();
+    if (moveWhileRunning != null) {
+      requirePermissionForTenant(tenantId, Permission.VM_MANAGE);
+      requireMovableWhileRunning(vm, moveWhileRunning);
+      if (marks && moveJobs.isMoving(vmId)) {
+        throw beingMoved();
+      }
+      vm.setMoveWhileRunning(moveWhileRunning);
+    }
 
     vm.setUpdatedAt(Instant.now());
     VmEntity saved = vmRepository.save(vm);
+    if (marks) {
+      auditMark(tenantId, saved);
+    }
 
     return withRelatedData(saved);
+  }
+
+  /** A VM with devices of its server never moves while it runs, whatever anyone asks for. */
+  private void requireMovableWhileRunning(VmEntity vm, boolean wanted) {
+    if (wanted && VmSpecs.hasDevices(objectMapper.readTree(vm.getSpec()))) {
+      throw new IllegalStateException(
+          "This VM has devices of its server, such as a GPU, so it cannot be moved while it runs.");
+    }
+  }
+
+  private void auditMark(UUID tenantId, VmEntity vm) {
+    Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+    auditService.logAction(
+        "vm:move-while-running",
+        auth != null && auth.getPrincipal() instanceof UserPrincipal caller
+            ? idpUserRepository.findByExternalId(caller.id()).stream().findFirst().orElse(null)
+            : null,
+        tenantDatacenterGrantRepository
+            .findByIdAndTenant_Id(vm.getTenantDatacenterGrantId(), tenantId)
+            .map(TenantDatacenterGrantEntity::getTenant)
+            .orElse(null),
+        vm.getId(),
+        Map.of("name", vm.getName(), "moveWhileRunning", vm.isMoveWhileRunning()));
   }
 
   private Vm withRelatedData(VmEntity entity) {
@@ -726,11 +771,13 @@ public class VmsService {
 
   public VmOperationResponse startVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
-    requireNoTransfer(vm);
+    requireNoBackup(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.STOPPED) {
       throw new IllegalStateException("VM must be stopped to start");
     }
     leaseService.requireNotExpired(vm);
+    // The queue then starts the VM after the move, on its new server.
+    moveJobs.startWaiting(vmId);
     PowerOnVMRequest grpc =
         PowerOnVMRequest.newBuilder()
             .setVmId(vm.getId().toString())
@@ -748,10 +795,11 @@ public class VmsService {
 
   public VmOperationResponse stopVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
-    requireNoTransfer(vm);
+    requireNoBackup(vm);
     if (vm.getStatus() != com.yorel.muxon.api.enums.VmStatus.ACTIVE) {
       throw new IllegalStateException("VM must be running to stop");
     }
+    moveJobs.makeWay(vmId);
     log.debug(
         "VM stop gRPC: vmId={}, grantId={}, externalIdSet={}",
         vmId,
@@ -769,8 +817,9 @@ public class VmsService {
 
   public VmOperationResponse restartVm(UUID tenantId, UUID vmId) {
     VmEntity vm = requireVmForTenant(tenantId, vmId);
-    requireNoTransfer(vm);
+    requireNoBackup(vm);
     leaseService.requireNotExpired(vm);
+    moveJobs.makeWay(vmId);
     JobResponse job =
         vmWorkflowStub.restartVM(
             RestartVMRequest.newBuilder()
@@ -824,8 +873,9 @@ public class VmsService {
     if (vm.getStatus() == com.yorel.muxon.api.enums.VmStatus.DELETED) {
       throw new IllegalStateException("The VM is already deleted");
     }
-    requireNoTransfer(vm);
+    requireNoBackup(vm);
     actions.check(vm, VmAction.DELETE);
+    moveJobs.giveUp(vmId);
     log.debug(
         "VM delete gRPC: vmId={}, grantId={}, externalIdSet={}",
         vmId,
@@ -1261,8 +1311,20 @@ public class VmsService {
     return response;
   }
 
-  /** The hypervisor refuses to change a VM while it copies its disks. */
+  /** The hypervisor refuses to change a VM while it copies its disks or moves it. */
   private void requireNoTransfer(VmEntity vm) {
+    requireNoBackup(vm);
+    if (moveJobs.isMoving(vm.getId())) {
+      throw beingMoved();
+    }
+  }
+
+  private static IllegalStateException beingMoved() {
+    return new IllegalStateException(
+        "The VM is being moved to another server. Try again when that is done.");
+  }
+
+  private void requireNoBackup(VmEntity vm) {
     boolean busy =
         jobRepository
             .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
@@ -1308,6 +1370,10 @@ public class VmsService {
     vm.setTenantDatacenterGrantId(entity.getTenantDatacenterGrantId());
     vm.setStackId(entity.getStackId());
     vm.setSpec(readSpec(entity));
+    vm.setMoveWhileRunning(
+        entity.isMoveWhileRunning()
+            && (entity.getSpec() == null
+                || !VmSpecs.hasDevices(objectMapper.readTree(entity.getSpec()))));
     if (showsInfrastructure) {
       vm.setProviderId(entity.getProviderId());
       vm.setNodeId(entity.getNodeId());

@@ -18,7 +18,7 @@ service VMWorkflowService {
   rpc RestartVM(RestartVMRequest)                returns (JobResponse);
   rpc SuspendVM(SuspendVMRequest)                returns (JobResponse);
   rpc ResumeVM(ResumeVMRequest)                  returns (JobResponse);
-  rpc MigrateVM(MigrateVMRequest)                returns (JobResponse);
+  rpc MoveVM(MoveVMRequest)                      returns (JobResponse);
   rpc AttachIso(AttachIsoVMRequest)              returns (JobResponse);
   rpc DetachIso(DetachIsoVMRequest)              returns (JobResponse);
   rpc PublishVMTemplate(PublishVMTemplateRequest) returns (JobResponse);
@@ -90,11 +90,12 @@ message ResumeVMRequest {
   string correlation_id = 4;
 }
 
-message MigrateVMRequest {
+// move_id: the row in vm_moves that says where the VM goes.
+message MoveVMRequest {
   string vm_id          = 1;
   string external_id    = 2;
   string grant_id       = 3;
-  string target_node_id = 4;  // optional; orchestrator will pick one if empty
+  string move_id        = 4;
   string correlation_id = 5;
 }
 

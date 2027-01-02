@@ -21,8 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -34,6 +36,7 @@ import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmIsoDetachRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
+import com.yorel.muxon.api.model.VmUpdateRequest;
 import com.yorel.muxon.auth.AuthorizationService;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.Scope;
@@ -42,14 +45,17 @@ import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
+import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.leases.LeaseService;
+import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.web.exceptions.ActionNotAllowedException;
 import java.time.Instant;
 import java.util.List;
@@ -58,8 +64,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.mockito.InOrder;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -77,6 +86,10 @@ class VmsServiceOperationTest {
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final AuthorizationService authorization = mock(AuthorizationService.class);
   private final LeaseService leases = mock(LeaseService.class);
+  private final VmMoveJobs moves = mock(VmMoveJobs.class);
+  private final AuditService audit = mock(AuditService.class);
+  private final TenantDatacenterGrantRepository grants =
+      mock(TenantDatacenterGrantRepository.class);
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final VmsService service = new VmsService();
   private final VmEntity vm = new VmEntity();
@@ -90,6 +103,11 @@ class VmsServiceOperationTest {
     ReflectionTestUtils.setField(service, "vmRelatedDataService", mock(VmRelatedDataService.class));
     ReflectionTestUtils.setField(service, "nodeRepository", nodes);
     ReflectionTestUtils.setField(service, "leaseService", leases);
+    ReflectionTestUtils.setField(service, "moveJobs", moves);
+    ReflectionTestUtils.setField(service, "auditService", audit);
+    ReflectionTestUtils.setField(service, "tenantDatacenterGrantRepository", grants);
+    ReflectionTestUtils.setField(service, "idpUserRepository", mock(IdpUserRepository.class));
+    ReflectionTestUtils.setField(service, "authorizationService", authorization);
     ReflectionTestUtils.setField(
         service, "infrastructureAccess", new InfrastructureAccess(authorization));
     vm.setId(UUID.randomUUID());
@@ -262,6 +280,91 @@ class VmsServiceOperationTest {
 
   private String installFrom(UUID isoId) {
     return objectMapper.writeValueAsString(new InstallSpec(isoId, null));
+  }
+
+  private static JobResponse job(UUID id) {
+    return JobResponse.newBuilder().setJobId(id.toString()).build();
+  }
+
+  @Test
+  void stopRestartAndDeleteCancelAMoveAndAreCarriedOut() {
+    when(moves.isMoving(vm.getId())).thenReturn(true);
+    when(workflow.powerOffVM(any())).thenReturn(job(jobId));
+    when(workflow.restartVM(any())).thenReturn(job(jobId));
+    when(workflow.deleteVM(any())).thenReturn(job(jobId));
+
+    service.stopVm(tenantId, vm.getId());
+    service.restartVm(tenantId, vm.getId());
+    verify(moves, times(2)).makeWay(vm.getId());
+    service.deleteVm(tenantId, vm.getId());
+    verify(moves).giveUp(vm.getId());
+  }
+
+  @Test
+  void nothingElseChangesAVmThatIsBeingMoved() {
+    vm.setInstall(installFrom(UUID.randomUUID()));
+    when(moves.isMoving(vm.getId())).thenReturn(true);
+
+    for (Executable change :
+        List.<Executable>of(
+            () -> service.suspendVm(tenantId, vm.getId()),
+            this::ejectInstallIso,
+            () ->
+                service.patchVm(
+                    tenantId, vm.getId(), new VmUpdateRequest().moveWhileRunning(false)))) {
+      IllegalStateException refused = assertThrows(IllegalStateException.class, change);
+      assertEquals(true, refused.getMessage().contains("being moved"));
+    }
+    verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void aStartIsQueuedAfterTheWaitingMove() {
+    vm.setStatus(VmStatus.STOPPED);
+    when(moves.isMoving(vm.getId())).thenReturn(true);
+    when(workflow.powerOnVM(any())).thenReturn(job(jobId));
+
+    service.startVm(tenantId, vm.getId());
+
+    InOrder order = inOrder(moves, workflow);
+    order.verify(moves).startWaiting(vm.getId());
+    order.verify(workflow).powerOnVM(any());
+  }
+
+  @Test
+  void theMarkIsStoredShownAndAudited() {
+    vm.setName("web");
+    when(vms.save(vm)).thenReturn(vm);
+    assertEquals(true, service.getVm(tenantId, vm.getId()).getMoveWhileRunning());
+
+    Vm shown = service.patchVm(tenantId, vm.getId(), new VmUpdateRequest().moveWhileRunning(false));
+    assertEquals(false, shown.getMoveWhileRunning());
+    service.patchVm(tenantId, vm.getId(), new VmUpdateRequest().moveWhileRunning(false));
+    service.patchVm(tenantId, vm.getId(), new VmUpdateRequest().description("other"));
+
+    assertEquals(false, vm.isMoveWhileRunning());
+    verify(audit, times(1))
+        .logAction(eq("vm:move-while-running"), any(), any(), eq(vm.getId()), any());
+  }
+
+  @Test
+  void theMarkNeedsTheRightToManageTheVm() {
+    signIn(false);
+
+    assertThrows(
+        AccessDeniedException.class,
+        () -> service.patchVm(tenantId, vm.getId(), new VmUpdateRequest().moveWhileRunning(false)));
+    assertEquals(true, vm.isMoveWhileRunning());
+  }
+
+  @Test
+  void aVmWithDevicesCannotBeMadeToMoveWhileItRuns() {
+    vm.setSpec("{\"devices\":[{\"type\":\"gpu\",\"count\":1}]}");
+
+    assertEquals(false, service.getVm(tenantId, vm.getId()).getMoveWhileRunning());
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.patchVm(tenantId, vm.getId(), new VmUpdateRequest().moveWhileRunning(true)));
   }
 
   @Test

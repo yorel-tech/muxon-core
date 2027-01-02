@@ -99,7 +99,10 @@ public interface EntityEventQueue {
     String VM_DELETED = "vm.deleted";
     String VM_DELETION_FAILED = "vm.deletion.failed";
     String VM_OPERATION_FAILED = "vm.operation.failed";
-    String VM_MIGRATED = "vm.migrated";
+
+    /** A move is over, whether it worked or not. */
+    String VM_MOVE_ENDED = "vm.move.ended";
+
     String VM_ISO_ATTACHED = "vm.iso.attached";
     String VM_ISO_DETACHED = "vm.iso.detached";
     String VM_DEVICE_CHANGED = "vm.device.changed";

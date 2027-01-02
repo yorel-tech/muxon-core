@@ -136,6 +136,9 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			compute["guaranteedCpus"], compute["guaranteedMemoryMb"] = asked["guaranteedCpus"], asked["guaranteedMemoryMb"]
 		}
 		req["spec"].(map[string]any)["compute"] = compute
+		if req["moveWhileRunning"] == nil {
+			req["moveWhileRunning"] = true
+		}
 		if group := req["placement_group_id"]; group != nil {
 			req["placement_group"] = map[string]any{"id": group, "name": group, "state": "UNKNOWN"}
 		}
@@ -165,7 +168,9 @@ func (s *vmServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPatch:
 		var req map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		s.vm["description"] = req["description"]
+		for name, value := range req {
+			s.vm[name] = value
+		}
 		_ = json.NewEncoder(w).Encode(s.vm)
 	case r.Method == http.MethodDelete:
 		s.vm = nil
@@ -333,6 +338,32 @@ resource "muxon_placement_group" "other" {
 	}
 	if len(s.groups) != 0 {
 		t.Errorf("groups were left: %v", s.groups)
+	}
+}
+
+func TestMoveWhileRunningChangesInPlace(t *testing.T) {
+	needsTerraform(t)
+	s := &vmServer{jobStatus: "COMPLETED"}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	with := func(line string) string {
+		return strings.Replace(config(srv.URL, "one"), "  disk {", line+"\n  disk {", 1)
+	}
+	is := func(value string) resource.TestCheckFunc {
+		return resource.TestCheckResourceAttr("muxon_vm.web", "move_while_running", value)
+	}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{Config: with("  move_while_running = false"), Check: is("false")},
+			{ResourceName: "muxon_vm.web", ImportState: true, ImportStateId: "t/vm1", ImportStateVerify: true},
+			{Config: with("  move_while_running = true"), Check: is("true")},
+			// Leaving it out keeps what the VM has.
+			{Config: with(""), PlanOnly: true},
+		},
+	})
+	if len(s.creates) != 1 || !strings.Contains(s.creates[0], `"moveWhileRunning":false`) {
+		t.Errorf("creates %v", s.creates)
 	}
 }
 

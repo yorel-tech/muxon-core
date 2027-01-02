@@ -171,6 +171,7 @@ public class VmTaskExecutor {
   @Autowired private PlacementStore placementStore;
   @Autowired private NodeBuildSlots nodeBuildSlots;
   @Autowired private VmBackupCommands backupCommands;
+  @Autowired private VmMoveCommands moveCommands;
   @Autowired private ExclusiveWork exclusiveWork;
 
   @Autowired(required = false)
@@ -247,7 +248,7 @@ public class VmTaskExecutor {
         case "VM_ATTACH_ISO_COMMAND" -> processVmAttachIsoCommand(entry);
         case "VM_DETACH_ISO_COMMAND" -> processVmDetachIsoCommand(entry);
         case "VM_PUBLISH_TEMPLATE_COMMAND" -> processVmPublishTemplateCommand(entry);
-        case "VM_MIGRATE_COMMAND" -> processVmMigrateCommand(entry);
+        case VmQueueCommands.MOVE -> processMoveCommand(entry);
         case "VM_DEVICE_CHANGE_COMMAND" -> processVmDeviceChangeCommand(entry);
         case VmQueueCommands.RESIZE -> processVmResizeCommand(entry);
         case VmQueueCommands.SNAPSHOT_CREATE ->
@@ -967,25 +968,26 @@ public class VmTaskExecutor {
             job -> job.getJobType() == JobType.VM_CREATE || job.getJobType() == JobType.VM_RESTORE);
   }
 
-  // ── VM Migrate ────────────────────────────────────────────────────────────
+  // ── VM Move ───────────────────────────────────────────────────────────────
 
-  @Transactional
-  protected void processVmMigrateCommand(CommandMessage entry) {
-    // Placeholder — migration requires provider-level support (e.g. live migration).
-    // Emit operation.failed for now so the job status reflects correctly.
-    UUID vmId = entry.entityId();
-    Object targetNode = entry.payload() != null ? entry.payload().get("targetNodeId") : null;
-    log.debug(
-        "VM migrate (not implemented): vmId={}, commandId={}, targetNodeIdPayload={}",
-        vmId,
-        entry.id(),
-        targetNode);
-    publishEntityEvent(
-        EntityEventTypes.VM_OPERATION_FAILED,
-        vmId,
-        entry.id(),
-        Map.of("operation", "MIGRATE", "message", "Migration not yet implemented by provider"));
-    failTask(entry, "Migration not yet implemented");
+  protected void processMoveCommand(CommandMessage entry) {
+    VmEntity vm = requireVm(entry.entityId(), entry);
+    if (vm == null) return;
+    VmMoveCommands.Outcome outcome = moveCommands.run(entry, vm);
+    if (outcome.event() != null) {
+      publishEntityEvent(EntityEventTypes.VM_MOVE_ENDED, vm.getId(), entry.id(), outcome.event());
+    }
+    switch (outcome.ending()) {
+      case DONE -> completeTask(entry);
+      case FAILED -> failTask(entry, outcome.error());
+      case CANCELLED ->
+          settle(
+              entry,
+              () -> commandQueue.markCompleted(entry),
+              TaskEventTypes.CANCELLED,
+              buildTaskPayload(entry, Map.of()));
+      default -> throw new IllegalStateException("Unknown ending " + outcome.ending());
+    }
   }
 
   // ── Attach / Detach ISO ───────────────────────────────────────────────────

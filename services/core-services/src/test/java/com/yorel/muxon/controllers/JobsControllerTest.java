@@ -19,10 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.moves.VmMove;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.ContentLibraryRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
@@ -37,6 +40,7 @@ import com.yorel.muxon.services.OperationErrorTextTest;
 import com.yorel.muxon.services.task.JobTargetNameService;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,11 +56,13 @@ class JobsControllerTest {
   private final JobQueryServiceBlockingStub stub = mock(JobQueryServiceBlockingStub.class);
   private final VmRepository vms = mock(VmRepository.class);
   private final InfrastructureAccess infrastructure = mock(InfrastructureAccess.class);
+  private final VmMoves moves = mock(VmMoves.class);
   private final JobsController controller = new JobsController();
 
   @BeforeEach
   void setUp() {
     ReflectionTestUtils.setField(controller, "jobQueryStub", stub);
+    ReflectionTestUtils.setField(controller, "moves", moves);
     ReflectionTestUtils.setField(
         controller, "operationErrorText", new OperationErrorText(infrastructure));
     ReflectionTestUtils.setField(
@@ -82,6 +88,15 @@ class JobsControllerTest {
                 .addJobs(job("PROVIDER", DELETED_PROVIDER, "PROVIDER_SYNC"))
                 .setTotal(2)
                 .build());
+  }
+
+  @Test
+  void theJobOfAMoveIsNotEndedWhileTheHypervisorWorksOn() {
+    UUID job = UUID.randomUUID();
+    when(moves.runningOfJob(job)).thenReturn(Optional.of(mock(VmMove.class)));
+
+    assertEquals(409, controller.cancelJob(job, null).getStatusCode().value());
+    verify(stub, never()).cancelJob(any());
   }
 
   @Test
