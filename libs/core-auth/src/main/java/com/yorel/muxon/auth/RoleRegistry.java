@@ -172,9 +172,11 @@ public class RoleRegistry {
               .filter(permissionRegistry::isAvailable)
               .collect(Collectors.toUnmodifiableSet());
       case WORKLOAD_OPERATOR, WORKLOAD_USER ->
-          Stream.concat(
+          Stream.of(
                   FIXED_PERMISSIONS.get(roleName).stream().map(Permission::getAction),
-                  EDITION_ACTIONS.get(roleName).stream().filter(permissionRegistry::isAvailable))
+                  EDITION_ACTIONS.get(roleName).stream().filter(permissionRegistry::isAvailable),
+                  permissionRegistry.actionsGivenTo(roleName).stream())
+              .flatMap(actions -> actions)
               .collect(Collectors.toUnmodifiableSet());
       default ->
           customRoles.actionsOf(roleName).stream()

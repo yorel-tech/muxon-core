@@ -15,10 +15,13 @@
  */
 package com.yorel.muxon.auth;
 
+import com.yorel.muxon.services.plugin.PluginRoutes;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -35,6 +38,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  *   <li>{@link RequiresPermission} / {@link RequiresAnyPermission}: requires the action, checked in
  *       the tenant of a {@code /api/v1/tenants/{tenantId}/...} path, otherwise for the whole
  *       platform. {@link AllowsTenantRoles} accepts a role held in any tenant instead.
+ *   <li>{@link PluginRoute}: requires the permission of the route in the manifest of the plugin.
  *   <li>No marker, or more than one: denied with HTTP 403 (deny by default).
  * </ul>
  */
@@ -47,11 +51,17 @@ public class PermissionInterceptor implements HandlerInterceptor {
   private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
   private final AuthorizationService authorizationService;
   private final PermissionRegistry permissionRegistry;
+  private PluginRoutes pluginRoutes;
 
   public PermissionInterceptor(
       AuthorizationService authorizationService, PermissionRegistry permissionRegistry) {
     this.authorizationService = authorizationService;
     this.permissionRegistry = permissionRegistry;
+  }
+
+  @Autowired
+  void setPluginRoutes(PluginRoutes pluginRoutes) {
+    this.pluginRoutes = pluginRoutes;
   }
 
   @Override
@@ -88,6 +98,10 @@ public class PermissionInterceptor implements HandlerInterceptor {
       return true;
     }
 
+    if (marker.kind() == AuthorizationMarkers.Kind.PLUGIN_ROUTE) {
+      return isPluginRouteAllowed(user, request, response);
+    }
+
     String tenantId = extractTenantIdFromPath(request.getRequestURI());
     boolean anyTenant = AuthorizationMarkers.allowsTenantRoles(handlerMethod);
     for (String action : marker.actions()) {
@@ -97,6 +111,23 @@ public class PermissionInterceptor implements HandlerInterceptor {
       }
     }
 
+    response.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
+    return false;
+  }
+
+  private boolean isPluginRouteAllowed(
+      UserPrincipal user, HttpServletRequest request, HttpServletResponse response)
+      throws IOException {
+    PluginRoutes.Match match = pluginRoutes.find(request).orElse(null);
+    if (match == null) {
+      response.sendError(HttpServletResponse.SC_NOT_FOUND, "Not found");
+      return false;
+    }
+    String action = match.route().permission();
+    String tenantId = match.tenantId() == null ? null : match.tenantId().toString();
+    if (permissionRegistry.isAvailable(action) && isActionAllowed(user, action, tenantId, false)) {
+      return true;
+    }
     response.sendError(HttpServletResponse.SC_FORBIDDEN, "Insufficient permissions");
     return false;
   }

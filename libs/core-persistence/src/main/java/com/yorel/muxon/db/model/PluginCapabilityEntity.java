@@ -55,6 +55,12 @@ public class PluginCapabilityEntity {
   @Column(columnDefinition = "jsonb")
   private Map<String, Object> config;
 
+  @Column(nullable = false)
+  private boolean optional;
+
+  @Column(nullable = false)
+  private boolean accepted;
+
   @CreationTimestamp
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -107,5 +113,21 @@ public class PluginCapabilityEntity {
 
   public void setCreatedAt(Instant createdAt) {
     this.createdAt = createdAt;
+  }
+
+  public boolean isOptional() {
+    return optional;
+  }
+
+  public void setOptional(boolean optional) {
+    this.optional = optional;
+  }
+
+  public boolean isAccepted() {
+    return accepted;
+  }
+
+  public void setAccepted(boolean accepted) {
+    this.accepted = accepted;
   }
 }

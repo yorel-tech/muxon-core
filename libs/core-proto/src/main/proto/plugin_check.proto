@@ -1,0 +1,55 @@
+syntax = "proto3";
+
+package muxon.plugin.v1;
+
+import "google/protobuf/any.proto";
+
+option java_multiple_files = true;
+option java_package = "com.yorel.muxon.grpc.plugin.v1";
+option java_outer_classname = "PluginCheckProto";
+
+// Implemented by plugins with the capability `request-check`.
+service PluginCheckService {
+  rpc Check(CheckRequest) returns (CheckResponse);
+}
+
+message CheckRequest {
+  string              kind                  = 1;  // one of the kinds in the manifest
+  string              tenant_id             = 2;
+  repeated string     requester_permissions = 3;  // only those of this plugin
+  bool                preview               = 4;  // nothing is being requested yet
+  bool                approved              = 5;  // somebody approved this request before
+  google.protobuf.Any content               = 6;  // defined by the kind
+}
+
+enum CheckDecision {
+  CHECK_DECISION_UNSPECIFIED = 0;  // counts as no answer
+  ALLOW                      = 1;
+  NEEDS_APPROVAL             = 2;
+  REFUSE                     = 3;
+}
+
+enum CheckApprover {
+  CHECK_APPROVER_UNSPECIFIED = 0;
+  TENANT                     = 1;
+  PLATFORM                   = 2;
+}
+
+enum CheckNoteLevel {
+  INFO    = 0;
+  WARNING = 1;
+}
+
+message CheckNote {
+  string         label = 1;
+  string         text  = 2;
+  CheckNoteLevel level = 3;
+}
+
+message CheckResponse {
+  CheckDecision      decision = 1;
+  CheckApprover      approver = 2;  // with NEEDS_APPROVAL
+  string             code     = 3;
+  string             reason   = 4;
+  repeated CheckNote notes    = 5;
+}

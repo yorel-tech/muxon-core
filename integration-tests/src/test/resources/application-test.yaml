@@ -7,3 +7,7 @@ spring:
     enabled: true
     placeholders:
       contentStorageDefaultPath: "/tmp/muxon/content-libraries"
+muxon:
+  plugins:
+    # Several copies of Core can run in one test.
+    port: 0

@@ -41,6 +41,7 @@ public class PermissionRegistry {
   private record Entry(PermissionDefinition definition, Set<String> sources) {}
 
   private final Map<String, Entry> entries = new ConcurrentHashMap<>();
+  private final Map<String, Set<String>> workloadRoles = new ConcurrentHashMap<>();
   private final Set<String> unavailableSources = ConcurrentHashMap.newKeySet();
 
   /** Creates an empty registry. */
@@ -65,6 +66,11 @@ public class PermissionRegistry {
    *     declared twice with different scopes in this contribution
    */
   public synchronized void register(String source, Collection<PermissionDefinition> definitions) {
+    add(source, definitions);
+    unavailableSources.remove(source);
+  }
+
+  private void add(String source, Collection<PermissionDefinition> definitions) {
     Map<String, PermissionDefinition> incoming = new java.util.LinkedHashMap<>();
     for (PermissionDefinition d : definitions) {
       PermissionDefinition previous = incoming.putIfAbsent(d.action(), d);
@@ -83,7 +89,70 @@ public class PermissionRegistry {
           .sources()
           .add(source);
     }
-    unavailableSources.remove(source);
+  }
+
+  /**
+   * Replaces what {@code source} registered before. No action that it keeps is missing in between.
+   *
+   * @param workloadRoles the built-in workload roles that get an action, by action
+   * @param available false to keep the actions known without effect
+   */
+  public synchronized void replace(
+      String source,
+      Collection<PermissionDefinition> definitions,
+      Map<String, Set<String>> workloadRoles,
+      boolean available) {
+    if (!available) {
+      unavailableSources.add(source);
+    }
+    Map<String, PermissionDefinition> next = new java.util.HashMap<>();
+    definitions.forEach(d -> next.put(d.action(), d));
+    Map.copyOf(entries)
+        .forEach(
+            (action, entry) -> {
+              PermissionDefinition wanted = next.get(action);
+              if (!entry.sources().contains(source) || entry.definition().equals(wanted)) {
+                return;
+              }
+              if (entry.sources().size() > 1) {
+                if (wanted == null) {
+                  entry.sources().remove(source);
+                }
+              } else if (wanted == null) {
+                entries.remove(action);
+                this.workloadRoles.remove(action);
+              } else {
+                entries.put(action, new Entry(wanted, entry.sources()));
+              }
+            });
+    add(source, definitions);
+    if (available) {
+      unavailableSources.remove(source);
+    }
+    next.keySet()
+        .forEach(
+            action -> this.workloadRoles.put(action, workloadRoles.getOrDefault(action, Set.of())));
+  }
+
+  /** The sources that registered the action. */
+  public Set<String> sourcesOf(String action) {
+    Entry entry = entries.get(action);
+    return entry == null ? Set.of() : Set.copyOf(entry.sources());
+  }
+
+  /** Every source with at least one action. */
+  public Set<String> sources() {
+    return entries.values().stream()
+        .flatMap(e -> e.sources().stream())
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+  }
+
+  /** Available actions that a contributor gave to a built-in workload role. */
+  public Set<String> actionsGivenTo(String workloadRole) {
+    return workloadRoles.entrySet().stream()
+        .filter(e -> e.getValue().contains(workloadRole) && isAvailable(e.getKey()))
+        .map(Map.Entry::getKey)
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
   }
 
   private static IllegalStateException conflict(

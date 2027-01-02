@@ -1,0 +1,56 @@
+apiVersion: platform.io/v1
+kind: Plugin
+metadata:
+  name: sample
+  version: 1.0.0
+  displayName: Sample
+spec:
+  contract: 1
+  grpc:
+    address: "plugin-sample:9100"
+  permissions:
+    - action: "sample:read"
+      scope: TENANT
+      description: "View sample items"
+      roles: ["workload:operator", "workload:user"]
+    - action: "sample:write"
+      scope: TENANT
+      description: "Add sample items"
+      roles: ["workload:operator"]
+    - action: "sample:admin"
+      scope: SYSTEM
+      description: "View the sample items of all tenants"
+  capabilities:
+    - type: directory-reader
+    - type: email-sender
+      optional: true
+    - type: request-check
+      optional: true
+      config:
+        kinds: [VM_CREATE]
+    - type: api
+      config:
+        routes:
+          - { method: GET, path: "/items", scope: TENANT, permission: "sample:read" }
+          - { method: GET, path: "/items/{id}", scope: TENANT, permission: "sample:read" }
+          - { method: POST, path: "/items", scope: TENANT, permission: "sample:write" }
+          - { method: GET, path: "/report", scope: TENANT, permission: "sample:read" }
+          - { method: GET, path: "/overview", scope: SYSTEM, permission: "sample:admin" }
+          - { method: POST, path: "/notices", scope: SYSTEM, permission: "sample:admin" }
+    - type: ui-extension
+      config:
+        modules:
+          - id: items
+            displayName: Sample items
+            place: tenant-navigation
+            group: Compute
+            requiredPermissions: ["sample:read"]
+          - id: overview
+            displayName: Sample overview
+            place: system-navigation
+            group: Platform
+            requiredPermissions: ["sample:admin"]
+          - id: tenant
+            displayName: Sample
+            place: tenant-tab
+            requiredPermissions: ["sample:admin"]

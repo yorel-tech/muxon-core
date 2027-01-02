@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Yorel.
+ * Copyright 2027 Yorel.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,130 +17,153 @@ package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
-import com.yorel.muxon.db.model.PluginCapabilityEntity;
-import com.yorel.muxon.db.model.PluginEntity;
+import com.yorel.muxon.plugins.PluginManifest.InvalidManifestException;
 import com.yorel.muxon.services.plugin.PluginDuplicateException;
 import com.yorel.muxon.services.plugin.PluginHealthMonitorService;
 import com.yorel.muxon.services.plugin.PluginNotFoundException;
 import com.yorel.muxon.services.plugin.PluginRegistrationException;
 import com.yorel.muxon.services.plugin.PluginService;
-import jakarta.validation.Valid;
+import com.yorel.muxon.services.plugin.PluginView;
+import com.yorel.muxon.web.dto.ErrorResponse;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
+/** Administration of plugins. */
 @RestController
 @RequestMapping("/api/v1/admin/plugins")
 public class PluginsApiController {
 
-  @Autowired private PluginService pluginService;
-  @Autowired private PluginHealthMonitorService healthMonitorService;
+  private final PluginService plugins;
+  private final PluginHealthMonitorService health;
+
+  public PluginsApiController(PluginService plugins, PluginHealthMonitorService health) {
+    this.plugins = plugins;
+    this.health = health;
+  }
+
+  /**
+   * @param acceptedCapabilities the types that the administrator accepts, as in the manifest
+   * @param whenUnavailable ALLOW or REFUSE
+   */
+  public record PluginSettings(Set<String> acceptedCapabilities, String whenUnavailable) {}
 
   @PostMapping
   @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
-  public ResponseEntity<PluginEntity> registerPlugin(@Valid @RequestBody Map<String, Object> body) {
-    try {
-      Map<String, Object> manifest = extractManifest(body);
-      PluginEntity plugin = pluginService.registerPlugin(manifest);
-      return ResponseEntity.status(HttpStatus.CREATED)
-          .header("Location", "/api/v1/admin/plugins/" + plugin.getId())
-          .body(plugin);
-    } catch (PluginDuplicateException e) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
-    } catch (PluginRegistrationException e) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
-    }
+  @SuppressWarnings("unchecked")
+  public ResponseEntity<PluginService.Registered> registerPlugin(
+      @RequestBody Map<String, Object> body) {
+    Object manifest = body.get("manifest");
+    PluginService.Registered registered =
+        plugins.register(manifest instanceof Map<?, ?> m ? (Map<String, Object>) m : body);
+    return ResponseEntity.created(URI.create("/api/v1/admin/plugins/" + registered.plugin().id()))
+        .cacheControl(CacheControl.noStore())
+        .body(registered);
   }
 
   @GetMapping
   @RequiresPermission(Permission.Actions.PLUGIN_READ)
-  public ResponseEntity<List<PluginEntity>> listPlugins() {
-    return ResponseEntity.ok(pluginService.listPlugins());
+  public List<PluginView> listPlugins() {
+    return plugins.list();
   }
 
   @GetMapping("/{pluginId}")
   @RequiresPermission(Permission.Actions.PLUGIN_READ)
-  public ResponseEntity<PluginEntity> getPlugin(@PathVariable UUID pluginId) {
-    try {
-      return ResponseEntity.ok(pluginService.getPlugin(pluginId));
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    }
+  public PluginView getPlugin(@PathVariable UUID pluginId) {
+    return plugins.get(pluginId);
+  }
+
+  @GetMapping("/{pluginId}/capabilities")
+  @RequiresPermission(Permission.Actions.PLUGIN_READ)
+  public List<PluginView.Capability> listCapabilities(@PathVariable UUID pluginId) {
+    return plugins.get(pluginId).capabilities();
   }
 
   @PostMapping("/{pluginId}/activate")
   @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
-  public ResponseEntity<PluginEntity> activatePlugin(@PathVariable UUID pluginId) {
-    try {
-      return ResponseEntity.ok(pluginService.activatePlugin(pluginId));
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    } catch (PluginRegistrationException e) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
-    }
+  public PluginView activatePlugin(
+      @PathVariable UUID pluginId, @RequestBody(required = false) PluginSettings settings) {
+    Set<String> accepted = settings == null ? null : settings.acceptedCapabilities();
+    return plugins.activate(
+        pluginId,
+        accepted == null ? Set.of() : accepted,
+        settings == null ? null : settings.whenUnavailable());
+  }
+
+  @PatchMapping("/{pluginId}")
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
+  public PluginView updatePlugin(
+      @PathVariable UUID pluginId, @RequestBody PluginSettings settings) {
+    return plugins.change(pluginId, settings.acceptedCapabilities(), settings.whenUnavailable());
   }
 
   @PostMapping("/{pluginId}/disable")
   @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
-  public ResponseEntity<PluginEntity> disablePlugin(@PathVariable UUID pluginId) {
-    try {
-      return ResponseEntity.ok(pluginService.disablePlugin(pluginId));
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    }
+  public PluginView disablePlugin(@PathVariable UUID pluginId) {
+    return plugins.disable(pluginId);
   }
 
   @DeleteMapping("/{pluginId}")
   @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
   public ResponseEntity<Void> deletePlugin(@PathVariable UUID pluginId) {
-    try {
-      pluginService.deletePlugin(pluginId);
-      return ResponseEntity.noContent().build();
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    } catch (PluginRegistrationException e) {
-      throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
-    }
-  }
-
-  @GetMapping("/{pluginId}/capabilities")
-  @RequiresPermission(Permission.Actions.PLUGIN_READ)
-  public ResponseEntity<List<PluginCapabilityEntity>> listCapabilities(
-      @PathVariable UUID pluginId) {
-    try {
-      return ResponseEntity.ok(pluginService.listCapabilities(pluginId));
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    }
+    plugins.delete(pluginId);
+    return ResponseEntity.noContent().build();
   }
 
   @PostMapping("/{pluginId}/health-check")
   @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
-  public ResponseEntity<Map<String, Object>> triggerHealthCheck(@PathVariable UUID pluginId) {
-    try {
-      return ResponseEntity.ok(healthMonitorService.checkNow(pluginId));
-    } catch (PluginNotFoundException e) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, e.getMessage());
-    }
+  public Map<String, Object> triggerHealthCheck(@PathVariable UUID pluginId) {
+    return health.checkNow(pluginId);
   }
 
-  @SuppressWarnings("unchecked")
-  private Map<String, Object> extractManifest(Map<String, Object> body) {
-    Object manifest = body.get("manifest");
-    if (manifest instanceof Map<?, ?> m) {
-      return (Map<String, Object>) m;
-    }
-    return body;
+  @PostMapping("/{pluginId}/reset-certificates")
+  @RequiresPermission(Permission.Actions.PLUGIN_MANAGE)
+  public ResponseEntity<PluginView.Certificate> resetCertificates(@PathVariable UUID pluginId) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(plugins.resetCertificates(pluginId));
+  }
+
+  @ExceptionHandler(InvalidManifestException.class)
+  ResponseEntity<ErrorResponse> invalidManifest(InvalidManifestException e) {
+    return error(
+        e.incomplete() ? HttpStatus.BAD_REQUEST : HttpStatus.UNPROCESSABLE_CONTENT,
+        "INVALID_MANIFEST",
+        e);
+  }
+
+  @ExceptionHandler(PluginRegistrationException.class)
+  ResponseEntity<ErrorResponse> refused(PluginRegistrationException e) {
+    return error(HttpStatus.UNPROCESSABLE_CONTENT, "PLUGIN_NOT_ACCEPTED", e);
+  }
+
+  @ExceptionHandler(PluginDuplicateException.class)
+  ResponseEntity<ErrorResponse> duplicate(PluginDuplicateException e) {
+    return error(HttpStatus.CONFLICT, "CONFLICT", e);
+  }
+
+  @ExceptionHandler(PluginNotFoundException.class)
+  ResponseEntity<ErrorResponse> notFound(PluginNotFoundException e) {
+    return error(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", e);
+  }
+
+  private static ResponseEntity<ErrorResponse> error(
+      HttpStatus status, String code, RuntimeException e) {
+    return ResponseEntity.status(status)
+        .body(new ErrorResponse(code, e.getMessage(), System.currentTimeMillis()));
   }
 }

@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":libs:core-persistence"))
     implementation(project(":libs:core-provider"))
     implementation(project(":providers:proxmox"))
+    implementation(project(":libs:core-plugins"))
     implementation(project(":libs:core-proto"))
     implementation(project(":services:auth-api"))
 

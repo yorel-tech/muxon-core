@@ -25,6 +25,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface PluginRepository extends JpaRepository<PluginEntity, UUID> {
 
+  List<PluginEntity> findByName(String name);
+
   Optional<PluginEntity> findByNameAndVersion(String name, String version);
 
   List<PluginEntity> findByStatus(PluginStatus status);

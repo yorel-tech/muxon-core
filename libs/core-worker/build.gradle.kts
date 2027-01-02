@@ -10,6 +10,7 @@ dependencies {
 
     implementation(project(":libs:core-api"))
     implementation(project(":libs:core-commons"))
+    implementation(project(":libs:core-plugins"))
     implementation(project(":providers:mock"))
     implementation(project(":providers:libvirt"))
     implementation(project(":providers:proxmox"))
@@ -19,7 +20,7 @@ dependencies {
 
     implementation(libs.bundles.spring.boot.starter)
 
-    // gRPC client for plugin resource dispatch (PluginGrpcChannelFactory)
+    // gRPC client for plugin resource dispatch
     implementation(platform(libs.spring.grpc.dependencies))
     implementation(libs.spring.grpc.client.spring.boot.starter) {
         exclude(group = "io.grpc", module = "grpc-netty")

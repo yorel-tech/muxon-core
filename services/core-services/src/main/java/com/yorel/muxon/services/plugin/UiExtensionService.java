@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Yorel.
+ * Copyright 2027 Yorel.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,88 +15,128 @@
  */
 package com.yorel.muxon.services.plugin;
 
-import com.yorel.muxon.api.enums.PluginStatus;
-import com.yorel.muxon.db.model.PluginEntity;
-import com.yorel.muxon.db.repository.PluginRepository;
-import com.yorel.muxon.db.repository.PluginUiModuleRepository;
+import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.Scope;
+import com.yorel.muxon.auth.UserPrincipal;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.cache.annotation.Cacheable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/**
- * Returns the UI extension manifest for a given user/tenant context.
- *
- * <p>Filters modules where:
- *
- * <ol>
- *   <li>The owning plugin is {@code ACTIVE}.
- *   <li>The plugin is published to the requesting tenant (publication scope check).
- *   <li>All {@code requiredPermissions} are satisfied by the user's effective permission set.
- * </ol>
- *
- * <p>Responses are cached per (tenantId + permissions fingerprint) with a short TTL to avoid
- * per-request DB queries (cache configured in application.yaml via Caffeine).
- */
+/** The pages of plugins in the console, and their code. */
 @Service
 public class UiExtensionService {
 
-  @Autowired private PluginRepository pluginRepository;
-  @Autowired private PluginUiModuleRepository uiModuleRepository;
+  private static final String ACTIVE =
+      " FROM plugin_ui_modules m JOIN plugins p ON p.id = m.plugin_id"
+          + " WHERE p.status IN ('ACTIVE', 'DEGRADED') AND m.code_hash IS NOT NULL";
 
-  public record UiModuleEntry(
-      String id, String displayName, String moduleUrl, List<String> targetKinds) {}
+  private final JdbcTemplate db;
+  private final AuthorizationService authorization;
+
+  public UiExtensionService(JdbcTemplate db, AuthorizationService authorization) {
+    this.db = db;
+    this.authorization = authorization;
+  }
 
   /**
-   * Lists extension modules visible to {@code userPermissions} for the given tenant.
-   *
-   * @param tenantId the requesting tenant's ID
-   * @param userPermissions the set of permission strings the user holds for this tenant
-   * @return list of module entries containing only safe-to-expose metadata (no plugin internals)
+   * @param permissions those of the plugin that the user has here, for the page to show or hide
+   *     controls
    */
-  @Cacheable(
-      value = "uiExtensionManifest",
-      key = "#tenantId + ':' + T(java.util.Objects).hash(#userPermissions)")
-  public List<UiModuleEntry> listExtensionsForUser(UUID tenantId, Set<String> userPermissions) {
-    List<PluginEntity> activePlugins = pluginRepository.findByStatus(PluginStatus.ACTIVE);
+  public record UiModuleEntry(
+      String plugin,
+      String pluginName,
+      String id,
+      String displayName,
+      String moduleUrl,
+      String place,
+      String group,
+      List<String> targetKinds,
+      List<String> permissions) {}
 
-    List<UUID> publishedPluginIds =
-        activePlugins.stream()
-            .filter(p -> isPublishedToTenant(p, tenantId))
-            .map(PluginEntity::getId)
-            .toList();
+  private record Row(
+      String plugin,
+      String pluginName,
+      String id,
+      String displayName,
+      String moduleUrl,
+      String place,
+      String group,
+      List<String> targetKinds,
+      List<String> required,
+      List<String> declared) {}
 
-    if (publishedPluginIds.isEmpty()) {
+  /**
+   * The modules that the user may see.
+   *
+   * @param tenantId for the tenant portal, or null for the system portal
+   */
+  public List<UiModuleEntry> list(UserPrincipal user, UUID tenantId) {
+    if (tenantId != null && !authorization.hasAccessToTenant(user.id(), tenantId.toString())) {
       return List.of();
     }
-
-    return uiModuleRepository.findByPluginIdIn(publishedPluginIds).stream()
-        .filter(module -> userHasAllPermissions(module.getRequiredPermissions(), userPermissions))
+    Set<String> places =
+        tenantId == null ? Set.of("system-navigation", "tenant-tab") : Set.of("tenant-navigation");
+    return db
+        .query(
+            "SELECT p.name, COALESCE(p.manifest->'metadata'->>'displayName', p.name) AS shown,"
+                + " m.module_id, m.display_name, m.module_url, m.place, m.nav_group,"
+                + " m.target_kinds, m.required_permissions,"
+                + " ARRAY(SELECT d->>'action' FROM jsonb_array_elements("
+                + "   COALESCE(p.manifest->'spec'->'permissions', '[]')) d) AS declared"
+                + ACTIVE
+                + " ORDER BY p.name, m.display_name",
+            (row, i) ->
+                new Row(
+                    row.getString("name"),
+                    row.getString("shown"),
+                    row.getString("module_id"),
+                    row.getString("display_name"),
+                    row.getString("module_url"),
+                    row.getString("place"),
+                    row.getString("nav_group"),
+                    texts(row.getArray("target_kinds")),
+                    texts(row.getArray("required_permissions")),
+                    texts(row.getArray("declared"))))
+        .stream()
+        .filter(m -> m.place() == null || places.contains(m.place()))
+        .filter(m -> m.required().stream().allMatch(action -> may(user, action, tenantId)))
         .map(
-            module ->
+            m ->
                 new UiModuleEntry(
-                    module.getModuleId(),
-                    module.getDisplayName(),
-                    module.getModuleUrl(),
-                    module.getTargetKinds() != null ? module.getTargetKinds() : List.of()))
+                    m.plugin(),
+                    m.pluginName(),
+                    m.id(),
+                    m.displayName(),
+                    m.moduleUrl(),
+                    m.place(),
+                    m.group(),
+                    m.targetKinds(),
+                    m.declared().stream().filter(a -> may(user, a, tenantId)).toList()))
         .toList();
   }
 
-  /**
-   * Publication scope check. In the base implementation all ACTIVE plugins are published to all
-   * tenants (publication scope ALL by default). Enterprise overrides this to consult
-   * plugin_publications.
-   */
-  protected boolean isPublishedToTenant(PluginEntity plugin, UUID tenantId) {
-    return true;
+  private boolean may(UserPrincipal user, String action, UUID tenantId) {
+    return tenantId == null
+        ? authorization.isAllowed(user, action, Scope.SYSTEM, null)
+        : authorization.isAllowedForTenant(user, action, tenantId.toString());
   }
 
-  private boolean userHasAllPermissions(List<String> required, Set<String> userPermissions) {
-    if (required == null || required.isEmpty()) {
-      return true;
-    }
-    return userPermissions.containsAll(required);
+  private static List<String> texts(java.sql.Array array) throws java.sql.SQLException {
+    return array == null ? List.of() : Arrays.asList((String[]) array.getArray());
+  }
+
+  /** The code of an active plugin with this SHA-256 hash. */
+  public Optional<byte[]> code(String hash) {
+    return db
+        .query(
+            "SELECT m.code" + ACTIVE + " AND m.code_hash = ? LIMIT 1",
+            (row, i) -> row.getBytes(1),
+            hash)
+        .stream()
+        .findFirst();
   }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Yorel.
+ * Copyright 2027 Yorel.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,138 +17,144 @@ package com.yorel.muxon.services.plugin;
 
 import com.yorel.muxon.api.enums.PluginSource;
 import com.yorel.muxon.api.enums.PluginStatus;
+import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.db.claims.SingleCopy;
 import com.yorel.muxon.db.model.PluginEntity;
-import com.yorel.muxon.db.model.PluginHealthLogEntity;
-import com.yorel.muxon.db.plugin.PluginLifecycleEvent;
-import com.yorel.muxon.db.repository.PluginHealthLogRepository;
 import com.yorel.muxon.db.repository.PluginRepository;
+import com.yorel.muxon.plugins.PluginUnavailableException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Scheduled health monitor that polls all non-BUILTIN plugins and manages ACTIVE ↔ DEGRADED state
- * transitions based on consecutive failure counts.
+ * Asks the active plugins whether they work. After three failures in a row a plugin is {@code
+ * DEGRADED}, and after one good answer it is {@code ACTIVE} again. Nothing else changes this state.
  */
 @Service
 public class PluginHealthMonitorService {
 
   private static final Logger log = LoggerFactory.getLogger(PluginHealthMonitorService.class);
+  private static final int FAILURES_FOR_DEGRADED = 3;
 
-  private static final int CONSECUTIVE_FAILURES_FOR_DEGRADED = 3;
+  private final PluginRepository plugins;
+  private final PluginInspector inspector;
+  private final CacheChanges cacheChanges;
+  private final JdbcTemplate db;
+  private final TransactionTemplate transaction;
 
-  @Value("${muxon.plugins.health.interval-seconds:30}")
-  private int intervalSeconds;
-
-  @Autowired private PluginRepository pluginRepository;
-  @Autowired private PluginHealthLogRepository healthLogRepository;
-  @Autowired private PluginGrpcChannelFactory channelFactory;
-  @Autowired private ApplicationEventPublisher eventPublisher;
+  public PluginHealthMonitorService(
+      PluginRepository plugins,
+      PluginInspector inspector,
+      CacheChanges cacheChanges,
+      JdbcTemplate db,
+      PlatformTransactionManager transactions) {
+    this.plugins = plugins;
+    this.inspector = inspector;
+    this.cacheChanges = cacheChanges;
+    this.db = db;
+    this.transaction = new TransactionTemplate(transactions);
+  }
 
   @SingleCopy
   @Scheduled(
       fixedDelayString = "${muxon.plugins.health.interval-seconds:30}",
       timeUnit = TimeUnit.SECONDS)
   public void pollAll() {
-    List<PluginStatus> monitoredStatuses =
-        List.of(PluginStatus.ACTIVE, PluginStatus.REGISTERED, PluginStatus.DEGRADED);
-    for (PluginStatus status : monitoredStatuses) {
-      pluginRepository.findByStatus(status).forEach(this::pollPlugin);
+    for (PluginStatus status : List.of(PluginStatus.ACTIVE, PluginStatus.DEGRADED)) {
+      plugins.findByStatus(status).stream()
+          .filter(plugin -> plugin.getSource() != PluginSource.BUILTIN)
+          .forEach(this::check);
     }
   }
 
-  /**
-   * Performs an immediate synchronous health check on the given plugin. Returns a result map
-   * suitable for the REST response.
-   */
-  @Transactional
-  public Map<String, Object> checkNow(UUID pluginId) {
-    PluginEntity plugin =
-        pluginRepository
-            .findById(pluginId)
-            .orElseThrow(() -> new PluginNotFoundException("Plugin not found: " + pluginId));
-    return pollPlugin(plugin);
+  /** Results are kept for a week, and sent emails for as long as a plugin may repeat them. */
+  @SingleCopy
+  @Scheduled(fixedDelay = 6, initialDelay = 1, timeUnit = TimeUnit.HOURS)
+  public void removeOld() {
+    db.update("DELETE FROM plugin_health_log WHERE checked_at < now() - interval '7 days'");
+    db.update("DELETE FROM plugin_emails WHERE created_at < now() - interval '60 days'");
   }
 
-  @Transactional
-  Map<String, Object> pollPlugin(PluginEntity plugin) {
-    // BUILTIN plugins are implicitly healthy — skip gRPC polling.
-    if (PluginSource.BUILTIN == plugin.getSource()) {
+  public Map<String, Object> checkNow(UUID id) {
+    PluginEntity plugin =
+        plugins
+            .findById(id)
+            .orElseThrow(() -> new PluginNotFoundException("Plugin not found: " + id));
+    if (plugin.getSource() == PluginSource.BUILTIN) {
       return Map.of("healthy", true, "statusMessage", "builtin plugin", "latencyMs", 0);
     }
-
-    long start = System.currentTimeMillis();
-    boolean success = false;
-    String errorDetail = null;
-
-    try {
-      success = channelFactory.checkHealth(plugin);
-    } catch (Exception e) {
-      errorDetail = e.getMessage();
-      log.warn(
-          "Health check failed for plugin {}:{} – {}",
-          plugin.getName(),
-          plugin.getVersion(),
-          e.getMessage());
-    }
-
-    int latencyMs = (int) (System.currentTimeMillis() - start);
-
-    PluginHealthLogEntity logEntry = new PluginHealthLogEntity();
-    logEntry.setPlugin(plugin);
-    logEntry.setSuccess(success);
-    logEntry.setErrorDetail(errorDetail);
-    logEntry.setLatencyMs(latencyMs);
-    healthLogRepository.save(logEntry);
-
-    updatePluginState(plugin, success);
-
-    return Map.of(
-        "healthy", success,
-        "statusMessage", errorDetail != null ? errorDetail : "ok",
-        "latencyMs", latencyMs);
+    return check(plugin);
   }
 
-  private void updatePluginState(PluginEntity plugin, boolean success) {
-    if (success) {
-      if (plugin.getStatus() == PluginStatus.DEGRADED) {
-        plugin.setStatus(PluginStatus.ACTIVE);
-        pluginRepository.save(plugin);
-        eventPublisher.publishEvent(new PluginLifecycleEvent(this, plugin, "RECOVERED"));
-        log.info("Plugin recovered to ACTIVE: {}:{}", plugin.getName(), plugin.getVersion());
-      }
+  private Map<String, Object> check(PluginEntity plugin) {
+    long start = System.nanoTime();
+    String error = null;
+    try {
+      // No transaction is open while the plugin is asked.
+      inspector.checkHealth(PluginService.target(plugin));
+    } catch (PluginUnavailableException e) {
+      error = e.getMessage();
+    }
+    int latency = (int) TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+    String problem = error;
+    transaction.executeWithoutResult(status -> save(plugin, problem, latency));
+    Map<String, Object> result = new HashMap<>();
+    result.put("healthy", error == null);
+    result.put("statusMessage", error == null ? "ok" : error);
+    result.put("latencyMs", latency);
+    return result;
+  }
+
+  private void save(PluginEntity plugin, String error, int latency) {
+    UUID id = plugin.getId();
+    int kept =
+        db.update(
+            "INSERT INTO plugin_health_log (plugin_id, success, error_detail, latency_ms)"
+                + " SELECT id, ?, ?, ? FROM plugins WHERE id = ?",
+            error == null,
+            error,
+            latency,
+            id);
+    if (kept == 0) {
       return;
     }
-
-    // Check consecutive failures
-    List<PluginHealthLogEntity> recent =
-        healthLogRepository.findTopNByPluginIdOrderByCheckedAtDesc(
-            plugin.getId(), PageRequest.of(0, CONSECUTIVE_FAILURES_FOR_DEGRADED));
-
-    boolean allFailed =
-        recent.size() >= CONSECUTIVE_FAILURES_FOR_DEGRADED
-            && recent.stream().noneMatch(PluginHealthLogEntity::isSuccess);
-
-    if (allFailed && plugin.getStatus() == PluginStatus.ACTIVE) {
-      plugin.setStatus(PluginStatus.DEGRADED);
-      pluginRepository.save(plugin);
-      eventPublisher.publishEvent(new PluginLifecycleEvent(this, plugin, "DEGRADED"));
+    // By its current state, because an administrator may have disabled it in the meantime.
+    int changed;
+    if (error == null) {
+      changed =
+          db.update(
+              "UPDATE plugins SET status = 'ACTIVE', last_error = NULL"
+                  + " WHERE id = ? AND status = 'DEGRADED'",
+              id);
+    } else {
+      changed =
+          db.update(
+              "UPDATE plugins SET status = 'DEGRADED', last_error = ?"
+                  + " WHERE id = ? AND status = 'ACTIVE' AND 0 = (SELECT count(*) FILTER (WHERE"
+                  + " success) + GREATEST(0, ? - count(*)) FROM (SELECT success FROM"
+                  + " plugin_health_log WHERE plugin_id = ? ORDER BY checked_at DESC LIMIT ?) l)",
+              error,
+              id,
+              FAILURES_FOR_DEGRADED,
+              id,
+              FAILURES_FOR_DEGRADED);
+    }
+    if (changed > 0) {
+      cacheChanges.changed(CacheChanges.PLUGINS, ActivePlugins.STATE);
       log.warn(
-          "Plugin entered DEGRADED state after {} consecutive failures: {}:{}",
-          CONSECUTIVE_FAILURES_FOR_DEGRADED,
+          "Plugin {} {} {}",
           plugin.getName(),
-          plugin.getVersion());
+          plugin.getVersion(),
+          error == null ? "works again" : "is degraded: " + error);
     }
   }
 }

@@ -110,4 +110,52 @@ class PermissionRegistryTest {
 
     assertTrue(registry.isAvailable("vm:read"));
   }
+
+  private static PermissionDefinition tenant(String action) {
+    return new PermissionDefinition(action, "", Permission.Scope.TENANT);
+  }
+
+  @Test
+  void replacingASourceRemovesWhatItNoLongerHas() {
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    registry.replace(
+        "plugin:a", List.of(tenant("a:read"), tenant("a:write")), java.util.Map.of(), true);
+    registry.replace("plugin:a", List.of(tenant("a:read")), java.util.Map.of(), true);
+
+    assertTrue(registry.isAvailable("a:read"));
+    assertFalse(registry.isKnown("a:write"));
+    assertTrue(registry.isAvailable("vm:read"));
+    assertEquals(java.util.Set.of("plugin:a"), registry.sourcesOf("a:read"));
+  }
+
+  @Test
+  void aDisabledSourceIsKnownButGivesNothing() {
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    RoleRegistry roles = new RoleRegistry(registry);
+    java.util.Map<String, java.util.Set<String>> given =
+        java.util.Map.of("a:read", java.util.Set.of(RoleRegistry.WORKLOAD_USER));
+    registry.replace("plugin:a", List.of(tenant("a:read")), given, true);
+    assertTrue(roles.getActionsForRole(RoleRegistry.WORKLOAD_USER).contains("a:read"));
+    assertFalse(roles.getActionsForRole(RoleRegistry.WORKLOAD_OPERATOR).contains("a:read"));
+    assertTrue(roles.getActionsForRole(RoleRegistry.TENANT_ADMIN).contains("a:read"));
+
+    registry.replace("plugin:a", List.of(tenant("a:read")), given, false);
+
+    assertTrue(registry.isKnown("a:read"));
+    for (RoleRegistry.Role role : roles.getRoles()) {
+      assertFalse(roles.getActionsForRole(role.name()).contains("a:read"), role.name());
+    }
+  }
+
+  @Test
+  void aReplacedActionCanChangeItsScope() {
+    PermissionRegistry registry = new PermissionRegistry();
+    registry.replace("plugin:a", List.of(tenant("a:read")), java.util.Map.of(), true);
+    registry.replace(
+        "plugin:a",
+        List.of(new PermissionDefinition("a:read", "", Permission.Scope.SYSTEM)),
+        java.util.Map.of(),
+        true);
+    assertEquals(Permission.Scope.SYSTEM, registry.scopeOf("a:read").orElseThrow());
+  }
 }

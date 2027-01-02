@@ -3,6 +3,7 @@ rootProject.name = "muxon-core"
 include(
     "libs:core-api",
     "libs:core-persistence",
+    "libs:core-plugins",
     "libs:core-proto",
     "libs:core-auth",
     "libs:core-commons",
@@ -11,6 +12,7 @@ include(
     "libs:core-initializer",
     "libs:core-provider",
     "libs:core-worker",
+    "libs:plugin-sdk",
     "services:auth-api",
     "services:muxon-initializer",
     "services:core-services",
@@ -20,5 +22,6 @@ include(
     "providers:mock",
     "providers:libvirt",
     "providers:proxmox",
+    "samples:sample-plugin",
     "integration-tests"
 )

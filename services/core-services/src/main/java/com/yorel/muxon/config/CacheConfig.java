@@ -43,13 +43,12 @@ public class CacheConfig {
   @Bean
   public CacheManager cacheManager(
       @Value("${authz.cache.ttl-seconds:300}") long ttlSeconds, CacheChanges cacheChanges) {
-    CaffeineCacheManager manager =
-        new CaffeineCacheManager("userPermissions", "actionLinks", "uiExtensionManifest");
+    CaffeineCacheManager manager = new CaffeineCacheManager("userPermissions", "actionLinks");
     manager.setCaffeine(
         Caffeine.newBuilder().expireAfterWrite(Duration.ofSeconds(ttlSeconds)).maximumSize(50_000));
     cacheChanges.onChange(CacheChanges.ROLE_BINDINGS, key -> clear(manager, "actionLinks"));
     cacheChanges.onChange(CacheChanges.CUSTOM_ROLES, key -> clear(manager, "actionLinks"));
-    cacheChanges.onChange(CacheChanges.PLUGINS, key -> clear(manager, "uiExtensionManifest"));
+    cacheChanges.onChange(CacheChanges.PLUGINS, key -> clear(manager, "actionLinks"));
     return manager;
   }
 

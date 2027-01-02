@@ -16,8 +16,33 @@
 package com.yorel.muxon.api.enums;
 
 public enum PluginCapabilityType {
-  RUNTIME,
-  SERVICE,
-  RESOURCE_PROVIDER,
-  UI_EXTENSION
+  RUNTIME("runtime"),
+  SERVICE("service"),
+  RESOURCE_PROVIDER("resource-provider"),
+  UI_EXTENSION("ui-extension"),
+  API("api"),
+  DIRECTORY_READER("directory-reader"),
+  EMAIL_SENDER("email-sender"),
+  USAGE_READER("usage-reader"),
+  REQUEST_CHECK("request-check");
+
+  private final String type;
+
+  PluginCapabilityType(String type) {
+    this.type = type;
+  }
+
+  /** The name in manifests. */
+  public String type() {
+    return type;
+  }
+
+  public static PluginCapabilityType ofType(String type) {
+    for (PluginCapabilityType value : values()) {
+      if (value.type.equals(type)) {
+        return value;
+      }
+    }
+    throw new IllegalArgumentException("Unknown capability type: " + type);
+  }
 }

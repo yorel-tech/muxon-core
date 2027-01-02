@@ -16,13 +16,21 @@
 package com.yorel.muxon.worker.plugin;
 
 import com.yorel.muxon.api.enums.ResourceTypeStatus;
+import com.yorel.muxon.grpc.plugin.v1.ReconcileRequest;
+import com.yorel.muxon.grpc.plugin.v1.ReconcileResponse;
+import com.yorel.muxon.grpc.plugin.v1.ResourceReconcileServiceGrpc;
+import com.yorel.muxon.plugins.PluginConnections;
+import com.yorel.muxon.plugins.PluginConnections.Context;
+import com.yorel.muxon.plugins.PluginConnections.Kind;
 import com.yorel.muxon.spi.queue.CommandInterruptedException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
@@ -37,7 +45,11 @@ public class PluginResourceDispatcher {
 
   private static final Logger log = LoggerFactory.getLogger(PluginResourceDispatcher.class);
 
-  @Autowired private PluginGrpcChannelFactory channelFactory;
+  @Autowired private PluginConnections connections;
+
+  @Value("${muxon.plugins.timeouts.reconcile-seconds:60}")
+  private int reconcileSeconds;
+
   @Autowired private TaskEventQueue taskEventQueue;
   @Autowired private CommandQueue commandQueue;
   @Autowired private ResourceTypeRegistry resourceTypeRegistry;
@@ -62,11 +74,25 @@ public class PluginResourceDispatcher {
     validateQuotaDimensions(command, target);
 
     try {
-      boolean accepted =
-          channelFactory.reconcileResource(
-              target, resourceId, kind, tenantId, desiredState, correlationId);
-
-      if (accepted) {
+      ReconcileResponse response =
+          connections.call(
+              new PluginConnections.Target(
+                  target.pluginId(), target.pluginName(), target.grpcAddress()),
+              Kind.RESOURCES,
+              Duration.ofSeconds(reconcileSeconds),
+              // The same ID when the command is repeated.
+              new Context(tenantId, command.id().toString()),
+              (channel, deadline) ->
+                  ResourceReconcileServiceGrpc.newBlockingStub(channel)
+                      .withDeadline(deadline)
+                      .reconcileResource(
+                          ReconcileRequest.newBuilder()
+                              .setResourceId(resourceId)
+                              .setKind(kind)
+                              .setDesiredState(desiredState)
+                              .setCorrelationId(correlationId == null ? "" : correlationId)
+                              .build()));
+      if (response.getAccepted()) {
         log.info(
             "ReconcileResource accepted for kind={} resourceId={} plugin={}",
             kind,
@@ -74,12 +100,10 @@ public class PluginResourceDispatcher {
             target.pluginName());
         commandQueue.markCompleted(command);
       } else {
-        log.warn(
-            "ReconcileResource rejected for kind={} resourceId={} plugin={}",
-            kind,
-            resourceId,
-            target.pluginName());
-        emitFailure(command, "Plugin rejected reconcile request");
+        emitFailure(
+            command,
+            "The plugin %s refused: %s"
+                .formatted(target.pluginName(), response.getError().getMessage()));
       }
     } catch (CommandInterruptedException e) {
       throw e;

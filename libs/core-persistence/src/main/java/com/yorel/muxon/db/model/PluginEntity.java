@@ -64,6 +64,14 @@ public class PluginEntity {
   @Column(columnDefinition = "jsonb")
   private Map<String, Object> manifest;
 
+  /** Why the last activation failed, or what is wrong now. */
+  @Column(name = "last_error")
+  private String lastError;
+
+  /** ALLOW or REFUSE: what happens to a request that the plugin does not answer about. */
+  @Column(name = "when_unavailable", nullable = false)
+  private String whenUnavailable = "ALLOW";
+
   @CreationTimestamp
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -152,5 +160,21 @@ public class PluginEntity {
 
   public void setUpdatedAt(Instant updatedAt) {
     this.updatedAt = updatedAt;
+  }
+
+  public String getLastError() {
+    return lastError;
+  }
+
+  public void setLastError(String lastError) {
+    this.lastError = lastError;
+  }
+
+  public String getWhenUnavailable() {
+    return whenUnavailable;
+  }
+
+  public void setWhenUnavailable(String whenUnavailable) {
+    this.whenUnavailable = whenUnavailable;
   }
 }

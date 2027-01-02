@@ -51,7 +51,7 @@ subprojects {
     // Publish leaf modules so Enterprise can resolve Core from mavenLocal / GH packages.
     // Skip aggregators (no build script) and integration-tests.
     val isPublishableLeaf =
-        name != "integration-tests" &&
+        name !in setOf("integration-tests", "sample-plugin") &&
             (file("build.gradle.kts").exists() || file("build.gradle").exists())
     if (isPublishableLeaf) {
         apply(plugin = "maven-publish")

@@ -27,7 +27,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import authztest.fixtures.valid.FixtureController;
+import com.yorel.muxon.plugins.PluginManifest.Route;
+import com.yorel.muxon.services.plugin.PluginRoutes;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -144,5 +149,45 @@ class PermissionInterceptorTest {
     assertFalse(
         "t-1".equals(PermissionInterceptor.extractTenantIdFromPath("/api/v1/admin/tenants/t-1/x")));
     assertTrue(PermissionInterceptor.extractTenantIdFromPath(null) == null);
+  }
+
+  @Test
+  void aPluginRouteNeedsThePermissionOfItsManifest() throws Exception {
+    UUID tenant = UUID.randomUUID();
+    PermissionRegistry registry = PermissionRegistry.coreOnly();
+    registry.register(
+        "plugin:report",
+        List.of(
+            new PermissionDefinition("report:read", "", Permission.Scope.TENANT),
+            new PermissionDefinition("report:admin", "", Permission.Scope.SYSTEM)));
+    PluginRoutes routes = mock(PluginRoutes.class);
+    PermissionInterceptor withPlugins = new PermissionInterceptor(authz, registry);
+    withPlugins.setPluginRoutes(routes);
+    HandlerMethod handler = handler("pluginRouteHandler");
+    MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/plugins/report/a");
+
+    MockHttpServletResponse anonymous = new MockHttpServletResponse();
+    assertFalse(withPlugins.preHandle(request, anonymous, handler));
+    assertEquals(401, anonymous.getStatus());
+
+    authenticate();
+    when(routes.find(any())).thenReturn(Optional.empty());
+    MockHttpServletResponse unknown = new MockHttpServletResponse();
+    assertFalse(withPlugins.preHandle(request, unknown, handler));
+    assertEquals(404, unknown.getStatus());
+
+    when(routes.find(any()))
+        .thenReturn(
+            Optional.of(
+                new PluginRoutes.Match(
+                    null, new Route("GET", "/a", true, "report:read"), Map.of(), tenant)));
+    MockHttpServletResponse refused = new MockHttpServletResponse();
+    assertFalse(withPlugins.preHandle(request, refused, handler));
+    assertEquals(403, refused.getStatus());
+    when(authz.isAllowedForTenant(USER, "report:read", tenant.toString())).thenReturn(true);
+    assertTrue(withPlugins.preHandle(request, new MockHttpServletResponse(), handler));
+
+    registry.markUnavailable("plugin:report");
+    assertFalse(withPlugins.preHandle(request, new MockHttpServletResponse(), handler));
   }
 }

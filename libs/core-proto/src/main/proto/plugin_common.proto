@@ -6,8 +6,8 @@ option java_multiple_files = true;
 option java_package = "com.yorel.muxon.grpc.plugin.v1";
 option java_outer_classname = "PluginCommonProto";
 
-// Carries per-call tenant and observability context propagated via gRPC metadata.
-// Attached to every outbound call from core to a plugin via TenantContextInterceptor.
+// Carries per-call tenant and observability context propagated in the gRPC metadata of every
+// call from Muxon to a plugin.
 message TenantContext {
   string tenant_id    = 1;
   string operation_id = 2;  // idempotency key

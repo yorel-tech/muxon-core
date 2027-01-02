@@ -11,6 +11,8 @@ option java_outer_classname = "PluginUiProto";
 // Implemented by plugins that declare a `ui-extension` capability.
 service UiExtensionService {
   rpc ListUiModules(ListUiModulesRequest) returns (ListUiModulesResponse);
+  // Muxon asks for the code once, when the plugin is activated, and delivers it itself.
+  rpc GetModuleCode(GetModuleCodeRequest) returns (GetModuleCodeResponse);
 }
 
 message ListUiModulesRequest {
@@ -28,4 +30,12 @@ message UiModuleDefinition {
 message ListUiModulesResponse {
   repeated UiModuleDefinition modules = 1;
   PluginError                 error   = 2;
+}
+
+message GetModuleCodeRequest {
+  string module_id = 1;
+}
+
+message GetModuleCodeResponse {
+  bytes code = 1;  // one JavaScript module, at most 5 MB
 }

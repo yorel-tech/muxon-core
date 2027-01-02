@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 Yorel.
+ * Copyright 2027 Yorel.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,6 +15,9 @@
  */
 package com.yorel.muxon.services.plugin;
 
+/**
+ * A plugin cannot be registered, activated, changed or removed, for a reason that the user sees.
+ */
 public class PluginRegistrationException extends RuntimeException {
   public PluginRegistrationException(String message) {
     super(message);

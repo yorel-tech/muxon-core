@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.auth;
 
+import com.yorel.muxon.controllers.PluginApiController;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -99,6 +100,10 @@ public class PermissionValidationListener implements ApplicationListener<Context
           if (!r.isValid()) {
             out.add(name + ": more than one authorization marker " + kinds(r.markers()));
             return;
+          }
+          if (r.single().kind() == AuthorizationMarkers.Kind.PLUGIN_ROUTE
+              && handler.getBeanType() != PluginApiController.class) {
+            out.add(name + ": only the routes of plugins may have @PluginRoute");
           }
           for (String action : r.single().actions()) {
             if (!registry.isKnown(action)) {

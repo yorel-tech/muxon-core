@@ -39,7 +39,7 @@ public class PluginUiModuleEntity {
   @JoinColumn(name = "plugin_id", nullable = false)
   private PluginEntity plugin;
 
-  @Column(name = "module_id", nullable = false, unique = true)
+  @Column(name = "module_id", nullable = false)
   private String moduleId;
 
   @Column(name = "display_name", nullable = false)
@@ -53,6 +53,15 @@ public class PluginUiModuleEntity {
 
   @Column(name = "target_kinds", columnDefinition = "text[]")
   private List<String> targetKinds;
+
+  @Column private String place;
+
+  @Column(name = "nav_group")
+  private String navGroup;
+
+  /** SHA-256 of the code, which is in the column {@code code}. */
+  @Column(name = "code_hash")
+  private String codeHash;
 
   @CreationTimestamp
   @Column(name = "created_at", nullable = false, updatable = false)
@@ -134,5 +143,29 @@ public class PluginUiModuleEntity {
 
   public void setUpdatedAt(Instant updatedAt) {
     this.updatedAt = updatedAt;
+  }
+
+  public String getPlace() {
+    return place;
+  }
+
+  public void setPlace(String place) {
+    this.place = place;
+  }
+
+  public String getNavGroup() {
+    return navGroup;
+  }
+
+  public void setNavGroup(String navGroup) {
+    this.navGroup = navGroup;
+  }
+
+  public String getCodeHash() {
+    return codeHash;
+  }
+
+  public void setCodeHash(String codeHash) {
+    this.codeHash = codeHash;
   }
 }

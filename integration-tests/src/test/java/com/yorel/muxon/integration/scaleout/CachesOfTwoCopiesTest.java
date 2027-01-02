@@ -15,22 +15,21 @@
  */
 package com.yorel.muxon.integration.scaleout;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.CoreServicesApplication;
 import com.yorel.muxon.auth.AuthorizationService;
+import com.yorel.muxon.auth.PermissionRegistry;
 import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.db.cache.CacheChanges;
 import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.services.CustomRoleStore;
 import com.yorel.muxon.services.UsersService;
+import com.yorel.muxon.services.plugin.ActivePlugins;
 import com.yorel.muxon.services.plugin.PluginService;
-import com.yorel.muxon.services.plugin.UiExtensionService;
 import java.time.Duration;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
@@ -174,23 +173,36 @@ class CachesOfTwoCopiesTest extends StorageIntegrationTestBase {
   @Test
   void aDisabledPluginDisappearsOnTheOtherCopy() {
     UUID plugin = UUID.randomUUID();
+    String name = "p" + plugin.toString().substring(0, 8);
+    String action = name + ":read";
     db.update(
-        "INSERT INTO plugins (id, name, version, status) VALUES (?, ?, '1', 'ACTIVE')",
+        "INSERT INTO plugins (id, name, version, status, grpc_address, manifest)"
+            + " VALUES (?, ?, '1', 'ACTIVE', 'localhost:1', ?::jsonb)",
         plugin,
-        "p-" + plugin);
-    db.update(
-        "INSERT INTO plugin_ui_modules (id, plugin_id, module_id, display_name, module_url)"
-            + " VALUES (?, ?, 'm', 'Module', 'https://example.com/m.js')",
-        UUID.randomUUID(),
-        plugin);
-    UiExtensionService extensions = second.bean(UiExtensionService.class);
-    assertEquals(1, extensions.listExtensionsForUser(tenant, Set.of()).size());
+        name,
+        """
+        {"apiVersion": "platform.io/v1", "kind": "Plugin",
+         "metadata": {"name": "%s", "version": "1"},
+         "spec": {"grpc": {"address": "localhost:1"},
+                  "permissions": [{"action": "%s", "scope": "TENANT", "description": "Read"}],
+                  "capabilities": [{"type": "directory-reader"}]}}
+        """
+            .formatted(name, action));
+    cacheChanges.changedAll(CacheChanges.PLUGINS);
+    ActivePlugins others = second.bean(ActivePlugins.class);
+    PermissionRegistry permissions = second.bean(PermissionRegistry.class);
+    within5Seconds(
+        "the other copy to know the plugin",
+        () -> others.find(name).isPresent() && permissions.isAvailable(action));
 
-    plugins.disablePlugin(plugin);
+    plugins.disable(plugin);
 
     within5Seconds(
-        "the other copy to drop the module",
-        () -> extensions.listExtensionsForUser(tenant, Set.of()).isEmpty());
+        "the other copy to drop the plugin",
+        () -> others.find(name).isEmpty() && !permissions.isAvailable(action));
+    assertTrue(permissions.isKnown(action), "roles keep the permission");
+    plugins.delete(plugin);
+    within5Seconds("the other copy to forget the permission", () -> !permissions.isKnown(action));
   }
 
   @Test

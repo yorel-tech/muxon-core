@@ -16,6 +16,7 @@
 package authztest.fixtures.valid;
 
 import com.yorel.muxon.auth.AuthenticatedOnly;
+import com.yorel.muxon.auth.PluginRoute;
 import com.yorel.muxon.auth.PublicEndpoint;
 import com.yorel.muxon.auth.RequiresAnyPermission;
 import com.yorel.muxon.auth.RequiresPermission;
@@ -66,6 +67,12 @@ public class FixtureController {
   @GetMapping("/api/v1/fixture/plugin")
   @RequiresPermission("pod:read")
   public String pluginHandler() {
+    return "ok";
+  }
+
+  @GetMapping("/api/v1/fixture/route")
+  @PluginRoute
+  public String pluginRouteHandler() {
     return "ok";
   }
 }

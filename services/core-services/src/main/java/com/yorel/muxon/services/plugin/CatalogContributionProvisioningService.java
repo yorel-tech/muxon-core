@@ -18,13 +18,24 @@ package com.yorel.muxon.services.plugin;
 import com.yorel.muxon.api.enums.CatalogContributionStatus;
 import com.yorel.muxon.db.model.PluginCatalogContributionEntity;
 import com.yorel.muxon.db.repository.PluginCatalogContributionRepository;
-import com.yorel.muxon.db.repository.PluginRepository;
+import com.yorel.muxon.grpc.plugin.v1.CatalogContributionServiceGrpc;
+import com.yorel.muxon.grpc.plugin.v1.DeprovisionCatalogItemRequest;
+import com.yorel.muxon.grpc.plugin.v1.DeprovisionCatalogItemResponse;
+import com.yorel.muxon.grpc.plugin.v1.ProvisionCatalogItemRequest;
+import com.yorel.muxon.grpc.plugin.v1.ProvisionCatalogItemResponse;
+import com.yorel.muxon.grpc.plugin.v1.ValidateConfigRequest;
+import com.yorel.muxon.grpc.plugin.v1.ValidateConfigResponse;
+import com.yorel.muxon.plugins.PluginConnections;
+import com.yorel.muxon.plugins.PluginConnections.Context;
+import com.yorel.muxon.plugins.PluginConnections.Kind;
+import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,8 +54,13 @@ public class CatalogContributionProvisioningService {
       LoggerFactory.getLogger(CatalogContributionProvisioningService.class);
 
   @Autowired private PluginCatalogContributionRepository catalogContributionRepository;
-  @Autowired private PluginRepository pluginRepository;
-  @Autowired private PluginGrpcChannelFactory channelFactory;
+  @Autowired private PluginConnections connections;
+
+  @Value("${muxon.plugins.timeouts.status-query-seconds:10}")
+  private int validateSeconds;
+
+  @Value("${muxon.plugins.timeouts.catalog-provision-seconds:120}")
+  private int provisionSeconds;
 
   /**
    * Validates configuration and triggers provisioning of a plugin-contributed catalog item.
@@ -65,26 +81,52 @@ public class CatalogContributionProvisioningService {
       throw new IllegalStateException("Catalog item " + contribution.getName() + " is not ACTIVE");
     }
 
-    Map<String, Object> validationResult =
-        channelFactory.validateCatalogConfig(
-            contribution.getPlugin(), contribution.getName(), configJson);
-
-    boolean valid = Boolean.TRUE.equals(validationResult.get("valid"));
-    if (!valid) {
+    PluginConnections.Target plugin = PluginService.target(contribution.getPlugin());
+    // The same ID when it is tried again, so that the plugin does not make a second one.
+    Context context = new Context(null, serviceInstanceId.toString());
+    ValidateConfigResponse validation =
+        connections.call(
+            plugin,
+            Kind.RESOURCES,
+            Duration.ofSeconds(validateSeconds),
+            context,
+            (channel, deadline) ->
+                CatalogContributionServiceGrpc.newBlockingStub(channel)
+                    .withDeadline(deadline)
+                    .validateCatalogConfig(
+                        ValidateConfigRequest.newBuilder()
+                            .setCatalogItemName(contribution.getName())
+                            .setConfigJson(configJson)
+                            .build()));
+    if (!validation.getValid()) {
       throw new PluginValidationException(
           "Plugin validation failed for catalog item "
               + contribution.getName()
               + ": "
-              + validationResult.get("errors"));
+              + validation.getErrorsList().stream()
+                  .map(e -> e.getField() + " " + e.getMessage())
+                  .collect(Collectors.joining(", ")));
     }
 
-    boolean accepted =
-        channelFactory.provisionCatalogItem(
-            contribution.getPlugin(), serviceInstanceId, contribution.getName(), configJson);
-
-    if (!accepted) {
+    ProvisionCatalogItemResponse response =
+        connections.call(
+            plugin,
+            Kind.RESOURCES,
+            Duration.ofSeconds(provisionSeconds),
+            context,
+            (channel, deadline) ->
+                CatalogContributionServiceGrpc.newBlockingStub(channel)
+                    .withDeadline(deadline)
+                    .provisionCatalogItem(
+                        ProvisionCatalogItemRequest.newBuilder()
+                            .setServiceInstanceId(serviceInstanceId.toString())
+                            .setCatalogItemName(contribution.getName())
+                            .setConfigJson(configJson)
+                            .build()));
+    if (!response.getAccepted()) {
       throw new PluginRegistrationException(
-          "Plugin rejected provisioning of catalog item: " + contribution.getName());
+          "The plugin refused the catalog item %s: %s"
+              .formatted(contribution.getName(), response.getError().getMessage()));
     }
 
     log.info(
@@ -102,14 +144,24 @@ public class CatalogContributionProvisioningService {
             .orElseThrow(
                 () -> new IllegalArgumentException("Catalog item not found: " + catalogItemId));
 
-    boolean accepted =
-        channelFactory.deprovisionCatalogItem(
-            contribution.getPlugin(), serviceInstanceId, externalId);
-
-    if (!accepted) {
-      log.warn(
-          "Plugin rejected deprovision for serviceInstanceId={} — proceeding anyway",
-          serviceInstanceId);
+    DeprovisionCatalogItemResponse response =
+        connections.call(
+            PluginService.target(contribution.getPlugin()),
+            Kind.RESOURCES,
+            Duration.ofSeconds(provisionSeconds),
+            new Context(null, serviceInstanceId.toString()),
+            (channel, deadline) ->
+                CatalogContributionServiceGrpc.newBlockingStub(channel)
+                    .withDeadline(deadline)
+                    .deprovisionCatalogItem(
+                        DeprovisionCatalogItemRequest.newBuilder()
+                            .setServiceInstanceId(serviceInstanceId.toString())
+                            .setExternalId(externalId == null ? "" : externalId)
+                            .build()));
+    if (!response.getAccepted()) {
+      throw new PluginRegistrationException(
+          "The plugin refused to remove the catalog item %s: %s"
+              .formatted(contribution.getName(), response.getError().getMessage()));
     }
 
     log.info(

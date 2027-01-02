@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package muxon.plugin.v1;
+
+
+option java_multiple_files = true;
+option java_package = "com.yorel.muxon.grpc.plugin.v1";
+option java_outer_classname = "PluginApiProto";
+
+// Implemented by plugins with the capability `api`. Muxon has checked the user and the permission.
+service PluginApiService {
+  rpc Handle(ApiRequest) returns (ApiResponse);
+}
+
+message ApiUser {
+  string          id          = 1;
+  string          name        = 2;
+  repeated string permissions = 3;  // only those of this plugin
+}
+
+message ApiParameter {
+  string          name   = 1;
+  repeated string values = 2;
+}
+
+message ApiRequest {
+  string                method        = 1;
+  string                route         = 2;  // as in the manifest, e.g. /items/{id}
+  map<string, string>   path_values   = 3;
+  repeated ApiParameter query         = 4;
+  string                content_type  = 5;
+  bytes                 body          = 6;  // at most 1 MB
+  string                tenant_id     = 7;  // empty for routes of the system scope
+  ApiUser               user          = 8;
+  string                operation_id  = 9;
+}
+
+message ApiResponse {
+  int32  status       = 1;
+  string content_type = 2;  // JSON, CSV, PDF or application/octet-stream
+  bytes  body         = 3;  // at most 10 MB
+  string file_name    = 4;  // for everything but JSON
+}

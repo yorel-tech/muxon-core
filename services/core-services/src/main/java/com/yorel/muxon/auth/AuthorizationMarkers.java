@@ -38,6 +38,7 @@ public final class AuthorizationMarkers {
     PERMISSION,
     ANY_PERMISSION,
     AUTHENTICATED_ONLY,
+    PLUGIN_ROUTE,
     PUBLIC
   }
 
@@ -102,6 +103,9 @@ public final class AuthorizationMarkers {
     }
     if (find(element, AuthenticatedOnly.class) != null) {
       out.add(new Marker(Kind.AUTHENTICATED_ONLY, List.of()));
+    }
+    if (find(element, PluginRoute.class) != null) {
+      out.add(new Marker(Kind.PLUGIN_ROUTE, List.of()));
     }
     if (find(element, PublicEndpoint.class) != null) {
       out.add(new Marker(Kind.PUBLIC, List.of()));

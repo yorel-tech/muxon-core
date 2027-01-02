@@ -48,7 +48,7 @@ class AuthorizationMarkerConformanceTest {
   }
 
   @Test
-  void publicHandlersAreOnlyHealthInfoAndStatus() {
+  void publicHandlersAreOnlyHealthInfoStatusAndPageCode() {
     List<String> publicPaths =
         HandlerMappingScanner.scan("com.yorel.muxon").entrySet().stream()
             .filter(e -> AuthorizationMarkers.isPublic(e.getValue()))
@@ -56,7 +56,13 @@ class AuthorizationMarkerConformanceTest {
             .sorted()
             .toList();
 
-    assertEquals(List.of("/api/v1/info", "/api/v1/status", "/healthz"), publicPaths);
+    assertEquals(
+        List.of(
+            "/api/v1/info",
+            "/api/v1/status",
+            "/api/v1/ui/modules/{hash:[0-9a-f]{64}}.js",
+            "/healthz"),
+        publicPaths);
     assertFalse(publicPaths.contains("/api/v1/status/ready"));
   }
 }

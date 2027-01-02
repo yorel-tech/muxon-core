@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package muxon.plugin.v1;
+
+
+option java_multiple_files = true;
+option java_package = "com.yorel.muxon.grpc.plugin.v1";
+option java_outer_classname = "PluginHostProto";
+
+// Served by Muxon and called by plugins, with the certificate of the plugin.
+
+// Open to every active plugin.
+service PluginHostService {
+  rpc GetInstallation(GetInstallationRequest)     returns (Installation);
+  rpc RenewCertificate(RenewCertificateRequest)   returns (RenewCertificateResponse);
+}
+
+message GetInstallationRequest {}
+
+message Installation {
+  string          edition               = 1;  // core or enterprise
+  string          version               = 2;
+  bool            enterprise_read_only  = 3;  // no valid license covers the installation
+  repeated string accepted_capabilities = 4;  // as in the manifest, e.g. usage-reader
+}
+
+message RenewCertificateRequest {
+  bytes certificate_request = 1;  // PKCS#10, DER. Only its key is used.
+}
+
+message RenewCertificateResponse {
+  string certificate    = 1;  // PEM
+  string ca_certificate = 2;  // PEM
+}
+
+// Needs the capability directory-reader. Every list is paged.
+service PluginDirectoryService {
+  rpc ListTenants(DirectoryRequest)          returns (DirectoryPage);
+  rpc ListDatacenters(DirectoryRequest)      returns (DirectoryPage);
+  rpc ListComputeProfiles(DirectoryRequest)  returns (ComputeProfilePage);
+  rpc ListStorageClasses(DirectoryRequest)   returns (DirectoryPage);
+  rpc ListDeviceTypes(DirectoryRequest)      returns (DirectoryPage);
+}
+
+message DirectoryRequest {
+  int32  page_size  = 1;  // 500 when it is 0, and at most 1000
+  string page_token = 2;  // empty for the first page
+}
+
+message DirectoryEntry {
+  string id            = 1;
+  string name          = 2;
+  string datacenter_id = 3;  // storage classes and device types
+}
+
+message DirectoryPage {
+  repeated DirectoryEntry entries         = 1;
+  string                  next_page_token = 2;  // empty on the last page
+}
+
+message ComputeProfile {
+  string id        = 1;
+  string name      = 2;
+  int32  cpus      = 3;
+  int64  memory_mb = 4;
+  string tenant_id = 5;  // empty when it belongs to the platform
+}
+
+message ComputeProfilePage {
+  repeated ComputeProfile profiles        = 1;
+  string                  next_page_token = 2;
+}
+
+// Needs the capability email-sender.
+service PluginEmailService {
+  rpc SendEmail(SendEmailRequest) returns (SendEmailResponse);
+}
+
+message SendEmailRequest {
+  string operation_id = 1;  // the same ID never sends twice
+  string permission   = 2;  // one of the plugin's own; its holders get the email
+  string tenant_id    = 3;  // empty for holders in the system scope
+  string subject      = 4;
+  string body         = 5;  // plain text
+}
+
+message SendEmailResponse {
+  int32 sent   = 1;
+  int32 failed = 2;
+}

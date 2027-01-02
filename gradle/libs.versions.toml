@@ -86,6 +86,8 @@ flyway-postgres = { module = "org.flywaydb:flyway-database-postgresql", version.
 micronaut-bom = { module = "io.micronaut:micronaut-bom", version.ref = "micronaut" }
 
 micrometer-prometheus = { module = "io.micrometer:micrometer-registry-prometheus", version.ref = "micrometer" }
+# Certificates of plugins
+bouncycastle-pkix = { module = "org.bouncycastle:bcpkix-jdk18on", version = "1.82" }
 libvirt = { module = "org.libvirt:libvirt", version.ref = "libvirt" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 pve4j = { module = "fr.freshperf:PVE4J", version = "0.1.3" }

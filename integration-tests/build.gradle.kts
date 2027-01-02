@@ -12,7 +12,13 @@ dependencies {
     testImplementation(project(":libs:core-commons"))
     testImplementation(project(":libs:core-persistence"))
     testImplementation(project(":libs:core-proto"))
+    testImplementation(project(":libs:core-plugins"))
     testImplementation(project(":libs:core-worker"))
+    testImplementation(project(":libs:plugin-sdk"))
+    testImplementation(project(":samples:sample-plugin")) {
+        // Core logs with Logback.
+        exclude(group = "org.slf4j", module = "slf4j-simple")
+    }
     testImplementation(project(":services:core-services"))
     testImplementation(project(":services:auth-api"))
     testImplementation(project(":providers:proxmox"))

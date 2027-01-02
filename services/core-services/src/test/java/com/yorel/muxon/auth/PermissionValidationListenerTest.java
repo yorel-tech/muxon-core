@@ -31,7 +31,7 @@ class PermissionValidationListenerTest {
         PermissionValidationListener.validate(
             HandlerMappingScanner.scan("authztest.fixtures"), PermissionRegistry.coreOnly());
 
-    assertEquals(5, violations.size(), String.join("\n", violations));
+    assertEquals(6, violations.size(), String.join("\n", violations));
     assertTrue(violations.stream().anyMatch(v -> v.startsWith("BareController#bare ")));
     assertTrue(
         violations.stream()
@@ -58,6 +58,12 @@ class PermissionValidationListenerTest {
                 v ->
                     v.startsWith("FixtureController#pluginHandler ")
                         && v.contains("unknown permission action 'pod:read'")));
+    assertTrue(
+        violations.stream()
+            .anyMatch(
+                v ->
+                    v.startsWith("FixtureController#pluginRouteHandler ")
+                        && v.contains("only the routes of plugins")));
   }
 
   @Test
