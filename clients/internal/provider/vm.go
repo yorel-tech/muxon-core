@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -75,7 +77,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 	}
 	replaceList := []planmodifier.List{listplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "A virtual machine. Apart from the description, the backup policy, the placement group, the guarantee and move_while_running, every change replaces it.",
+		Description: "A virtual machine. Apart from the description, the backup policy, the placement group, the guarantee, the devices and move_while_running, every change replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id":                  idAttr(),
 			"tenant_id":           fixed("Tenant ID."),
@@ -118,8 +120,8 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 				}},
 			},
 			"device": schema.ListNestedBlock{
-				Description:   "Devices of the server, such as GPUs (Enterprise).",
-				PlanModifiers: replaceList,
+				Description: "Devices of the server: USB, and with Enterprise also PCI devices such as GPUs. " +
+					"A change adds and removes them. The VM has to be stopped for a PCI device, and the provider does not stop it.",
 				NestedObject: schema.NestedBlockObject{Attributes: map[string]schema.Attribute{
 					"type":  schema.StringAttribute{Required: true, Description: "Name of a device type of the datacenter."},
 					"count": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(1), Description: "How many. 1 when unset."},
@@ -174,7 +176,67 @@ func (m *vmModel) request(ctx context.Context) (muxon.VMCreate, error) {
 	return req, nil
 }
 
-// set copies what the server knows. Disks, devices and network cards stay as configured: they cannot change.
+// deviceCounts is how many devices of each type the blocks ask for.
+func deviceCounts(blocks []deviceModel) map[string]int64 {
+	counts := map[string]int64{}
+	for _, d := range blocks {
+		if n := d.Count.ValueInt64(); n > 0 {
+			counts[d.Type.ValueString()] += n
+		}
+	}
+	return counts
+}
+
+func deviceBlocks(devices []muxon.Device) []deviceModel {
+	var blocks []deviceModel
+	for _, d := range devices {
+		blocks = append(blocks, deviceModel{Type: types.StringValue(d.Type), Count: types.Int64Value(max(d.Count, 1))})
+	}
+	return blocks
+}
+
+// changeDevices removes and then adds devices, until the VM has what is wanted.
+func (r *vmResource) changeDevices(ctx context.Context, tenant, id string, wanted map[string]int64) error {
+	vm, err := r.client.GetVM(ctx, tenant, id)
+	if err != nil {
+		return err
+	}
+	missing := maps.Clone(wanted)
+	var extra []muxon.VMDevice
+	for _, d := range vm.Devices {
+		if d.State == "removing" {
+			continue
+		}
+		if missing[d.Type] > 0 {
+			missing[d.Type]--
+		} else {
+			extra = append(extra, d)
+		}
+	}
+	for _, d := range extra {
+		jobID, err := r.client.RemoveVMDevice(ctx, tenant, id, d.Slot)
+		if err == nil {
+			err = r.client.WaitForJob(ctx, tenant, jobID)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(missing)) {
+		for range missing[name] {
+			jobID, err := r.client.AddVMDevice(ctx, tenant, id, name, "")
+			if err == nil {
+				err = r.client.WaitForJob(ctx, tenant, jobID)
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// set copies what the server knows. Disks and network cards stay as configured: they cannot change.
 func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 	m.ID, m.Name, m.Status = types.StringValue(v.ID), types.StringValue(v.Name), types.StringValue(v.Status)
 	m.Description = keep(m.Description, v.Description)
@@ -197,6 +259,10 @@ func (m *vmModel) set(ctx context.Context, v *muxon.VM) error {
 		m.CPUType = types.StringValue(v.Spec.Compute.CPUType)
 	} else if m.CPUType.IsUnknown() {
 		m.CPUType = types.StringNull()
+	}
+	// The blocks stay as they were written, unless the VM has other devices.
+	if v.Spec != nil && !maps.Equal(deviceCounts(m.Devices), deviceCounts(deviceBlocks(v.Spec.Devices))) {
+		m.Devices = deviceBlocks(v.Spec.Devices)
 	}
 	if v.GrantID != "" {
 		m.GrantID = types.StringValue(v.GrantID)
@@ -309,9 +375,7 @@ func (m *vmModel) fromSpec(ctx context.Context, spec *muxon.VMSpec) {
 	for _, d := range spec.Storage.Disks {
 		m.Disks = append(m.Disks, diskModel{SizeGb: types.Int64Value(d.SizeMb / 1024), StorageClass: optString(d.StorageClass)})
 	}
-	for _, d := range spec.Devices {
-		m.Devices = append(m.Devices, deviceModel{Type: types.StringValue(d.Type), Count: types.Int64Value(d.Count)})
-	}
+	m.Devices = deviceBlocks(spec.Devices)
 	if spec.Network == nil {
 		return
 	}
@@ -367,6 +431,15 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	if err := r.client.SetVMDescription(ctx, tenant, id, m.Description.ValueString()); err != nil {
 		resp.Diagnostics.AddError("Cannot update the VM", err.Error())
 		return
+	}
+	if wanted := deviceCounts(m.Devices); !maps.Equal(wanted, deviceCounts(old.Devices)) {
+		ctx, cancel := context.WithTimeout(ctx, vmTimeout)
+		defer cancel()
+		// What was changed before an error shows when Terraform reads the VM again.
+		if err := r.changeDevices(ctx, tenant, id, wanted); err != nil {
+			resp.Diagnostics.AddError("Cannot change the devices of the VM", err.Error())
+			return
+		}
 	}
 	v, err := r.client.GetVM(ctx, tenant, id)
 	if err == nil {

@@ -15,15 +15,18 @@
  */
 package com.yorel.muxon.providers.usage;
 
+import com.yorel.muxon.providers.UsbSource;
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * The devices of one kind on a node, which can be passed through to VMs.
  *
- * @param source what the hypervisor calls the kind: a PCI resource mapping on Proxmox, or {@code
- *     vendor:product} on libvirt
+ * @param source what the hypervisor calls the kind: a resource mapping on Proxmox, or {@code
+ *     vendor:product} on libvirt. See {@link UsbSource} for USB
  * @param description for a person who chooses among them, or null
- * @param addresses one PCI address for each device
+ * @param addresses one for each device that is there: the PCI address, and for USB the bus and
+ *     port, which Proxmox mappings have with the vendor and product after a slash
  * @param taken how many of them guests use that Muxon did not give a device
  * @param takenAddresses which ones these are, where the hypervisor says so
  */
@@ -57,9 +60,21 @@ public record NodeDevices(
     if (use.address() == null) {
       return null;
     }
+    if (UsbSource.isUsb(source) || UsbSource.isUsb(use.address())) {
+      return UsbSource.isUsb(source) && UsbSource.isUsb(use.address())
+          ? usbAddressOf(UsbSource.name(use.address()))
+          : null;
+    }
     String used = full(use.address());
     return addresses.stream()
         .filter(address -> full(address).startsWith(used) || used.startsWith(full(address)))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private String usbAddressOf(String used) {
+    return addresses.stream()
+        .filter(address -> Arrays.asList(address.split("/")).contains(used))
         .findFirst()
         .orElse(null);
   }

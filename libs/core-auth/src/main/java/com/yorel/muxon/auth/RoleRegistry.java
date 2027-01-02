@@ -319,7 +319,7 @@ public class RoleRegistry {
             "manage", actions.contains("backup:manage"),
             "restore", actions.contains("backup:restore")));
 
-    // Groups and moves are in Core, the rest in the enterprise edition.
+    // Groups, hardware types and moves are in Core, policies in the enterprise edition.
     out.put(
         "placement",
         Map.of(

@@ -118,6 +118,15 @@ public enum Permission {
   PLACEMENT_GROUP_MANAGE(
       Actions.PLACEMENT_GROUP_MANAGE, "Create, change and delete placement groups", Scope.TENANT),
 
+  HARDWARE_TYPE_READ(
+      Actions.HARDWARE_TYPE_READ,
+      "See the CPU types and device types of datacenters with their servers",
+      Scope.SYSTEM),
+  HARDWARE_TYPE_MANAGE(
+      Actions.HARDWARE_TYPE_MANAGE,
+      "Create, change and delete CPU types and device types",
+      Scope.SYSTEM),
+
   VPC_READ(Actions.VPC_READ, "Read VPCs and subnets", Scope.TENANT),
   VPC_EDIT(Actions.VPC_EDIT, "Edit VPCs and subnets", Scope.TENANT),
   VPC_MANAGE(Actions.VPC_MANAGE, "Manage VPCs (create/delete)", Scope.TENANT),
@@ -280,6 +289,8 @@ public enum Permission {
 
     public static final String PLACEMENT_GROUP_READ = "placement_group:read";
     public static final String PLACEMENT_GROUP_MANAGE = "placement_group:manage";
+    public static final String HARDWARE_TYPE_READ = "hardware_type:read";
+    public static final String HARDWARE_TYPE_MANAGE = "hardware_type:manage";
     public static final String VPC_READ = "vpc:read";
     public static final String VPC_EDIT = "vpc:edit";
     public static final String VPC_MANAGE = "vpc:manage";

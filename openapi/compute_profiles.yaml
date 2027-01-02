@@ -52,7 +52,7 @@ components:
             devices:
               type: array
               maxItems: 16
-              description: Devices that VMs created from the profile ask for (Enterprise).
+              description: Devices that VMs created from the profile ask for. PCI devices need the Enterprise edition.
               items:
                 $ref: './vms.yaml#/components/schemas/DeviceRequest'
             providerExtensions:

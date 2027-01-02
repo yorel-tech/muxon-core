@@ -94,7 +94,7 @@ public class BlueprintService {
       throw new IllegalArgumentException("name is required");
     }
     if (BlueprintParser.parse(request.getDefinition()).needsEnterprise()) {
-      placement.requireEdition();
+      placement.requireEdition("CPU types");
     }
     blueprintRepository
         .findByTenantIdAndName(entity.getTenantId(), name)

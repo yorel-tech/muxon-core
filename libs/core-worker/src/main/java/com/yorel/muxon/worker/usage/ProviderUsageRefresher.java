@@ -24,6 +24,7 @@ import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.db.repository.ProviderRepository;
+import com.yorel.muxon.providers.UsbSource;
 import com.yorel.muxon.providers.libvirt.LibvirtUsageReader;
 import com.yorel.muxon.providers.proxmox.ProxmoxHardwareReader;
 import com.yorel.muxon.providers.proxmox.ProxmoxUsageReader;
@@ -156,6 +157,12 @@ public class ProviderUsageRefresher {
     ProxmoxHardwareReader hardware =
         ProxmoxHardwareReader.connect(provider.getEndpoint(), provider.getConnectionCredentials());
     Optional<Map<String, List<NodeDevices>>> devices = hardware.mappedDevices();
+    Map<String, List<NodeDevices>> usb =
+        hardware.mappedUsbDevices(
+            nodes.stream()
+                .map(NodeEntity::getExternalId)
+                .filter(name -> byName.containsKey(name) && byName.get(name).online())
+                .toList());
     GuestsOnNodes guests = new GuestsOnNodes(placementStore.managedVms(provider.getId()));
     for (NodeEntity node : nodes) {
       NodeUsage reading = byName.get(node.getExternalId());
@@ -169,7 +176,10 @@ public class ProviderUsageRefresher {
           hardwareRead.put(node.getId(), Instant.now());
         }
         if (devices.isPresent()) {
-          List<NodeDevices> found = devices.get().getOrDefault(node.getExternalId(), List.of());
+          List<NodeDevices> found =
+              new ArrayList<>(devices.get().getOrDefault(node.getExternalId(), List.of()));
+          List<NodeDevices> foundUsb = usb.get(node.getExternalId());
+          found.addAll(foundUsb != null ? foundUsb : lastKnownUsb(node));
           reading = reading.withDevices(found);
           if (!found.isEmpty() && (due || hasNew(found, node.getDevices()))) {
             reading = withGuestDevices(reading, node, guests, hardware);
@@ -184,6 +194,12 @@ public class ProviderUsageRefresher {
   private boolean isHardwareDue(UUID nodeId) {
     Instant last = hardwareRead.get(nodeId);
     return last == null || last.isBefore(Instant.now().minus(HARDWARE_INTERVAL));
+  }
+
+  private static List<NodeDevices> lastKnownUsb(NodeEntity node) {
+    return node.getDevices() == null
+        ? List.of()
+        : node.getDevices().stream().filter(found -> UsbSource.isUsb(found.source())).toList();
   }
 
   private static boolean hasNew(List<NodeDevices> found, List<NodeDevices> before) {

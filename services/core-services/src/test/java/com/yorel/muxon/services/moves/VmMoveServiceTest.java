@@ -268,7 +268,7 @@ class VmMoveServiceTest {
   @Test
   void theRefusalNamesTheDevice() {
     when(store.devicesOf(vm.getId()))
-        .thenReturn(List.of(new AttachedDevice("RTX 4000", "gpu", null)));
+        .thenReturn(List.of(new AttachedDevice("RTX 4000", "gpu", null, 0)));
 
     assertTrue(refusedWith(wish(null, WhenEnum.NOW)).contains("RTX 4000"));
   }

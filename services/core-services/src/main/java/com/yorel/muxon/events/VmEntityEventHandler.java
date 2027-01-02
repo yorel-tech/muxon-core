@@ -34,6 +34,7 @@ import com.yorel.muxon.providers.network.EdgeReconcileTriggers;
 import com.yorel.muxon.services.VmDevices;
 import com.yorel.muxon.services.VmSpecs;
 import com.yorel.muxon.services.backup.VmBackupEvent;
+import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.spi.queue.EntityEventMessage;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -74,6 +75,13 @@ public class VmEntityEventHandler {
   @Autowired private ObjectMapper objectMapper;
 
   @Autowired private ApplicationEventPublisher eventPublisher;
+
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
 
   @Autowired private VmMoves moves;
 
@@ -410,7 +418,7 @@ public class VmEntityEventHandler {
     updateVm(
         event.entityId(),
         vm -> {
-          vm.setSpec(snapshot.getVmSpec());
+          vm.setSpec(withDevicesOf(vm, snapshot.getVmSpec()));
           vm.setReservedSpec(null);
           vm.setAttachedIsoItemIds(
               snapshot.getAttachedIsoItemIds() == null
@@ -429,6 +437,13 @@ public class VmEntityEventHandler {
     vmRepository.forgetTuning(event.entityId());
     snapshot.setStatus(VmSnapshotStatus.AVAILABLE);
     snapshotRepository.save(snapshot);
+  }
+
+  /** The VM keeps its devices, because the ones of the snapshot can be with another VM now. */
+  private String withDevicesOf(VmEntity vm, String snapshotSpec) {
+    ObjectNode spec = (ObjectNode) objectMapper.readTree(snapshotSpec);
+    VmSpecs.copyDevices(objectMapper.readTree(vm.getSpec()), spec);
+    return objectMapper.writeValueAsString(spec);
   }
 
   @Transactional
@@ -475,7 +490,13 @@ public class VmEntityEventHandler {
         vm -> {
           VmSpec spec = objectMapper.readValue(vm.getSpec(), VmSpec.class);
           // The device stays when it was added, or could not be removed.
-          VmDevices.finish(spec, kind, slot, adding == succeeded);
+          boolean keep = adding == succeeded;
+          if (VmDevices.DEVICE.equals(kind)) {
+            placement.finish(vm.getId(), slot, keep, intValue(event.payload().get("number")));
+            spec.setDevices(placement.specDevices(vm.getId()));
+          } else {
+            VmDevices.finish(spec, kind, slot, keep);
+          }
           vm.setSpec(objectMapper.writeValueAsString(spec));
           if (VmDevices.NIC.equals(kind)) {
             vm.setSubnetId(VmDevices.firstSubnet(spec));

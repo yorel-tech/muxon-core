@@ -15,19 +15,27 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.network.ResolvedNicAttachment;
+import com.yorel.muxon.providers.usage.DeviceUse;
+import com.yorel.muxon.providers.usage.NodeDevices;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.libvirt.Connect;
+import org.libvirt.LibvirtException;
 
-/** The disk and interface elements of a libvirt domain. */
+/** The disk, interface and hostdev elements of a libvirt domain. */
 final class LibvirtDeviceXml {
 
   private static final Pattern DISK = Pattern.compile("(?s)<disk\\b.*?</disk>");
   private static final Pattern INTERFACE = Pattern.compile("(?s)<interface\\b.*?</interface>");
   private static final Pattern SOURCE_FILE = Pattern.compile("<source[^>]*\\bfile=['\"]([^'\"]+)");
+
+  private static final Pattern HOSTDEV = Pattern.compile("(?s)<hostdev\\b.*?</hostdev>");
+  private static final Pattern SOURCE = Pattern.compile("(?s)<source\\b.*?</source>");
 
   private static final Pattern PCI_ADDRESS =
       Pattern.compile("([0-9a-f]{4}):([0-9a-f]{2}):([0-9a-f]{2})\\.([0-7])");
@@ -78,6 +86,46 @@ final class LibvirtDeviceXml {
         + "' function='0x"
         + parts.group(4)
         + "'/></source></hostdev>";
+  }
+
+  /** The elements for the devices that are passed through to a VM. */
+  static List<String> hostDevices(Connect connection, List<AttachedDevice> devices)
+      throws LibvirtException {
+    List<LibvirtUsb> usb =
+        devices.stream().anyMatch(AttachedDevice::isUsb)
+            ? LibvirtHardware.usb(connection)
+            : List.of();
+    List<String> elements = new ArrayList<>();
+    for (AttachedDevice device : devices) {
+      elements.add(
+          device.isUsb()
+              ? LibvirtUsb.xml(device, usb, connection.getLibVirVersion())
+              : hostDevice(device.address()));
+    }
+    return elements;
+  }
+
+  /** All devices of the server that are passed through. */
+  static List<String> hostDevicesIn(String domainXml) {
+    return elements(HOSTDEV, domainXml);
+  }
+
+  static Optional<String> findHostDevice(
+      String domainXml, AttachedDevice device, List<LibvirtUsb> usb) {
+    NodeDevices wanted = new NodeDevices(device.source(), null, List.of(device.address()));
+    return hostDevicesIn(domainXml).stream()
+        .filter(
+            element -> {
+              DeviceUse use = LibvirtHardware.use(LibvirtHardware.parse(element), usb);
+              return use != null && wanted.isUsedBy(use);
+            })
+        .findFirst();
+  }
+
+  /** What tells a device apart from others, without its place in the guest. */
+  static String hostDeviceSource(String element) {
+    Matcher source = SOURCE.matcher(element);
+    return source.find() ? source.group().replaceAll("\\s+", " ").replace('"', '\'') : element;
   }
 
   /** The domain's disk with this target name, such as {@code vdb}. */
@@ -131,10 +179,6 @@ final class LibvirtDeviceXml {
         .toList();
   }
 
-  static List<String> hostDevices(String domainXml) {
-    return elements(HOST_DEVICE, domainXml);
-  }
-
   /** The networks that the domain's interfaces are in, without bridges. */
   static List<String> networks(String domainXml) {
     return elements(INTERFACE, domainXml).stream()
@@ -153,10 +197,10 @@ final class LibvirtDeviceXml {
     return matcher.group(1).trim();
   }
 
-  /** The domain with these PCI devices in place of those it has. */
-  static String withHostDevices(String domainXml, List<String> addresses) {
+  /** The domain with these hostdev elements in place of those it has. */
+  static String withHostDevices(String domainXml, List<String> elements) {
     StringBuilder devices = new StringBuilder();
-    addresses.forEach(address -> devices.append(hostDevice(address)).append('\n'));
+    elements.forEach(element -> devices.append(element).append('\n'));
     return HOST_DEVICE
         .matcher(domainXml)
         .replaceAll("")

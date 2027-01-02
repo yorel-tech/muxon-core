@@ -49,8 +49,8 @@ components:
           maxItems: 16
           description: >
             Devices of the server that are passed through to the VM, such as GPUs, at most 16 in total.
-            They belong to the VM until it is deleted, also while it is stopped, and cannot change later.
-            Without the Enterprise edition this is refused with 422.
+            They belong to the VM until they are removed or it is deleted, also while it is stopped. PCI devices are
+            refused with 422 without the Enterprise edition.
           items:
             $ref: '#/components/schemas/DeviceRequest'
 
@@ -323,6 +323,41 @@ components:
           description: >
             A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
             ignored.
+
+    VmDeviceAddRequest:
+      type: object
+      required: [type]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 63
+          description: >
+            Name of a device type that the datacenter offers. A USB device can be added while the VM runs. For a PCI
+            device, stop the VM first.
+        approvalNote:
+          type: string
+          nullable: true
+          maxLength: 1000
+          description: >
+            A note for whoever approves the request, if approval rules hold it (Enterprise). Otherwise it is
+            ignored.
+
+    VmDevice:
+      type: object
+      description: A device of the server that is passed through to the VM.
+      required: [slot, type, kind]
+      properties:
+        slot:
+          type: integer
+          description: Names the device when it is removed
+        type:
+          type: string
+          description: Name of its device type
+        kind:
+          $ref: './placement.yaml#/components/schemas/DeviceKind'
+        state:
+          $ref: '#/components/schemas/DeviceState'
 
     VmNicAddRequest:
       type: object
@@ -732,6 +767,11 @@ components:
               description: Whether the VM will be moved to another server when it is next stopped.
             guarantee:
               $ref: '#/components/schemas/VmGuarantee'
+            devices:
+              type: array
+              items:
+                $ref: '#/components/schemas/VmDevice'
+              description: The devices of the server that the VM has. Empty for most VMs.
             restricted_actions:
               type: array
               items:
@@ -959,7 +999,7 @@ components:
 
     VmAction:
       type: string
-      enum: [RESIZE, DISKS, NETWORK_CARDS, SNAPSHOTS, ISO, PUBLISH_TEMPLATE, DELETE]
+      enum: [RESIZE, DISKS, NETWORK_CARDS, DEVICES, SNAPSHOTS, ISO, PUBLISH_TEMPLATE, DELETE]
       description: A group of actions on an existing VM that a blueprint can close.
 
     VmUpdateRequest:

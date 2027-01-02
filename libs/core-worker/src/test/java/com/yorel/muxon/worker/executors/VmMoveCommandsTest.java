@@ -43,6 +43,7 @@ import com.yorel.muxon.db.placement.PlacedVm;
 import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementRequest;
 import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
 import com.yorel.muxon.db.placement.VmTraits;
 import com.yorel.muxon.db.repository.NodeRepository;
 import com.yorel.muxon.providers.AttachedDevice;
@@ -76,6 +77,7 @@ class VmMoveCommandsTest {
 
   private static final UUID GRANT = UUID.randomUUID();
   private static final UUID MOVE = UUID.randomUUID();
+  private static final UUID GPU = UUID.randomUUID();
   private static final UUID JOB = UUID.randomUUID();
   private static final VmMoveCheck FINE = new VmMoveCheck(true, List.of(), List.of(), Map.of(), 0);
 
@@ -222,13 +224,20 @@ class VmMoveCommandsTest {
   void holdsAPlaceOnTheBestNodeAndMovesTheVmThere() {
     stored(
         move(null, null, false, List.of()),
-        move(c.getId(), null, false, List.of(new HeldDevice("gpu", "0000:01:00.0"))));
+        move(c.getId(), null, false, List.of(new HeldDevice(GPU, "10de:2330", "0000:01:00.0"))));
+
+    when(store.vmDevices(List.of(vm.getId())))
+        .thenReturn(
+            List.of(
+                new VmDevice(
+                    vm.getId(), 0, GPU, "gpu", false, "10de:2330", "0000:82:00.0", null, null)));
 
     Outcome outcome = run();
 
     assertEquals(c.getId(), reserved().nodeId());
     assertEquals(c.getId(), sent().targetNodeId());
-    assertEquals(List.of("0000:01:00.0"), sent().deviceAddresses());
+    assertEquals(
+        List.of(new AttachedDevice("gpu", "10de:2330", "0000:01:00.0", null)), sent().devices());
     assertEquals(360, sent().timeout().toMinutes());
     assertEquals(Ending.DONE, outcome.ending());
     assertEquals("DONE", outcome.event().get("state"));
@@ -288,7 +297,7 @@ class VmMoveCommandsTest {
     assertEquals(Ending.FAILED, run().ending());
 
     vm.setMoveWhileRunning(true);
-    when(store.devicesOf(vm.getId())).thenReturn(List.of(new AttachedDevice("gpu", "x", null)));
+    when(store.devicesOf(vm.getId())).thenReturn(List.of(new AttachedDevice("gpu", "x", null, 0)));
     assertEquals(Ending.FAILED, run().ending());
     verify(provider, never()).moveVm(any());
   }

@@ -551,7 +551,7 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&cpuType, "cpu-type", "", "name of a CPU type of the datacenter (Enterprise)")
 	f.StringVar(&guaranteedCPUs, "guaranteed-cpus", "", "CPUs that the VM always gets; the share of the tenant when not given (Enterprise)")
 	f.StringVar(&guaranteedMemory, "guaranteed-memory-mb", "", "memory in MB that the VM always gets; the share of the tenant when not given (Enterprise)")
-	f.StringArrayVar(&devices, "device", nil, "devices of the server as TYPE or TYPE:COUNT, such as a GPU; repeat for more types (Enterprise)")
+	f.StringArrayVar(&devices, "device", nil, "devices of the server as TYPE or TYPE:COUNT, such as a USB dongle, or a GPU with Enterprise; repeat for more types")
 	f.BoolVar(&moveWhileRunning, "move-while-running", true, moveWhileRunningHelp)
 	_ = create.MarkFlagRequired("datacenter")
 
@@ -591,6 +591,7 @@ func (a *app) vmCmd() *cobra.Command {
 				return finish(ctx, s, cmd, tenantID, jobID)
 			})),
 	}
+	cmds = append(cmds, a.vmDeviceCmds(finish)...)
 	for _, action := range muxon.VMActions {
 		cmds = append(cmds, a.run(action+" NAME|ID", strings.ToUpper(action[:1])+action[1:]+" a VM", cobra.ExactArgs(1),
 			inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {

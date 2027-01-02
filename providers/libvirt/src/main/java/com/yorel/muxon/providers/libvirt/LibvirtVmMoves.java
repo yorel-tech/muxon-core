@@ -103,7 +103,7 @@ final class LibvirtVmMoves {
           "Its disks are on local storage, which libvirt only copies while the VM runs. Start it,"
               + " or use shared storage.");
     }
-    if (!LibvirtDeviceXml.hostDevices(vm.xml()).isEmpty()) {
+    if (!LibvirtDeviceXml.hostDevicesIn(vm.xml()).isEmpty()) {
       whileRunning.add("It has devices of its server. Stop it first.");
     }
     long bytes = 0;
@@ -186,6 +186,8 @@ final class LibvirtVmMoves {
     DomainView vm =
         host.domain(vmId)
             .orElseThrow(() -> new IllegalStateException("The VM is not on its server"));
+    // Before anything moves, because a USB device may have been unplugged.
+    List<String> devices = target.hostDevices(request.devices());
     for (String network : LibvirtDeviceXml.networks(vm.xml())) {
       if (target.networkXml(network).isEmpty()) {
         target.createNetwork(
@@ -215,9 +217,9 @@ final class LibvirtVmMoves {
       error = String.valueOf((e.getCause() == null ? e : e.getCause()).getMessage());
     }
     VmMoveResult result = whereItIs(from, request, stopped == null ? error : stopped);
-    if (result.outcome() == VmMoveResult.Outcome.MOVED && !request.deviceAddresses().isEmpty()) {
+    if (result.outcome() == VmMoveResult.Outcome.MOVED && !devices.isEmpty()) {
       DomainView moved = target.domain(vmId).orElseThrow();
-      target.define(LibvirtDeviceXml.withHostDevices(moved.xml(), request.deviceAddresses()));
+      target.define(LibvirtDeviceXml.withHostDevices(moved.xml(), devices));
     }
     return CANCELLED.equals(result.error()) ? VmMoveResult.cancelled(result.nodeId()) : result;
   }

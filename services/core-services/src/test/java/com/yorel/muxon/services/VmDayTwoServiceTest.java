@@ -32,6 +32,7 @@ import com.yorel.muxon.api.model.VmAction;
 import com.yorel.muxon.api.model.VmDiskResize;
 import com.yorel.muxon.api.model.VmResizeRequest;
 import com.yorel.muxon.api.model.VmSnapshotCreateRequest;
+import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.VmEntity;
@@ -64,6 +65,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 class VmDayTwoServiceTest {
 
@@ -439,5 +441,41 @@ class VmDayTwoServiceTest {
         IllegalStateException.class,
         () -> service.changeGuarantee(tenantId, vm.getId(), 1.0, null));
     verifyNoInteractions(workflow);
+  }
+
+  @Test
+  void aRevertKeepsTheDevicesAndRefusesASnapshotWithMemory() {
+    VmSnapshotEntity snapshot = snapshot(VmSnapshotStatus.AVAILABLE);
+    ObjectNode spec = (ObjectNode) new ObjectMapper().readTree(vm.getSpec());
+    spec.putArray("devices").addObject().put("type", "dongle").put("count", 1);
+    vm.setSpec(spec.toString());
+    snapshot.setIncludeMemory(true);
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.revertSnapshot(tenantId, vm.getId(), snapshot.getId()));
+    assertEquals(VmSnapshotStatus.AVAILABLE, snapshot.getStatus());
+
+    snapshot.setIncludeMemory(false);
+    service.revertSnapshot(tenantId, vm.getId(), snapshot.getId());
+    ArgumentCaptor<VmSpec> next = ArgumentCaptor.forClass(VmSpec.class);
+    verify(quota).checkChangeFits(any(), any(), next.capture());
+    assertEquals("dongle", next.getValue().getDevices().getFirst().getType());
+  }
+
+  @Test
+  void waitsWhileADeviceIsAddedOrRemoved() {
+    VmSnapshotEntity snapshot = snapshot(VmSnapshotStatus.AVAILABLE);
+    VmPlacement placement = mock(VmPlacement.class);
+    doThrow(new IllegalStateException("changing"))
+        .when(placement)
+        .requireNoDeviceChange(vm.getId());
+    service.setPlacement(placement);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.revertSnapshot(tenantId, vm.getId(), snapshot.getId()));
+    assertThrows(
+        IllegalStateException.class,
+        () -> service.createSnapshot(tenantId, vm.getId(), named("b")));
   }
 }

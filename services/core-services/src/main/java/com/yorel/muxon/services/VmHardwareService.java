@@ -22,22 +22,31 @@ import com.yorel.muxon.api.model.DiskSpec;
 import com.yorel.muxon.api.model.NicSpec;
 import com.yorel.muxon.api.model.StorageSpec;
 import com.yorel.muxon.api.model.VmAction;
+import com.yorel.muxon.api.model.VmDeviceAddRequest;
 import com.yorel.muxon.api.model.VmDiskAddRequest;
 import com.yorel.muxon.api.model.VmNicAddRequest;
 import com.yorel.muxon.api.model.VmOperationResponse;
 import com.yorel.muxon.api.model.VmSpec;
+import com.yorel.muxon.auth.UserPrincipal;
 import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.DeviceNeed;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
+import com.yorel.muxon.db.repository.IdpUserRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.events.VmChangedEvent;
 import com.yorel.muxon.grpc.workflow.v1.ChangeVMDeviceRequest;
 import com.yorel.muxon.grpc.workflow.v1.JobResponse;
 import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.moves.VmMoveJobs;
+import com.yorel.muxon.services.placement.VmPlacement;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
@@ -45,17 +54,19 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiFunction;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Adds and removes disks and network cards of existing VMs.
+ * Adds and removes disks, network cards and devices of the server of existing VMs.
  *
  * <p>A change is recorded in the VM's spec before its job is created, with the device marked as
  * adding or removing. A new disk then counts toward the grant's limits at once, and a second change
@@ -90,6 +101,18 @@ public class VmHardwareService {
   void setActions(VmActions actions) {
     this.actions = actions;
   }
+
+  private VmPlacement placement = VmPlacement.NONE;
+
+  @Autowired
+  void setPlacement(VmPlacement placement) {
+    this.placement = placement;
+  }
+
+  @Autowired private VmMoveJobs moveJobs;
+  @Autowired private AuditService auditService;
+  @Autowired private IdpUserRepository idpUserRepository;
+  @Autowired private ApplicationEventPublisher eventPublisher;
 
   public VmOperationResponse addDisk(UUID tenantId, UUID vmId, VmDiskAddRequest request) {
     return change(
@@ -213,6 +236,65 @@ public class VmHardwareService {
         });
   }
 
+  public VmOperationResponse addDevice(UUID tenantId, UUID vmId, VmDeviceAddRequest request) {
+    return change(
+        tenantId,
+        vmId,
+        VmDevices.DEVICE,
+        "add",
+        null,
+        (vm, spec) -> {
+          TenantDatacenterGrantEntity grant = requireGrant(tenantId, vm);
+          DeviceNeed type =
+              placement.requireDevice(
+                  grant.getDatacenter().getId(),
+                  vmId,
+                  request.getType(),
+                  vm.getStatus() == VmStatus.ACTIVE);
+          tenantQuotaService.checkDeviceFits(grant.getId(), type.name());
+          HeldDevice device = placement.pickDevice(vm, type);
+          VmSpec before = copy(spec);
+          Map<String, Integer> counts = VmPlacement.devices(spec);
+          counts.merge(type.name(), 1, Integer::sum);
+          spec.setDevices(VmPlacement.toRequests(counts));
+          approvals.admit(
+              new GovernedChange(
+                  GovernedChange.Kind.VM_DEVICE_ADD,
+                  tenantId,
+                  grant.getId(),
+                  vm.getId(),
+                  vm.getName(),
+                  List.of(new GovernedChange.VmChange(vm.getName(), before, copy(spec), null)),
+                  null,
+                  request,
+                  request.getApprovalNote()));
+          return placement.reserve(vmId, device);
+        });
+  }
+
+  /** Also without a license and on Core, and when the device or its type is gone. */
+  public VmOperationResponse removeDevice(UUID tenantId, UUID vmId, int slot) {
+    return change(
+        tenantId,
+        vmId,
+        VmDevices.DEVICE,
+        "remove",
+        slot,
+        (vm, spec) -> {
+          VmDevice device =
+              placement.devicesOf(vmId).stream()
+                  .filter(found -> found.slot() == slot)
+                  .findFirst()
+                  .orElseThrow(() -> new EntityNotFoundException("The VM has no device " + slot));
+          if (!device.usb() && vm.getStatus() == VmStatus.ACTIVE) {
+            throw new IllegalStateException(
+                "Stop the VM before you remove a device of the type \"" + device.typeName() + "\"");
+          }
+          placement.removing(vmId, slot);
+          return slot;
+        });
+  }
+
   /** A VM created without listing network cards still has one, in slot 0. */
   private static void recordImplicitNic(VmEntity vm, VmSpec spec) {
     if (VmDevices.nics(spec).isEmpty()) {
@@ -235,21 +317,22 @@ public class VmHardwareService {
                   vmRepository
                       .findByIdAndTenantId(vmId, tenantId)
                       .orElseThrow(() -> new EntityNotFoundException("VM not found"));
-              actions.check(
-                  vm, VmDevices.DISK.equals(kind) ? VmAction.DISKS : VmAction.NETWORK_CARDS);
+              actions.check(vm, actionOf(kind));
               // Two changes at once would pick the same slot.
               entityManager.refresh(vm, LockModeType.PESSIMISTIC_WRITE);
               requireChangeable(vm);
               VmSpec spec = objectMapper.readValue(vm.getSpec(), VmSpec.class);
               VmDevices.stampSlots(spec);
               // A device whose change never reported back can still be removed.
-              if (VmDevices.changeInProgress(
-                  spec, removedSlot == null ? null : kind, removedSlot)) {
+              String exceptKind = removedSlot == null ? null : kind;
+              if (VmDevices.changeInProgress(spec, exceptKind, removedSlot)
+                  || deviceChangeInProgress(vmId, exceptKind, removedSlot)) {
                 throw new IllegalStateException("Another hardware change of this VM is not done");
               }
               int slot = edit.apply(vm, spec);
-              save(vm, spec);
-              return new Recorded(slot, vm.getTenantDatacenterGrantId());
+              save(vm, spec, kind);
+              return new Recorded(
+                  slot, vm.getTenantDatacenterGrantId(), deviceType(vmId, kind, slot));
             });
     JobResponse job;
     try {
@@ -271,23 +354,82 @@ public class VmHardwareService {
                   .ifPresent(
                       vm -> {
                         VmSpec spec = objectMapper.readValue(vm.getSpec(), VmSpec.class);
-                        VmDevices.finish(spec, kind, recorded.slot(), "remove".equals(action));
-                        save(vm, spec);
+                        boolean keep = "remove".equals(action);
+                        if (VmDevices.DEVICE.equals(kind)) {
+                          placement.finish(vmId, recorded.slot(), keep, null);
+                        } else {
+                          VmDevices.finish(spec, kind, recorded.slot(), keep);
+                        }
+                        save(vm, spec, kind);
                       }));
       throw e;
     }
+    if (recorded.deviceType() != null) {
+      audit(tenantId, vmId, action, recorded);
+    }
     VmOperationResponse response = new VmOperationResponse();
     response.setOperationId(UUID.fromString(job.getJobId()));
-    response.setMessage(
-        "VM " + (VmDevices.DISK.equals(kind) ? "disk " : "network card ") + action + " initiated");
+    response.setMessage("VM " + nameOf(kind) + " " + action + " initiated");
     return response;
   }
 
-  private record Recorded(int slot, UUID grantId) {}
+  /**
+   * @param deviceType null for disks and network cards
+   */
+  private record Recorded(int slot, UUID grantId, String deviceType) {}
+
+  private static VmAction actionOf(String kind) {
+    return switch (kind) {
+      case VmDevices.DISK -> VmAction.DISKS;
+      case VmDevices.NIC -> VmAction.NETWORK_CARDS;
+      default -> VmAction.DEVICES;
+    };
+  }
+
+  private static String nameOf(String kind) {
+    return VmDevices.NIC.equals(kind) ? "network card" : kind;
+  }
+
+  private boolean deviceChangeInProgress(UUID vmId, String exceptKind, Integer exceptSlot) {
+    return placement.devicesOf(vmId).stream()
+        .anyMatch(
+            device ->
+                device.state() != null
+                    && !(VmDevices.DEVICE.equals(exceptKind) && exceptSlot == device.slot()));
+  }
+
+  private String deviceType(UUID vmId, String kind, int slot) {
+    return VmDevices.DEVICE.equals(kind)
+        ? placement.devicesOf(vmId).stream()
+            .filter(device -> device.slot() == slot)
+            .map(VmDevice::typeName)
+            .findFirst()
+            .orElse(null)
+        : null;
+  }
+
+  private void audit(UUID tenantId, UUID vmId, String action, Recorded recorded) {
+    UserPrincipal caller = VmPlacement.caller();
+    auditService.logAction(
+        "vm:device_" + action,
+        caller == null
+            ? null
+            : idpUserRepository.findByExternalId(caller.id()).stream().findFirst().orElse(null),
+        grantRepository
+            .findByIdAndTenant_Id(recorded.grantId(), tenantId)
+            .map(TenantDatacenterGrantEntity::getTenant)
+            .orElse(null),
+        vmId,
+        Map.of("type", recorded.deviceType(), "slot", recorded.slot()));
+  }
 
   private void requireChangeable(VmEntity vm) {
     if (vm.getStatus() != VmStatus.ACTIVE && vm.getStatus() != VmStatus.STOPPED) {
       throw new IllegalStateException("The VM must be running or stopped to change its hardware");
+    }
+    if (moveJobs.isMoving(vm.getId())) {
+      throw new IllegalStateException(
+          "The VM is being moved to another server. Try again when that is done.");
     }
     if (!jobRepository
         .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(
@@ -301,10 +443,18 @@ public class VmHardwareService {
     return objectMapper.readValue(objectMapper.writeValueAsString(spec), VmSpec.class);
   }
 
-  private void save(VmEntity vm, VmSpec spec) {
+  private void save(VmEntity vm, VmSpec spec, String kind) {
+    Instant now = Instant.now();
+    if (VmDevices.DEVICE.equals(kind)) {
+      spec.setDevices(placement.specDevices(vm.getId()));
+    }
     vm.setSpec(objectMapper.writeValueAsString(spec));
-    vm.setUpdatedAt(Instant.now());
+    vm.setUpdatedAt(now);
     vmRepository.save(vm);
+    if (VmDevices.DEVICE.equals(kind)) {
+      // The device is taken from now on.
+      eventPublisher.publishEvent(VmChangedEvent.of(vm, now));
+    }
   }
 
   private TenantDatacenterGrantEntity requireGrant(UUID tenantId, VmEntity vm) {

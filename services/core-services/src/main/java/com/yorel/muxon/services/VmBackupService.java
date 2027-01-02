@@ -297,6 +297,7 @@ public class VmBackupService {
           dayTwo.requireIdle(vm);
           ObjectNode current = dayTwo.spec(vm.getSpec());
           VmDayTwoService.requireNoDeviceChange(current);
+          placement.requireNoDeviceChange(vm.getId());
           ObjectNode next = replaced(current, source.contents());
           quotaService.checkChangeFits(
               vm.getTenantDatacenterGrantId(), dayTwo.read(current), dayTwo.read(next));

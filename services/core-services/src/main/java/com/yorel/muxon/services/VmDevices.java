@@ -32,6 +32,9 @@ public final class VmDevices {
   public static final String DISK = "disk";
   public static final String NIC = "nic";
 
+  /** A device of the server. These have rows of their own, and the spec only counts them. */
+  public static final String DEVICE = "device";
+
   /** As many as Proxmox numbers: net0 to net31. */
   public static final int MAX_NICS = 32;
 
@@ -132,6 +135,9 @@ public final class VmDevices {
 
   /** Ends a change: the device in {@code slot} either stays, without a state, or is dropped. */
   public static void finish(VmSpec spec, String kind, int slot, boolean keep) {
+    if (DEVICE.equals(kind)) {
+      throw new IllegalArgumentException("The spec does not have the slots of devices");
+    }
     if (DISK.equals(kind)) {
       if (keep) {
         disks(spec).stream()

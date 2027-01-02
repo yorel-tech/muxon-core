@@ -18,6 +18,7 @@ package com.yorel.muxon.providers.libvirt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.providers.AttachedDevice;
@@ -28,6 +29,7 @@ import com.yorel.muxon.providers.VmMoveRequest;
 import com.yorel.muxon.providers.VmMoveResult;
 import com.yorel.muxon.providers.VmMoveResult.Outcome;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +55,7 @@ class LibvirtVmMovesTest {
     private final Map<String, String> networks = new HashMap<>();
     private final Map<String, String> volumes = new HashMap<>();
     private long flags;
+    private final List<LibvirtUsb> plugged = new ArrayList<>();
     private String defined;
     private RuntimeException failure;
     private CountDownLatch aborted;
@@ -132,6 +135,17 @@ class LibvirtVmMovesTest {
     public void define(String domainXml) {
       defined = domainXml;
     }
+
+    @Override
+    public List<String> hostDevices(List<AttachedDevice> devices) {
+      return devices.stream()
+          .map(
+              device ->
+                  device.isUsb()
+                      ? LibvirtUsb.xml(device, plugged, LibvirtUsb.NAMES_PORTS)
+                      : LibvirtDeviceXml.hostDevice(device.address()))
+          .toList();
+    }
   }
 
   private final FakeHost a =
@@ -156,7 +170,7 @@ class LibvirtVmMovesTest {
         false,
         List.of(),
         null,
-        device == null ? List.of() : List.of(new AttachedDevice("gpu", "10de:2204", device)));
+        device == null ? List.of() : List.of(LibvirtDeviceXml.hostDevice(device)));
   }
 
   private void vm(boolean active, int snapshots, String xml) {
@@ -167,7 +181,7 @@ class LibvirtVmMovesTest {
     return moves.check(VM, A, List.of(NODE_B));
   }
 
-  private VmMoveResult move(boolean resumed, boolean cancelled, List<String> devices)
+  private VmMoveResult move(boolean resumed, boolean cancelled, List<AttachedDevice> devices)
       throws Exception {
     return moves.move(
         new VmMoveRequest(
@@ -265,10 +279,29 @@ class LibvirtVmMovesTest {
   void aStoppedVmGetsTheDevicesOfItsNewServer() throws Exception {
     vm(false, 0, xml(SHARED_DISK, List.of(), "0000:01:00.0"));
 
-    assertEquals(Outcome.MOVED, move(false, false, List.of("0000:82:00.0")).outcome());
+    assertEquals(
+        Outcome.MOVED,
+        move(false, false, List.of(new AttachedDevice("gpu", "10de:2330", "0000:82:00.0", null)))
+            .outcome());
     assertTrue(b.defined.contains("bus='0x82'"), b.defined);
     assertFalse(b.defined.contains("bus='0x01'"), b.defined);
-    assertEquals(1, LibvirtDeviceXml.hostDevices(b.defined).size());
+    assertEquals(1, LibvirtDeviceXml.hostDevicesIn(b.defined).size());
+  }
+
+  @Test
+  void aStoppedVmGetsTheUsbDeviceOfItsNewServer() throws Exception {
+    AttachedDevice dongle = new AttachedDevice("dongle", "usb:0529:0001", "3-2", null);
+    vm(false, 0, xml(SHARED_DISK, List.of(), "0000:01:00.0"));
+
+    // Somebody has pulled it out since the server was chosen.
+    assertThrows(IllegalStateException.class, () -> move(false, false, List.of(dongle)));
+    assertTrue(a.domain(VM).isPresent());
+
+    b.plugged.add(new LibvirtUsb(3, 7, "3-2", "0529:0001", "HASP"));
+    assertEquals(Outcome.MOVED, move(false, false, List.of(dongle)).outcome());
+    List<String> devices = LibvirtDeviceXml.hostDevicesIn(b.defined);
+    assertEquals(1, devices.size());
+    assertTrue(devices.getFirst().contains("bus='3' port='2'"), devices.getFirst());
   }
 
   @Test

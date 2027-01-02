@@ -26,7 +26,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.ComputeSpec;
+import com.yorel.muxon.api.model.DeviceKind;
 import com.yorel.muxon.api.model.DeviceRequest;
+import com.yorel.muxon.api.model.DeviceState;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.auth.AuthorizationService;
@@ -35,13 +37,16 @@ import com.yorel.muxon.common.EntityNotFoundException;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.placement.CapacityRules;
 import com.yorel.muxon.db.placement.ClusterState;
+import com.yorel.muxon.db.placement.DeviceNeed;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.NodeState;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementRequest;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.GroupView;
 import com.yorel.muxon.db.placement.PlacementStore.NamedType;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
 import com.yorel.muxon.db.placement.PolicyRule;
 import com.yorel.muxon.db.placement.Strength;
 import com.yorel.muxon.db.placement.VmTraits;
@@ -66,7 +71,9 @@ class VmPlacementTest {
   private final UUID grantId = UUID.randomUUID();
   private final UUID datacenterId = UUID.randomUUID();
   private final UUID groupId = UUID.randomUUID();
-  private final UUID gpuId = UUID.randomUUID();
+  private final DeviceNeed gpu = new DeviceNeed(UUID.randomUUID(), "gpu", List.of("10de:26b9"), 1);
+  private final DeviceNeed dongle =
+      new DeviceNeed(UUID.randomUUID(), "dongle", List.of("usb:dongle-a", "usb:dongle-b"), 1);
   private final NamedType v3 = new NamedType(UUID.randomUUID(), "x86-64-v3");
   private final PlacementStore store = mock(PlacementStore.class);
   private final AuthorizationService authorization = mock(AuthorizationService.class);
@@ -79,10 +86,11 @@ class VmPlacementTest {
 
   @BeforeEach
   void setUp() {
+    vm.setId(UUID.randomUUID());
     when(store.isGroupOf(groupId, grantId)).thenReturn(true);
     when(store.cpuType(datacenterId, "x86-64-v3")).thenReturn(Optional.of(v3));
     when(store.defaultCpuType(datacenterId)).thenReturn(Optional.empty());
-    when(store.deviceTypes(datacenterId)).thenReturn(Map.of("gpu", gpuId));
+    when(store.offeredDevices(datacenterId)).thenReturn(Map.of("gpu", gpu, "dongle", dongle));
     when(authorization.isAllowedForTenant(user, "placement_group:read", tenantId.toString()))
         .thenReturn(true);
     SecurityContextHolder.getContext()
@@ -143,7 +151,7 @@ class VmPlacementTest {
     assertEquals(v3.id(), vm.getCpuTypeId());
     assertEquals(List.of(new DeviceRequest().type("gpu").count(3)), spec.getDevices());
     placement.created(datacenterId, vm.getId(), spec);
-    verify(store).addDevices(vm.getId(), List.of(gpuId, gpuId, gpuId));
+    verify(store).addDevices(vm.getId(), List.of(gpu, gpu, gpu));
   }
 
   @Test
@@ -368,5 +376,117 @@ class VmPlacementTest {
     assertThrows(
         NoNodeFitsException.class, () -> core.checkSize(vm, size(1, 1024), size(1, 65537)));
     verify(store, org.mockito.Mockito.times(2)).lockCapacityOfGrant(grantId);
+  }
+
+  // Devices
+
+  @Test
+  void usbDevicesNeedNoEdition() {
+    spec.setDevices(List.of(new DeviceRequest().type("dongle").count(2)));
+
+    prepare(core, null);
+    core.created(datacenterId, vm.getId(), spec);
+
+    verify(store).addDevices(vm.getId(), List.of(dongle, dongle));
+  }
+
+  @Test
+  void aVmHasAtMostFourteenUsbDevicesAndSixteenInTotal() {
+    spec.setDevices(List.of(new DeviceRequest().type("dongle").count(15)));
+    assertThrows(IllegalArgumentException.class, () -> prepare(core, null));
+    spec.setDevices(
+        List.of(
+            new DeviceRequest().type("dongle").count(14),
+            new DeviceRequest().type("gpu").count(3)));
+    assertThrows(IllegalArgumentException.class, () -> prepare(placement, null));
+    spec.getDevices().get(1).setCount(2);
+    prepare(placement, null);
+  }
+
+  private VmDevice held(int slot, DeviceNeed type, String state) {
+    return new VmDevice(
+        vm.getId(), slot, type.typeId(), type.name(), type.isUsb(), null, null, state, slot);
+  }
+
+  private void has(VmDevice... devices) {
+    when(store.vmDevices(any())).thenReturn(List.of(devices));
+  }
+
+  @Test
+  void whatAVmThatIsThereCanGet() {
+    assertEquals(dongle, core.requireDevice(datacenterId, vm.getId(), "dongle", true));
+    assertEquals(gpu, placement.requireDevice(datacenterId, vm.getId(), "gpu", false));
+
+    assertUnprocessable("fpga", () -> core.requireDevice(datacenterId, vm.getId(), "fpga", false));
+    assertUnprocessable(
+        "Enterprise", () -> core.requireDevice(datacenterId, vm.getId(), "gpu", false));
+    IllegalStateException running =
+        assertThrows(
+            IllegalStateException.class,
+            () -> placement.requireDevice(datacenterId, vm.getId(), "gpu", true));
+    assertTrue(running.getMessage().startsWith("Stop the VM"), running.getMessage());
+
+    has(Stream.generate(() -> held(0, dongle, null)).limit(14).toArray(VmDevice[]::new));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> core.requireDevice(datacenterId, vm.getId(), "dongle", true));
+    placement.requireDevice(datacenterId, vm.getId(), "gpu", false);
+  }
+
+  @Test
+  void aDeviceIsOnlyPickedOnceTheServerOfTheVmIsKnown() {
+    vm.setTenantDatacenterGrantId(grantId);
+
+    assertThrows(IllegalStateException.class, () -> core.pickDevice(vm, dongle));
+    verify(store, never()).lockCapacityOfGrant(any());
+  }
+
+  @Test
+  void aNewDeviceGetsTheLowestFreeSlot() {
+    has(held(0, gpu, null), held(2, dongle, null));
+    HeldDevice device = new HeldDevice(dongle.typeId(), "usb:dongle-a", null);
+
+    assertEquals(1, core.reserve(vm.getId(), device));
+
+    verify(store).addDevice(vm.getId(), 1, device);
+  }
+
+  @Test
+  void theSpecCountsDevicesAlsoWhileTheyChange() {
+    assertNull(core.specDevices(vm.getId()));
+    has(held(0, gpu, "REMOVING"), held(1, dongle, "ADDING"), held(2, dongle, null));
+
+    assertEquals(
+        List.of(
+            new DeviceRequest().type("gpu").count(1), new DeviceRequest().type("dongle").count(2)),
+        core.specDevices(vm.getId()));
+    assertThrows(IllegalStateException.class, () -> core.requireNoDeviceChange(vm.getId()));
+    has(held(2, dongle, null));
+    core.requireNoDeviceChange(vm.getId());
+  }
+
+  @Test
+  void tenantsSeeTheTypeAndStateOfADevice() {
+    has(held(0, gpu, null), held(1, dongle, "ADDING"));
+
+    assertEquals(
+        List.of(
+            new com.yorel.muxon.api.model.VmDevice().slot(0).type("gpu").kind(DeviceKind.PCI),
+            new com.yorel.muxon.api.model.VmDevice()
+                .slot(1)
+                .type("dongle")
+                .kind(DeviceKind.USB)
+                .state(DeviceState.ADDING)),
+        core.devicesOf(List.of(vm.getId())).get(vm.getId()));
+  }
+
+  @Test
+  void aChangeThatEndsKeepsOrFreesTheDevice() {
+    core.finish(vm.getId(), 1, true, 3);
+    verify(store).setDeviceState(vm.getId(), 1, null);
+    verify(store).setDeviceNumber(vm.getId(), 1, 3);
+
+    core.finish(vm.getId(), 2, false, null);
+    verify(store).deleteDevice(vm.getId(), 2);
   }
 }

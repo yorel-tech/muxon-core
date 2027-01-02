@@ -590,6 +590,79 @@ paths:
         '422':
           description: A grant limit, storage class or subnet does not allow it
 
+  /api/v1/tenants/{tenantId}/vms/{vmId}/devices:
+    post:
+      tags:
+        - VM Management
+      summary: Add a device of the server to a VM
+      operationId: addVmDevice
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './vms.yaml#/components/schemas/VmDeviceAddRequest'
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The VM has as many devices as a VM can have
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, it runs and the device is a PCI device, or another change is in progress
+        '422':
+          description: The datacenter does not offer the type, a grant limit does not allow it, or the server of the VM has none free. The code is then PLACEMENT_IMPOSSIBLE.
+
+  /api/v1/tenants/{tenantId}/vms/{vmId}/devices/{slot}:
+    delete:
+      tags:
+        - VM Management
+      summary: Remove a device of the server from a VM
+      operationId: removeVmDevice
+      parameters:
+        - $ref: './commons.yaml#/components/parameters/tenantId'
+        - name: vmId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: slot
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 15
+      responses:
+        '202':
+          description: Accepted; follow operation_id through the job API
+          content:
+            application/json:
+              schema:
+                $ref: './vms.yaml#/components/schemas/VmOperationResponse'
+        '400':
+          description: The VM has as many devices as a VM can have
+        '404':
+          description: No such VM or device
+        '409':
+          description: The VM is not running or stopped, it runs and the device is a PCI device, or another change is in progress
+        '422':
+          description: The datacenter does not offer the type, a grant limit does not allow it, or the server of the VM has none free. The code is then PLACEMENT_IMPOSSIBLE.
+
   /api/v1/tenants/{tenantId}/vms/{vmId}/nics:
     post:
       tags:

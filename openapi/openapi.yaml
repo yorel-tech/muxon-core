@@ -41,6 +41,8 @@ tags:
   description: Blueprints, and deploying them as stacks
 - name: PlacementGroups
   description: VMs that run on different servers, or on one
+- name: DeviceTypes
+  description: USB devices and GPUs that servers can give to VMs
 - name: ComputeProfiles
   description: Compute profile (VM spec template) management
 - name: System Settings
@@ -262,6 +264,10 @@ paths:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics'
   /api/v1/tenants/{tenantId}/vms/{vmId}/nics/{slot}:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1nics~1{slot}'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/devices:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1devices'
+  /api/v1/tenants/{tenantId}/vms/{vmId}/devices/{slot}:
+    $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1devices~1{slot}'
   /api/v1/tenants/{tenantId}/vms/{vmId}/publish-as-template:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms~1{vmId}~1publish-as-template'
   /api/v1/tenants/{tenantId}/vms/{vmId}/resize:
@@ -533,6 +539,16 @@ paths:
     $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1placement-groups~1{groupId}'
   /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/placement-groups/{groupId}/vms/{vmId}:
     $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1placement-groups~1{groupId}~1vms~1{vmId}'
+
+  # Device types
+  /api/v1/datacenters/{datacenterId}/hardware:
+    $ref: './placement.yaml#/paths/~1datacenters~1{datacenterId}~1hardware'
+  /api/v1/datacenters/{datacenterId}/device-types:
+    $ref: './placement.yaml#/paths/~1datacenters~1{datacenterId}~1device-types'
+  /api/v1/datacenters/{datacenterId}/device-types/{deviceTypeId}:
+    $ref: './placement.yaml#/paths/~1datacenters~1{datacenterId}~1device-types~1{deviceTypeId}'
+  /api/v1/tenants/{tenantId}/datacenters/{datacenterId}/hardware-types:
+    $ref: './placement.yaml#/paths/~1tenants~1{tenantId}~1datacenters~1{datacenterId}~1hardware-types'
 
   # VPCs and Subnets
   /api/v1/tenants/{tenantId}/vpcs:

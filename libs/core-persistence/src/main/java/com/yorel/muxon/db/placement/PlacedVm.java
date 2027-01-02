@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.db.placement;
 
+import com.yorel.muxon.providers.UsbSource;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,8 +40,13 @@ public record PlacedVm(
     this(id, nodeId, memoryMb, cpus, groupId, devices, null, Guarantee.NONE);
   }
 
+  /** Whether the hypervisor takes all its memory when it starts. */
+  public boolean locksMemory() {
+    return devices.stream().anyMatch(device -> !UsbSource.isUsb(device.source()));
+  }
+
   /**
    * @param address null where the hypervisor picks the device
    */
-  public record HeldDevice(String source, String address) {}
+  public record HeldDevice(UUID typeId, String source, String address) {}
 }

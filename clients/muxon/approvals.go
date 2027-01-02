@@ -22,7 +22,7 @@ func (e *HeldError) Error() string {
 	if e.Approver == "PLATFORM" {
 		who = "a platform administrator"
 	}
-	return fmt.Sprintf("nothing was created: approval request %s waits until %s for %s (%s)",
+	return fmt.Sprintf("nothing was done yet: approval request %s waits until %s for %s (%s)",
 		e.RequestID, e.ExpiresAt.Format(time.RFC3339), who, strings.Join(e.Reasons, "; "))
 }
 

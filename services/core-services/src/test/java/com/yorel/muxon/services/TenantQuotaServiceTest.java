@@ -196,6 +196,11 @@ class TenantQuotaServiceTest {
     grant.setLimits(Map.of("devices", Map.of("gpu", 3)));
     assertDoesNotThrow(() -> service.checkVmFits(grantId, two));
     assertDoesNotThrow(() -> service.checkVmFits(grantId, vm(1, 512)));
+
+    assertDoesNotThrow(() -> service.checkDeviceFits(grantId, "gpu"));
+    assertThrows(QuotaExceededException.class, () -> service.checkDeviceFits(grantId, "dongle"));
+    grant.setLimits(Map.of("devices", Map.of("gpu", 1)));
+    assertThrows(QuotaExceededException.class, () -> service.checkDeviceFits(grantId, "gpu"));
   }
 
   // Guarantees

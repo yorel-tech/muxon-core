@@ -116,9 +116,11 @@ class ProxmoxFabricReadinessTest {
     assertTrue(report.usable());
     assertEquals(3, report.warnings().stream().filter(w -> w.startsWith("backups only: ")).count());
     assertTrue(report.warnings().stream().anyMatch(w -> w.contains("'VM.Backup' on '/vms'")));
-    assertEquals(2, report.warnings().stream().filter(w -> w.startsWith("devices only: ")).count());
+    assertEquals(4, report.warnings().stream().filter(w -> w.startsWith("devices only: ")).count());
     assertTrue(
         report.warnings().stream().anyMatch(w -> w.contains("'Mapping.Use' on '/mapping/pci'")));
+    assertTrue(
+        report.warnings().stream().anyMatch(w -> w.contains("'Mapping.Use' on '/mapping/usb'")));
     assertTrue(
         report.warnings().stream()
             .anyMatch(

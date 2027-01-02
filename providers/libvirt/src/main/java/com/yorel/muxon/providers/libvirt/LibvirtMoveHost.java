@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.providers.AttachedDevice;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.libvirt.LibvirtException;
@@ -64,4 +66,11 @@ interface LibvirtMoveHost {
   void abort(UUID vmId) throws LibvirtException;
 
   void define(String domainXml) throws LibvirtException;
+
+  /**
+   * The elements for devices of this host.
+   *
+   * @throws IllegalStateException when one of them is not there
+   */
+  List<String> hostDevices(List<AttachedDevice> devices) throws LibvirtException;
 }

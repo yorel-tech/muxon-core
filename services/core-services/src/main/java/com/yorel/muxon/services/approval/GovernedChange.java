@@ -27,7 +27,7 @@ import java.util.UUID;
  * @param targetId the existing VM or stack that changes, or the blueprint that is deployed; null
  *     for a new VM
  * @param targetName the name of the VM or stack, also of one that does not exist yet
- * @param vms the VMs that are created or change size; empty for a lease
+ * @param vms the VMs that are created or changed; empty for a lease
  * @param lease the new expiry date; null for every other kind
  * @param request the body of the API request, from which the change can be made again. It can hold
  *     passwords.
@@ -49,6 +49,7 @@ public record GovernedChange(
     BLUEPRINT_DEPLOY,
     VM_RESIZE,
     VM_DISK_ADD,
+    VM_DEVICE_ADD,
     VM_LEASE_RENEW,
     STACK_LEASE_RENEW
   }

@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.providers.AttachedDevice;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -158,5 +160,10 @@ final class ConnectedLibvirtHost implements LibvirtMoveHost {
   @Override
   public void define(String domainXml) throws LibvirtException {
     connection.domainDefineXML(domainXml);
+  }
+
+  @Override
+  public List<String> hostDevices(List<AttachedDevice> devices) throws LibvirtException {
+    return LibvirtDeviceXml.hostDevices(connection, devices);
   }
 }

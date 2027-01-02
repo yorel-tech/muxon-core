@@ -31,6 +31,7 @@ import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.DeviceNeed;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.GroupState;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
@@ -174,13 +175,13 @@ class VmPlacementTest extends StorageIntegrationTestBase {
     return id;
   }
 
-  private UUID gpuType() {
+  private DeviceNeed gpuType() {
     UUID id = UUID.randomUUID();
     db.update(
         "INSERT INTO device_types (id, datacenter_id, name, source) VALUES (?, ?, 'gpu', 'l40s')",
         id,
         datacenter.datacenterId);
-    return id;
+    return new DeviceNeed(id, "gpu", List.of("l40s"), 1);
   }
 
   private void create(UUID vm) {
@@ -225,7 +226,7 @@ class VmPlacementTest extends StorageIntegrationTestBase {
   @Test
   void devicesAndCpuTypesDecideTheNodeAndReachProxmox() {
     readCluster();
-    UUID gpu = gpuType();
+    DeviceNeed gpu = gpuType();
     UUID v4 = cpuType("x86-64-v4", "{fpu,avx512f}", false);
     UUID rendering = datacenter.storeVm("rendering");
     store.addDevices(rendering, List.of(gpu));
@@ -259,7 +260,7 @@ class VmPlacementTest extends StorageIntegrationTestBase {
   @Test
   void twoWorkersGiveOneDeviceToOneVm() {
     readCluster();
-    UUID gpu = gpuType();
+    DeviceNeed gpu = gpuType();
     List<UUID> vms = List.of(datacenter.storeVm("render-1"), datacenter.storeVm("render-2"));
     vms.forEach(vm -> store.addDevices(vm, List.of(gpu)));
     startWorker();

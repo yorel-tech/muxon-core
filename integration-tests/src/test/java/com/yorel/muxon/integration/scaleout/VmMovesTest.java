@@ -22,8 +22,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.CoreServicesApplication;
+import com.yorel.muxon.api.model.DeviceKind;
+import com.yorel.muxon.api.model.DeviceTypeRequest;
 import com.yorel.muxon.api.model.MoveReadinessState;
 import com.yorel.muxon.api.model.Vm;
+import com.yorel.muxon.api.model.VmDeviceAddRequest;
 import com.yorel.muxon.api.model.VmMoveCreateRequest;
 import com.yorel.muxon.api.model.VmMoveCreateRequest.WhenEnum;
 import com.yorel.muxon.api.model.VmMoveInfo;
@@ -35,12 +38,19 @@ import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.Strength;
+import com.yorel.muxon.db.repository.NodeClusterRepository;
+import com.yorel.muxon.db.repository.NodeRepository;
+import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.scale.FakePveCluster;
+import com.yorel.muxon.services.VmHardwareService;
 import com.yorel.muxon.services.VmsService;
 import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.services.moves.VmMoveService;
+import com.yorel.muxon.services.placement.DeviceTypeService;
 import com.yorel.muxon.services.placement.VmPlacement;
+import com.yorel.muxon.spi.work.ExclusiveWork;
+import com.yorel.muxon.worker.usage.ProviderUsageRefresher;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.time.Duration;
@@ -61,6 +71,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /** Moves of VMs, from the service behind the API to a simulated Proxmox cluster. */
 @SpringBootTest(
@@ -95,6 +106,8 @@ class VmMovesTest extends StorageIntegrationTestBase {
   @Autowired private VmMoveJobs moveJobs;
   @Autowired private VmsService vms;
   @Autowired private VmPlacement placement;
+  @Autowired private DeviceTypeService types;
+  @Autowired private VmHardwareService hardware;
 
   private final FakePveCluster proxmox = new FakePveCluster(Duration.ofMillis(200));
   private SimulatedDatacenter datacenter;
@@ -453,6 +466,98 @@ class VmMovesTest extends StorageIntegrationTestBase {
     assertEquals("pve2", proxmox.nodeOf(externalId(vm)));
     assertTrue(proxmox.isRunning(externalId(vm)));
     assertFalse(proxmox.moves().getFirst().containsKey("online"));
+  }
+
+  /** Reads the cluster as the orchestrator does every minute. */
+  private void readCluster() {
+    db.update(
+        "UPDATE nodes SET last_seen_at = NULL, devices = NULL WHERE provider_id = ?",
+        datacenter.providerId);
+    new ProviderUsageRefresher(
+            core.getBean(ProviderRepository.class),
+            core.getBean(NodeRepository.class),
+            core.getBean(NodeClusterRepository.class),
+            store,
+            core.getBean(PlatformTransactionManager.class),
+            ExclusiveWork.withinProcess(),
+            20)
+        .refreshAll();
+    Waiting.until(
+        "the nodes to be read",
+        Duration.ofSeconds(20),
+        () ->
+            db.queryForObject(
+                    "SELECT count(*) FROM nodes WHERE provider_id = ? AND devices IS NOT NULL"
+                        + " AND last_seen_at IS NOT NULL",
+                    Integer.class,
+                    datacenter.providerId)
+                == 3,
+        () -> db.queryForList("SELECT * FROM nodes").toString());
+  }
+
+  @Test
+  void aVmWithAUsbDeviceMovesStoppedToAServerWithTheSameMapping() {
+    proxmox.mapUsbDevice("dongle-a", "pve1", "1-2");
+    proxmox.mapUsbDevice("dongle-a", "pve2", "1-5");
+    proxmox.mapUsbDevice("dongle-b", "pve3", "1-2");
+    readCluster();
+    types.create(
+        datacenter.datacenterId,
+        new DeviceTypeRequest()
+            .name("dongle")
+            .kind(DeviceKind.USB)
+            .sources(List.of("dongle-a", "dongle-b")));
+    db.update(
+        "UPDATE tenant_datacenter_grants SET limits = '{\"devices\": {\"dongle\": 5}}' WHERE id = ?",
+        datacenter.grantId);
+    UUID vm = runningVm("cad", "pve1");
+    VmDeviceAddRequest dongle = new VmDeviceAddRequest().type("dongle");
+    hardware.addDevice(datacenter.tenantId, vm, dongle);
+    awaitJobsDone(vm);
+
+    IllegalStateException running =
+        assertThrows(IllegalStateException.class, () -> move(vm, "pve2", WhenEnum.NOW));
+    assertTrue(running.getMessage().contains("(dongle)"), running.getMessage());
+    vms.stopVm(datacenter.tenantId, vm);
+    datacenter.awaitStatus(List.of(vm), "STOPPED", PATIENCE, worker::log);
+    awaitJobsDone(vm);
+
+    // The third server has the type too, but under a name that the VM's configuration lacks.
+    Map<String, List<String>> against =
+        moves.targets(datacenter.datacenterId, vm).getTargets().stream()
+            .collect(
+                Collectors.toMap(
+                    target -> target.getNode().getName(), target -> target.getReasons()));
+    assertEquals(List.of(), against.get("pve2"));
+    assertTrue(
+        against.get("pve3").stream().anyMatch(reason -> reason.contains("type dongle")),
+        against.toString());
+
+    proxmox.letMoves(Duration.ofSeconds(3), null);
+    VmMoveInfo move = move(vm, "pve2", WhenEnum.NOW);
+    assertThrows(
+        IllegalStateException.class, () -> hardware.addDevice(datacenter.tenantId, vm, dongle));
+    assertThrows(
+        IllegalStateException.class, () -> hardware.removeDevice(datacenter.tenantId, vm, 0));
+    await(move, VmMoveState.DONE);
+    awaitJobsDone(vm);
+
+    assertEquals("pve2", nodeOf(vm));
+    assertEquals(Map.of("usb0", "mapping=dongle-a"), proxmox.devicesOf(externalId(vm)));
+    assertEquals(
+        List.of("usb:dongle-a"),
+        db.queryForList("SELECT source FROM vm_devices WHERE vm_id = ?", String.class, vm));
+    vms.startVm(datacenter.tenantId, vm);
+    datacenter.awaitStatus(List.of(vm), "ACTIVE", PATIENCE, worker::log);
+
+    // The one on the second server is taken now, and the one on the first is free again.
+    UUID there = runningVm("there", "pve2");
+    assertThrows(
+        NoNodeFitsException.class, () -> hardware.addDevice(datacenter.tenantId, there, dongle));
+    UUID here = runningVm("here", "pve1");
+    hardware.addDevice(datacenter.tenantId, here, dongle);
+    awaitJobsDone(here);
+    assertEquals(Map.of("usb0", "mapping=dongle-a"), proxmox.devicesOf(externalId(here)));
   }
 
   @Test

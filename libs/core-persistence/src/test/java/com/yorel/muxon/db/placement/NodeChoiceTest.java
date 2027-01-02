@@ -108,7 +108,7 @@ class NodeChoiceTest {
         new VmTraits(os, TENANT, null, gpus > 0 ? Set.of(GPU_TYPE) : Set.of()),
         group,
         cpu,
-        gpus > 0 ? List.of(new DeviceNeed(GPU_TYPE, "gpu", GPU, gpus)) : List.of(),
+        gpus > 0 ? List.of(new DeviceNeed(GPU_TYPE, "gpu", List.of(GPU), gpus)) : List.of(),
         Set.of("local-lvm"));
   }
 
@@ -443,7 +443,7 @@ class NodeChoiceTest {
     recordsAddresses = true;
 
     PlacedVm placed = NodeChoice.choose(cluster(), gpus(1));
-    assertEquals(List.of(new HeldDevice(GPU, "0000:42:00")), placed.devices());
+    assertEquals(List.of(new HeldDevice(GPU_TYPE, GPU, "0000:42:00")), placed.devices());
     vms.add(placed);
     refusalOf(gpus(1));
   }
@@ -453,7 +453,178 @@ class NodeChoiceTest {
     nodes = List.of(withGpus("gpu1", "0000:41:00"));
 
     assertEquals(
-        List.of(new HeldDevice(GPU, null)), NodeChoice.choose(cluster(), gpus(1)).devices());
+        List.of(new HeldDevice(GPU_TYPE, GPU, null)),
+        NodeChoice.choose(cluster(), gpus(1)).devices());
+  }
+
+  // USB
+
+  private static final UUID DONGLE_TYPE = UUID.randomUUID();
+
+  private static DeviceNeed dongles(int count) {
+    return new DeviceNeed(DONGLE_TYPE, "dongle", List.of("usb:a", "usb:b"), count);
+  }
+
+  private static PlacementRequest withDongles(int count) {
+    return plain().with(dongles(count));
+  }
+
+  private static NodeDevices dongle(String mapping, String... addresses) {
+    return new NodeDevices("usb:" + mapping, null, List.of(addresses));
+  }
+
+  private static NodeState withDevices(String name, NodeDevices... devices) {
+    return node(name, true, 64 * GIB, List.of("aes"), List.of(devices));
+  }
+
+  private PlacedVm holding(NodeState node, HeldDevice... devices) {
+    PlacedVm vm = new PlacedVm(UUID.randomUUID(), node.id(), 4 * GIB, 2, null, List.of(devices));
+    vms.add(vm);
+    return vm;
+  }
+
+  @Test
+  void aTypeTakesTheFreeMappingsOfAServer() {
+    NodeState one = withDevices("pve1", dongle("a", "1-1/0529:0001"));
+    NodeState two = withDevices("pve2", dongle("a", "1-1/0529:0001"), dongle("b", "1-2/0529:0001"));
+    nodes = List.of(one, two);
+
+    PlacedVm both = NodeChoice.choose(cluster(), withDongles(2));
+    assertEquals(two.id(), both.nodeId());
+    assertEquals(
+        List.of(
+            new HeldDevice(DONGLE_TYPE, "usb:a", null), new HeldDevice(DONGLE_TYPE, "usb:b", null)),
+        both.devices());
+
+    holding(two, new HeldDevice(DONGLE_TYPE, "usb:a", null));
+    holding(one, new HeldDevice(DONGLE_TYPE, "usb:a", null));
+    assertEquals(
+        List.of(new HeldDevice(DONGLE_TYPE, "usb:b", null)),
+        NodeChoice.choose(cluster(), withDongles(1)).devices());
+  }
+
+  @Test
+  void anUnpluggedDeviceIsNotFreeAndTakesNoOtherPlace() {
+    recordsAddresses = true;
+    NodeState server = withDevices("kvm1", dongle("a", "1-2"));
+    nodes = List.of(server);
+    HeldDevice unplugged = new HeldDevice(DONGLE_TYPE, "usb:a", "1-1");
+    holding(server, unplugged);
+
+    assertTrue(NodeChoice.isMissing(server, unplugged));
+    assertEquals(
+        List.of(new HeldDevice(DONGLE_TYPE, "usb:a", "1-2")),
+        NodeChoice.choose(cluster(), withDongles(1)).devices());
+    assertThrows(NoNodeFitsException.class, () -> NodeChoice.choose(cluster(), withDongles(2)));
+
+    nodes = List.of(withDevices("kvm1", dongle("a")));
+    assertThrows(NoNodeFitsException.class, () -> NodeChoice.choose(cluster(), withDongles(1)));
+  }
+
+  @Test
+  void usbDevicesNeitherLockMemoryNorKeepServersEmpty() {
+    NodeState full =
+        new NodeState(
+            UUID.randomUUID(),
+            "pve1",
+            true,
+            64 * GIB,
+            16,
+            "AMD",
+            null,
+            null,
+            List.of(dongle("a", "1-1/0529:0001")),
+            3,
+            3,
+            63 * GIB);
+    nodes = List.of(full);
+    assertEquals(full.id(), NodeChoice.choose(cluster(), withDongles(1)).nodeId());
+
+    nodes = List.of(withDevices("pve1", dongle("a", "1-1/0529:0001")), pve2);
+    assertEquals(nodes.getFirst().id(), NodeChoice.choose(cluster(), plain()).nodeId());
+  }
+
+  // A device for a VM that is there already
+
+  private static DeviceNeed gpu() {
+    return new DeviceNeed(GPU_TYPE, "gpu", List.of(GPU), 1);
+  }
+
+  private PlacementRequest existing(NodeState node, HeldDevice... devices) {
+    PlacementRequest vm = plain();
+    vms.add(new PlacedVm(vm.vmId(), node.id(), vm.memoryMb(), vm.cpus(), null, List.of(devices)));
+    return vm;
+  }
+
+  @Test
+  void anAddedDeviceComesFromTheServerOfTheVm() {
+    nodes = List.of(withGpus("pve1", "0000:41:00", "0000:42:00"), pve2);
+    recordsAddresses = true;
+    PlacementRequest vm = existing(nodes.getFirst(), new HeldDevice(GPU_TYPE, GPU, "0000:41:00"));
+
+    assertEquals(
+        new HeldDevice(GPU_TYPE, GPU, "0000:42:00"),
+        NodeChoice.checkAdded(cluster(), nodes.getFirst().id(), vm, gpu()));
+
+    PlacementRequest elsewhere = existing(pve2);
+    NoNodeFitsException refused =
+        assertThrows(
+            NoNodeFitsException.class,
+            () -> NodeChoice.checkAdded(cluster(), pve2.id(), elsewhere, gpu()));
+    String text = refused.refusal().textForTenant();
+    assertTrue(text.contains("no free device of the type \"gpu\""), text);
+    assertTrue(text.contains("Ask an administrator to move the VM"), text);
+    assertFalse(text.contains("pve2"), text);
+  }
+
+  @Test
+  void onlyRulesThatTheDeviceBreaksCount() {
+    NodeState server = withGpus("pve1", "0000:41:00");
+    nodes = List.of(server, pve2);
+    // The VM breaks this one already, and a device changes nothing about it.
+    policies.add(policy(Effect.RUN_ON, Strength.REQUIRED, false, Set.of("linux"), pve2));
+    PlacementRequest vm = existing(server);
+    NodeChoice.checkAdded(cluster(), server.id(), vm, gpu());
+
+    policies.add(
+        new PolicyRule(
+            UUID.randomUUID(),
+            "no-gpus-here",
+            HOST_GROUP,
+            Set.of(server.id()),
+            Effect.KEEP_OFF,
+            Strength.REQUIRED,
+            false,
+            Set.of(),
+            Set.of(),
+            Set.of(),
+            Set.of(GPU_TYPE)));
+    NoNodeFitsException refused =
+        assertThrows(
+            NoNodeFitsException.class,
+            () -> NodeChoice.checkAdded(cluster(), server.id(), vm, gpu()));
+    assertEquals(
+        List.of(Refusal.Rule.POLICY),
+        refused.refusal().rules().stream().map(Refusal.Broken::rule).toList());
+  }
+
+  @Test
+  void theFirstPciDeviceNeedsRealMemoryOnTheServer() {
+    NodeState server =
+        node(
+            "pve1",
+            true,
+            6 * GIB,
+            List.of("aes"),
+            List.of(
+                new NodeDevices(GPU, null, List.of("0000:41:00")), dongle("a", "1-1/0529:0001")));
+    nodes = List.of(server);
+    PlacementRequest vm = existing(server);
+    holding(server);
+
+    assertThrows(
+        NoNodeFitsException.class, () -> NodeChoice.checkAdded(cluster(), server.id(), vm, gpu()));
+    assertEquals("usb:a", NodeChoice.checkAdded(cluster(), server.id(), vm, dongles(1)).source());
   }
 
   @Test

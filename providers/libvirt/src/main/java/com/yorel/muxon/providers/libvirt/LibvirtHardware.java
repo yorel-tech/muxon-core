@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.libvirt;
 
+import com.yorel.muxon.providers.UsbSource;
 import com.yorel.muxon.providers.usage.DeviceUse;
 import com.yorel.muxon.providers.usage.Guest;
 import com.yorel.muxon.providers.usage.NodeDevices;
@@ -24,6 +25,7 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import javax.xml.XMLConstants;
@@ -43,7 +45,7 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
-/** Reads the CPUs, the PCI devices and the guests of one libvirt host. */
+/** Reads the CPUs, the PCI and USB devices and the guests of one libvirt host. */
 final class LibvirtHardware {
 
   private static final Logger log = LoggerFactory.getLogger(LibvirtHardware.class);
@@ -134,10 +136,39 @@ final class LibvirtHardware {
     return names;
   }
 
-  /** The PCI devices by vendor and product. */
-  static List<NodeDevices> devices(Connect connection) throws LibvirtException {
+  /** The PCI and USB devices by vendor and product. */
+  static List<NodeDevices> devices(Connect connection, List<LibvirtUsb> usb)
+      throws LibvirtException {
+    List<NodeDevices> devices = new ArrayList<>(devices(descriptions(connection, "pci")));
+    devices.addAll(usbDevices(usb));
+    return devices;
+  }
+
+  /** What is plugged in to the host. */
+  static List<LibvirtUsb> usb(Connect connection) throws LibvirtException {
+    return descriptions(connection, "usb_device").stream()
+        .map(LibvirtUsb::read)
+        .filter(Objects::nonNull)
+        .toList();
+  }
+
+  static List<NodeDevices> usbDevices(List<LibvirtUsb> usb) {
+    Map<String, List<LibvirtUsb>> byId = new TreeMap<>();
+    usb.forEach(device -> byId.computeIfAbsent(device.id(), id -> new ArrayList<>()).add(device));
+    return byId.entrySet().stream()
+        .map(
+            entry ->
+                new NodeDevices(
+                    UsbSource.of(entry.getKey()),
+                    entry.getValue().getFirst().description(),
+                    entry.getValue().stream().map(LibvirtUsb::port).toList()))
+        .toList();
+  }
+
+  private static List<String> descriptions(Connect connection, String capability)
+      throws LibvirtException {
     List<String> descriptions = new ArrayList<>();
-    for (String name : connection.listDevices("pci")) {
+    for (String name : connection.listDevices(capability)) {
       try {
         Device device = connection.deviceLookupByName(name);
         descriptions.add(device.getXMLDescription());
@@ -146,7 +177,7 @@ final class LibvirtHardware {
         // The device went away after it was listed.
       }
     }
-    return devices(descriptions);
+    return descriptions;
   }
 
   static List<NodeDevices> devices(List<String> descriptions) {
@@ -183,13 +214,13 @@ final class LibvirtHardware {
     return BOARD_CLASSES.stream().anyMatch(type::startsWith);
   }
 
-  static List<Guest> guests(Connect connection) throws LibvirtException {
+  static List<Guest> guests(Connect connection, List<LibvirtUsb> usb) throws LibvirtException {
     List<Guest> guests = new ArrayList<>();
     for (int id : connection.listDomains()) {
-      add(guests, () -> connection.domainLookupByID(id));
+      add(guests, usb, () -> connection.domainLookupByID(id));
     }
     for (String name : connection.listDefinedDomains()) {
-      add(guests, () -> connection.domainLookupByName(name));
+      add(guests, usb, () -> connection.domainLookupByName(name));
     }
     return guests;
   }
@@ -198,34 +229,71 @@ final class LibvirtHardware {
     Domain find() throws LibvirtException;
   }
 
-  private static void add(List<Guest> guests, Lookup lookup) {
+  private static void add(List<Guest> guests, List<LibvirtUsb> usb, Lookup lookup) {
     try {
       Domain domain = lookup.find();
-      guests.add(guest(domain.getXMLDesc(0)));
+      guests.add(guest(domain.getXMLDesc(0), usb));
       domain.free();
     } catch (LibvirtException e) {
       // The VM went away after it was listed.
     }
   }
 
-  static Guest guest(String domainXml) {
+  /**
+   * @param usb what is plugged in to the host
+   */
+  static Guest guest(String domainXml, List<LibvirtUsb> usb) {
     Element domain = parse(domainXml);
     String name = text(child(domain, "name"));
     List<DeviceUse> uses = new ArrayList<>();
     for (Element device : children(child(domain, "devices"), "hostdev")) {
-      Element address = child(child(device, "source"), "address");
-      if ("pci".equals(device.getAttribute("type")) && address != null) {
-        uses.add(
-            new DeviceUse(
-                null,
-                address(
-                    address.getAttribute("domain"),
-                    address.getAttribute("bus"),
-                    address.getAttribute("slot"),
-                    address.getAttribute("function"))));
+      DeviceUse use = use(device, usb);
+      if (use != null) {
+        uses.add(use);
       }
     }
     return new Guest(name, name, number(text(child(domain, "vcpu"))), memoryMb(domain), uses);
+  }
+
+  /**
+   * @param hostdev a {@code hostdev} of a domain
+   * @return null when it is neither PCI nor USB
+   */
+  static DeviceUse use(Element hostdev, List<LibvirtUsb> usb) {
+    Element source = child(hostdev, "source");
+    Element address = child(source, "address");
+    String type = hostdev.getAttribute("type");
+    if ("pci".equals(type) && address != null) {
+      return new DeviceUse(
+          null,
+          address(
+              address.getAttribute("domain"),
+              address.getAttribute("bus"),
+              address.getAttribute("slot"),
+              address.getAttribute("function")));
+    }
+    if (!"usb".equals(type)) {
+      return null;
+    }
+    if (address != null) {
+      int bus = number(address.getAttribute("bus"));
+      if (address.hasAttribute("port")) {
+        return new DeviceUse(null, UsbSource.of(bus + "-" + address.getAttribute("port")));
+      }
+      int device = number(address.getAttribute("device"));
+      for (LibvirtUsb found : usb) {
+        if (found.bus() == bus && found.device() == device) {
+          return new DeviceUse(null, UsbSource.of(found.port()));
+        }
+      }
+    }
+    Element vendor = child(source, "vendor");
+    Element product = child(source, "product");
+    return vendor == null || product == null
+        ? null
+        : new DeviceUse(
+            UsbSource.of(hex(vendor.getAttribute("id")) + ":" + hex(product.getAttribute("id"))),
+            null);
   }
 
   private static long memoryMb(Element domain) {
@@ -245,11 +313,11 @@ final class LibvirtHardware {
         .formatted(number(domain), number(bus), number(slot), number(function));
   }
 
-  private static int number(String text) {
+  static int number(String text) {
     return text.isBlank() ? 0 : Integer.decode(text.trim().replaceFirst("^0+(?=\\d)", ""));
   }
 
-  private static String hex(String id) {
+  static String hex(String id) {
     return id.toLowerCase(java.util.Locale.ROOT).replaceFirst("^0x", "");
   }
 
@@ -266,7 +334,7 @@ final class LibvirtHardware {
     }
   }
 
-  private static Element child(Element parent, String name) {
+  static Element child(Element parent, String name) {
     List<Element> found = children(parent, name);
     return found.isEmpty() ? null : found.getFirst();
   }
@@ -283,7 +351,7 @@ final class LibvirtHardware {
     return found;
   }
 
-  private static String text(Element element) {
+  static String text(Element element) {
     return element == null ? "" : element.getTextContent().trim();
   }
 }

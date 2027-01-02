@@ -40,6 +40,7 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDeviceRequest;
 import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmDiskSize;
 import com.yorel.muxon.providers.VmInfo;
@@ -82,6 +83,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -242,7 +244,7 @@ public class ProxmoxVmProvider implements VmProvider {
     String types =
         devices.stream().map(AttachedDevice::typeName).distinct().collect(Collectors.joining(", "));
     String missing =
-        message.contains("Mapping.Use") || message.contains("/mapping/pci")
+        message.contains("Mapping.Use") || message.contains("/mapping/")
             ? " The Proxmox account needs the privilege Mapping.Use on the resource mapping."
             : "";
     return message + " The VM asks for devices of the type " + types + "." + missing;
@@ -823,7 +825,7 @@ public class ProxmoxVmProvider implements VmProvider {
     } else if (request.cpuModel() != null) {
       builder = builder.cpu(request.cpuModel());
     }
-    if (!request.devices().isEmpty()) {
+    if (!request.devices().stream().allMatch(AttachedDevice::isUsb)) {
       // Passing a device through as PCI Express needs it.
       builder = builder.machine("q35");
     }
@@ -1186,12 +1188,50 @@ public class ProxmoxVmProvider implements VmProvider {
         (devices, node, vmid) -> devices.removeNic(node, vmid, request.slot()));
   }
 
+  @Override
+  public CompletableFuture<VmOperationResult> addDevice(VmDeviceRequest request) {
+    AtomicInteger number = new AtomicInteger();
+    return deviceOperation(
+            "Device add",
+            request.externalVmId(),
+            List.of(request.device()),
+            (devices, node, vmid) -> number.set(devices.addDevice(node, vmid, request.device())))
+        .thenApply(
+            result ->
+                result.vmInfo() == null
+                    ? result
+                    : VmOperationResult.success(
+                        VmInfo.builder()
+                            .externalVmId(request.externalVmId())
+                            .metadata(
+                                Map.of(
+                                    "node",
+                                    result.vmInfo().metadata().get("node"),
+                                    VmDeviceRequest.NUMBER,
+                                    String.valueOf(number.get())))
+                            .build()));
+  }
+
+  @Override
+  public CompletableFuture<VmOperationResult> removeDevice(VmDeviceRequest request) {
+    return deviceOperation(
+        "Device removal",
+        request.externalVmId(),
+        List.of(request.device()),
+        (devices, node, vmid) -> devices.removeDevice(node, vmid, request.device()));
+  }
+
   private interface DeviceChange {
     void apply(ProxmoxVmDevices devices, String node, int vmid);
   }
 
   private CompletableFuture<VmOperationResult> deviceOperation(
       String what, String externalVmId, DeviceChange change) {
+    return deviceOperation(what, externalVmId, List.of(), change);
+  }
+
+  private CompletableFuture<VmOperationResult> deviceOperation(
+      String what, String externalVmId, List<AttachedDevice> attached, DeviceChange change) {
     return async(
         () -> {
           try {
@@ -1211,7 +1251,7 @@ public class ProxmoxVmProvider implements VmProvider {
           } catch (Exception e) {
             Interruptions.rethrow(e);
             logger.warn("{} failed on VM {}: {}", what, externalVmId, e.getMessage());
-            return VmOperationResult.failure(what + " failed: " + e.getMessage());
+            return VmOperationResult.failure(what + " failed: " + reason(e, attached));
           }
         });
   }

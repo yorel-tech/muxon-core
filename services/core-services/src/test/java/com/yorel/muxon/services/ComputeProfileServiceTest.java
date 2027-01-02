@@ -234,7 +234,7 @@ class ComputeProfileServiceTest {
   }
 
   @Test
-  void aProfileWithHardwareNeedsTheEnterpriseEdition() {
+  void aProfileWithACpuTypeNeedsTheEnterpriseEdition() {
     ComputeProfileCreate create =
         new ComputeProfileCreate()
             .name("gpu")

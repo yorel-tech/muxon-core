@@ -1,10 +1,10 @@
 openapi: 3.0.3
 info:
-  title: Placement Groups API
+  title: Placement API
   version: 2027-01-01
   description: >-
     Groups of VMs that Muxon keeps on different servers (anti-affinity) or on one (affinity) when it chooses the server
-    of a new VM. It does not move VMs that exist.
+    of a new VM. It does not move VMs that exist. Also the kinds of devices that servers can pass through to VMs.
 
 components:
   parameters:
@@ -20,6 +20,11 @@ components:
       schema: { type: string, format: uuid }
     GroupId:
       name: groupId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    DeviceTypeId:
+      name: deviceTypeId
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -56,6 +61,114 @@ components:
         state: { type: string, enum: [MET, NOT_MET, UNKNOWN], description: "UNKNOWN while the server of a VM is not known" }
         stack: { type: object, allOf: [{ $ref: "#/components/schemas/NamedItem" }], nullable: true, description: "The stack that it is deleted with" }
         vms: { type: array, items: { $ref: "#/components/schemas/NamedItem" } }
+
+    DeviceKind:
+      type: string
+      enum: [PCI, USB]
+      description: PCI devices, such as GPUs, need the Enterprise edition.
+
+    DatacenterHardware:
+      type: object
+      description: What the servers of a datacenter have.
+      required: [nodes, cpuModels, devices]
+      properties:
+        nodes: { type: array, items: { $ref: "#/components/schemas/HardwareNode" } }
+        cpuModels: { type: array, description: "Those that the hypervisor of at least one server knows", items: { type: string } }
+        devices: { type: array, items: { $ref: "#/components/schemas/HardwareDevice" } }
+
+    HardwareNode:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        cpuVendor: { type: string, nullable: true }
+        cpuFlags: { type: array, nullable: true, description: "Null while they were not read", items: { type: string } }
+
+    HardwareDevice:
+      type: object
+      required: [source, kind, count]
+      properties:
+        source: { type: string, description: "What a device type names: a resource mapping on Proxmox, or vendor:product on libvirt" }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        description: { type: string, nullable: true }
+        count: { type: integer, description: "On all servers together. Zero for a USB device that is not plugged in." }
+
+    DeviceTypeRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 63, pattern: "^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9])?$" }
+        description: { type: string, maxLength: 500, nullable: true }
+        kind: { type: object, allOf: [{ $ref: "#/components/schemas/DeviceKind" }], nullable: true, description: "PCI when left out. It cannot change." }
+        source: { type: string, maxLength: 127, nullable: true, example: l40s, description: "Instead of sources, when there is only one" }
+        sources:
+          type: array
+          nullable: true
+          maxItems: 64
+          description: >-
+            Resource mappings on Proxmox, or vendor:product on libvirt. Only a USB type on Proxmox can have several,
+            because each identical device on one server needs a mapping of its own.
+          items: { type: string, minLength: 1, maxLength: 127 }
+
+    DeviceType:
+      type: object
+      required: [id, name, kind, source, sources, nodes, vms, missing]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        source: { type: string, description: "The first of its sources" }
+        sources: { type: array, items: { type: string } }
+        nodes: { type: array, description: "The servers that have such devices", items: { $ref: "#/components/schemas/DeviceTypeNode" } }
+        vms: { type: integer, description: "How many VMs have one" }
+        missing: { type: array, description: "USB devices that are not plugged in", items: { $ref: "#/components/schemas/MissingDevice" } }
+
+    DeviceTypeNode:
+      type: object
+      required: [id, name, total, used]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        total: { type: integer, description: "Without the missing ones" }
+        used: { type: integer, description: "By VMs of Muxon and by other guests" }
+
+    MissingDevice:
+      type: object
+      required: [node, source]
+      properties:
+        node: { $ref: "#/components/schemas/NamedItem" }
+        source: { type: string }
+        vm: { type: object, allOf: [{ $ref: "#/components/schemas/NamedItem" }], nullable: true, description: "The VM that has it and cannot start" }
+
+    TenantHardware:
+      type: object
+      description: What a tenant can ask for. It has no names of servers.
+      required: [cpuTypes, deviceTypes]
+      properties:
+        cpuTypes: { type: array, items: { $ref: "#/components/schemas/TenantCpuType" } }
+        deviceTypes: { type: array, items: { $ref: "#/components/schemas/TenantDeviceType" } }
+
+    TenantCpuType:
+      type: object
+      required: [name, isDefault, available]
+      properties:
+        name: { type: string }
+        description: { type: string, nullable: true }
+        isDefault: { type: boolean }
+        available: { type: boolean, description: "Whether a server fits it" }
+
+    TenantDeviceType:
+      type: object
+      required: [name, kind, limit, used, available]
+      properties:
+        name: { type: string }
+        description: { type: string, nullable: true }
+        kind: { $ref: "#/components/schemas/DeviceKind" }
+        limit: { type: integer, description: "How many the VMs of the tenant can have together" }
+        used: { type: integer }
+        available: { type: boolean, description: "Whether a server has such devices, free or not" }
 
 paths:
   /tenants/{tenantId}/datacenters/{datacenterId}/placement-groups:
@@ -202,3 +315,128 @@ paths:
         "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
         "404":
           description: The group does not exist, or the VM is not in it
+  /datacenters/{datacenterId}/hardware:
+    parameters:
+      - $ref: "#/components/parameters/DatacenterId"
+    get:
+      operationId: getDatacenterHardware
+      tags: [DeviceTypes]
+      summary: Get what the servers of a datacenter have
+      description: >-
+        Requires hardware_type:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DatacenterHardware" }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+  /datacenters/{datacenterId}/device-types:
+    parameters:
+      - $ref: "#/components/parameters/DatacenterId"
+    get:
+      operationId: listDeviceTypes
+      tags: [DeviceTypes]
+      summary: List the device types of a datacenter
+      description: >-
+        Requires hardware_type:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/DeviceType" } }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+    post:
+      operationId: createDeviceType
+      tags: [DeviceTypes]
+      summary: Create a device type
+      description: >-
+        Requires hardware_type:manage. Tenants can use it once their access to the datacenter has a limit for it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceTypeRequest" }
+      responses:
+        "201":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceType" }
+        "400":
+          description: A value is out of range or missing
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: The name is taken, or the devices belong to another type or are used by a VM
+        "422":
+          description: This edition has no PCI devices
+  /datacenters/{datacenterId}/device-types/{deviceTypeId}:
+    parameters:
+      - $ref: "#/components/parameters/DatacenterId"
+      - $ref: "#/components/parameters/DeviceTypeId"
+    put:
+      operationId: updateDeviceType
+      tags: [DeviceTypes]
+      summary: Replace a device type
+      description: >-
+        Requires hardware_type:manage. The name and kind cannot change, and devices that a VM has must stay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceTypeRequest" }
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceType" }
+        "400":
+          description: A value is out of range or missing
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: The name is taken, or the devices belong to another type or are used by a VM
+        "422":
+          description: This edition has no PCI devices
+    delete:
+      operationId: deleteDeviceType
+      tags: [DeviceTypes]
+      summary: Delete a device type
+      description: >-
+        Requires hardware_type:manage.
+      responses:
+        "204":
+          description: Done
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: It does not exist, or not in this datacenter
+        "409":
+          description: A VM or a policy uses it
+  /tenants/{tenantId}/datacenters/{datacenterId}/hardware-types:
+    parameters:
+      - $ref: "#/components/parameters/TenantId"
+      - $ref: "#/components/parameters/DatacenterId"
+    get:
+      operationId: listTenantHardwareTypes
+      tags: [DeviceTypes]
+      summary: List the CPU types and devices that a tenant can ask for
+      description: >-
+        Requires vm:read.
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantHardware" }
+        "403": { $ref: "./commons.yaml#/components/responses/Forbidden" }
+        "404":
+          description: The tenant has no access to the datacenter

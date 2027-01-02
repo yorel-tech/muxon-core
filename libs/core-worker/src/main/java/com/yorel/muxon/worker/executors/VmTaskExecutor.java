@@ -39,6 +39,7 @@ import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.placement.DiskStorageNames;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
 import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
@@ -57,6 +58,7 @@ import com.yorel.muxon.providers.VmCreationRequest;
 import com.yorel.muxon.providers.VmCreationResult;
 import com.yorel.muxon.providers.VmDeletionRequest;
 import com.yorel.muxon.providers.VmDeletionResult;
+import com.yorel.muxon.providers.VmDeviceRequest;
 import com.yorel.muxon.providers.VmDiskChangeRequest;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
@@ -114,6 +116,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -728,9 +731,25 @@ public class VmTaskExecutor {
           EntityEventTypes.VM_OPERATION_FAILED,
           vmId,
           entry.id(),
-          Map.of("operation", "START", "message", safeMessage(result)));
-      failTask(entry, safeMessage(result));
+          Map.of("operation", "START", "message", startFailure(vmId, result)));
+      failTask(entry, startFailure(vmId, result));
     }
+  }
+
+  /** The hypervisor does not say which device type it means when a USB device is unplugged. */
+  private String startFailure(UUID vmId, VmOperationResult result) {
+    String usb =
+        placementStore.vmDevices(List.of(vmId)).stream()
+            .filter(VmDevice::usb)
+            .map(VmDevice::typeName)
+            .distinct()
+            .collect(Collectors.joining(", "));
+    return usb.isEmpty()
+        ? safeMessage(result)
+        : safeMessage(result)
+            + " The VM has USB devices ("
+            + usb
+            + "). It cannot start while one of them is not plugged into its server.";
   }
 
   // ── VM Stop ───────────────────────────────────────────────────────────────
@@ -1108,7 +1127,7 @@ public class VmTaskExecutor {
   // ── Add / remove disks and network cards ──────────────────────────────────
 
   /**
-   * Carries out one disk or network card change recorded in the VM's spec. Every failure is
+   * Carries out one change of a disk, a network card or a device of the server. Every failure is
    * reported as an entity event too, so that core-services settles the entry.
    */
   @Transactional
@@ -1121,11 +1140,17 @@ public class VmTaskExecutor {
     String kind = String.valueOf(payload.get("deviceKind"));
     String action = String.valueOf(payload.get("action"));
     Object slot = payload.get("slot");
-    Map<String, Object> change =
-        Map.of("device_kind", kind, "action", action, "slot", String.valueOf(slot));
+    Map<String, Object> change = new HashMap<>();
+    change.put("device_kind", kind);
+    change.put("action", action);
+    change.put("slot", String.valueOf(slot));
     String error;
     try {
-      error = changeDevice(vm, kind, action, Integer.parseInt(String.valueOf(slot)));
+      int number = Integer.parseInt(String.valueOf(slot));
+      error =
+          "device".equals(kind)
+              ? changePassthrough(vm, "add".equals(action), number, change)
+              : changeDevice(vm, kind, action, number);
     } catch (RuntimeException e) {
       Interruptions.rethrow(e);
       log.warn("VM {} {} {} failed: {}", vmId, action, kind, e.getMessage(), e);
@@ -1138,6 +1163,38 @@ public class VmTaskExecutor {
       publishEntityEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED, vmId, entry.id(), change);
       failTask(entry, error);
     }
+  }
+
+  /**
+   * Returns null when the device was added or removed, and otherwise why it was not.
+   *
+   * @param change gets the number of an added device on the hypervisor
+   */
+  private String changePassthrough(
+      VmEntity vm, boolean adding, int slot, Map<String, Object> change) {
+    VmProvider provider =
+        providerRegistry
+            .resolveProviderForTenantDatacenter(vm.getTenantDatacenterGrantId())
+            .orElseThrow(() -> new IllegalStateException("No provider available for datacenter"));
+    VmDevice device =
+        placementStore.vmDevices(List.of(vm.getId())).stream()
+            .filter(found -> found.slot() == slot)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("The VM has no device in slot " + slot));
+    VmDeviceRequest request =
+        new VmDeviceRequest(vm.getId(), vm.getExternalId(), device.attached());
+    if (!adding) {
+      return failureOf(provider.removeDevice(request).join());
+    }
+    VmOperationResult result = provider.addDevice(request).join();
+    String failure = failureOf(result);
+    if (failure == null
+        && result.vmInfo() != null
+        && result.vmInfo().metadata() != null
+        && result.vmInfo().metadata().get(VmDeviceRequest.NUMBER) != null) {
+      change.put("number", result.vmInfo().metadata().get(VmDeviceRequest.NUMBER).toString());
+    }
+    return failure;
   }
 
   /** Returns null when the change was made, and otherwise why it was not. */

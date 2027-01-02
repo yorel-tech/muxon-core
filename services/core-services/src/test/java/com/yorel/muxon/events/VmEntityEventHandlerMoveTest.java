@@ -89,7 +89,7 @@ class VmEntityEventHandlerMoveTest {
   @Test
   void aMovedVmIsOnItsNewServerWithItsNewDevicesAndStillStopped() {
     VmMove move = mock(VmMove.class);
-    List<HeldDevice> devices = List.of(new HeldDevice("gpu", "0000:02:00.0"));
+    List<HeldDevice> devices = List.of(new HeldDevice(UUID.randomUUID(), "gpu", "0000:02:00.0"));
     when(move.devices()).thenReturn(devices);
     when(moves.find(moveId)).thenReturn(Optional.of(move));
 

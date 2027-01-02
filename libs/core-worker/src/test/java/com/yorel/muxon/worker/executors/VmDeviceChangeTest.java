@@ -25,10 +25,15 @@ import static org.mockito.Mockito.when;
 
 import com.yorel.muxon.api.model.EntityType;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.placement.PlacementStore;
+import com.yorel.muxon.db.placement.PlacementStore.VmDevice;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.db.repository.VmRepository;
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.ProviderContext;
+import com.yorel.muxon.providers.VmDeviceRequest;
 import com.yorel.muxon.providers.VmDiskChangeRequest;
+import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationResult;
 import com.yorel.muxon.providers.VmProvider;
@@ -38,6 +43,7 @@ import com.yorel.muxon.spi.queue.EntityEventQueue;
 import com.yorel.muxon.spi.queue.EntityEventQueue.EntityEventTypes;
 import com.yorel.muxon.spi.queue.TaskEventQueue;
 import com.yorel.muxon.worker.wiring.TenantAwareVmProviderRegistry;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -56,6 +62,7 @@ class VmDeviceChangeTest {
   private final VmRepository vms = mock(VmRepository.class);
   private final TenantAwareVmProviderRegistry registry = mock(TenantAwareVmProviderRegistry.class);
   private final VmProvider provider = mock(VmProvider.class);
+  private final PlacementStore placements = mock(PlacementStore.class);
   private final VmTaskExecutor executor = new VmTaskExecutor();
   private final VmEntity vm = new VmEntity();
 
@@ -71,6 +78,7 @@ class VmDeviceChangeTest {
     ReflectionTestUtils.setField(
         executor, "storageOverrideRepository", mock(StorageOverrideRepository.class));
     ReflectionTestUtils.setField(executor, "objectMapper", new ObjectMapper());
+    ReflectionTestUtils.setField(executor, "placementStore", placements);
     vm.setId(UUID.randomUUID());
     vm.setExternalId("101");
     vm.setTenantDatacenterGrantId(UUID.randomUUID());
@@ -149,5 +157,83 @@ class VmDeviceChangeTest {
         .entityId(vm.getId())
         .payload(Map.of("deviceKind", kind, "action", action, "slot", slot))
         .build();
+  }
+
+  private void hasDongle() {
+    when(placements.vmDevices(List.of(vm.getId())))
+        .thenReturn(
+            List.of(
+                new VmDevice(
+                    vm.getId(),
+                    1,
+                    UUID.randomUUID(),
+                    "dongle",
+                    true,
+                    "usb:dongle-a",
+                    null,
+                    "ADDING",
+                    null)));
+  }
+
+  @Test
+  void reportsTheNumberThatANewDeviceGot() {
+    hasDongle();
+    VmInfo info = mock(VmInfo.class);
+    when(info.metadata()).thenReturn(Map.of(VmDeviceRequest.NUMBER, "3"));
+    when(provider.addDevice(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.success(info)));
+
+    executor.execute(command("device", "add", 1));
+
+    ArgumentCaptor<VmDeviceRequest> sent = ArgumentCaptor.forClass(VmDeviceRequest.class);
+    verify(provider).addDevice(sent.capture());
+    assertEquals(
+        new AttachedDevice("dongle", "usb:dongle-a", null, null), sent.getValue().device());
+    verify(events)
+        .publishEntityEvent(
+            eq(EntityType.VM),
+            eq(vm.getId()),
+            eq(EntityEventTypes.VM_DEVICE_CHANGED),
+            any(),
+            eq(Map.of("device_kind", "device", "action", "add", "slot", "1", "number", "3")));
+  }
+
+  @Test
+  void removesADeviceAndReportsWhatFailed() {
+    hasDongle();
+    when(provider.removeDevice(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.failure("busy")));
+    CommandMessage command = command("device", "remove", 1);
+
+    executor.execute(command);
+    verifyEvent(EntityEventTypes.VM_DEVICE_CHANGE_FAILED);
+    verify(commands).markFailed(command, "busy");
+
+    CommandMessage gone = command("device", "remove", 7);
+    executor.execute(gone);
+    verify(commands).markFailed(gone, "The VM has no device in slot 7");
+  }
+
+  @Test
+  void aFailedStartNamesTheUsbDevices() {
+    hasDongle();
+    when(provider.startVm(any()))
+        .thenReturn(CompletableFuture.completedFuture(VmOperationResult.failure("Cannot start.")));
+    CommandMessage start =
+        CommandMessage.builder()
+            .id(UUID.randomUUID())
+            .queueType("VM_START_COMMAND")
+            .entityType(EntityType.VM)
+            .entityId(vm.getId())
+            .payload(Map.of())
+            .build();
+
+    executor.execute(start);
+
+    verify(commands)
+        .markFailed(
+            start,
+            "Cannot start. The VM has USB devices (dongle). It cannot start while one of them is"
+                + " not plugged into its server.");
   }
 }

@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.providers.proxmox;
 
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.proxmox.ProxmoxFirewall.FirewallRule;
 import com.yorel.muxon.spi.queue.CommandCheckpoint;
 import java.math.BigDecimal;
@@ -24,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
-/** Adds and removes disks ({@code scsiN}) and network cards ({@code netN}) of a Proxmox VM. */
+/** Adds and removes disks, network cards and passed-through devices of a Proxmox VM. */
 final class ProxmoxVmDevices {
 
   private static final Duration TASK_TIMEOUT = Duration.ofMinutes(5);
@@ -123,6 +124,34 @@ final class ProxmoxVmDevices {
             .sorted(Comparator.comparing(FirewallRule::pos).reversed())
             .toList();
     rules.forEach(rule -> firewall.deleteVmRule(node, vmid, rule.pos()));
+  }
+
+  /**
+   * @return the number that the device got
+   */
+  int addDevice(String node, int vmid, AttachedDevice device) {
+    awaitEarlierTask();
+    JsonNode config = config(node, vmid);
+    if (checkpoint().state().get(ADDING) instanceof String earlier
+        && ProxmoxPassthrough.names(config.path(earlier).asString(""), device)) {
+      requireLive(node, vmid, earlier);
+      return Integer.parseInt(earlier.replaceFirst("\\D+", ""));
+    }
+    int number = ProxmoxPassthrough.freeNumber(config, device);
+    String key = ProxmoxPassthrough.key(device, number);
+    // The machine type of a VM never changes, because its guest would see other hardware.
+    boolean pciExpress = config.path("machine").asString("").contains("q35");
+    checkpoint().put(Map.of(ADDING, key));
+    apply(node, vmid, key, Map.of(key, ProxmoxPassthrough.value(device, pciExpress)));
+    return number;
+  }
+
+  void removeDevice(String node, int vmid, AttachedDevice device) {
+    awaitEarlierTask();
+    String key = ProxmoxPassthrough.find(config(node, vmid), device);
+    if (key != null) {
+      apply(node, vmid, key, Map.of("delete", key));
+    }
   }
 
   /** Whether an earlier attempt at this command has added the device. Fails if anyone else has. */

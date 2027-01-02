@@ -143,9 +143,24 @@ public interface VmProvider {
     return unsupportedDeviceChange();
   }
 
+  /**
+   * Passes a device of the server through to a VM: USB to a running or stopped one, PCI to a
+   * stopped one. A failed call leaves the VM as it was. The result of a successful one says in its
+   * metadata which {@link VmDeviceRequest#NUMBER} the device got.
+   */
+  default CompletableFuture<VmOperationResult> addDevice(VmDeviceRequest request) {
+    return unsupportedDeviceChange();
+  }
+
+  /** Takes a passed-through device away. Succeeds when the VM no longer has it. */
+  default CompletableFuture<VmOperationResult> removeDevice(VmDeviceRequest request) {
+    return unsupportedDeviceChange();
+  }
+
   private static CompletableFuture<VmOperationResult> unsupportedDeviceChange() {
     return CompletableFuture.completedFuture(
-        VmOperationResult.failure("This provider cannot change a VM's disks or network cards"));
+        VmOperationResult.failure(
+            "This provider cannot change a VM's disks, network cards or devices"));
   }
 
   /** Change the CPUs, memory or disk sizes of an existing VM. */

@@ -24,10 +24,10 @@ import com.yorel.muxon.db.placement.MoveRequest;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.NodeChoice;
 import com.yorel.muxon.db.placement.PlacedVm;
-import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.queue.Interruptions;
 import com.yorel.muxon.db.repository.NodeRepository;
+import com.yorel.muxon.providers.AttachedDevice;
 import com.yorel.muxon.providers.VmMoveCheck;
 import com.yorel.muxon.providers.VmMoveCheckRequest;
 import com.yorel.muxon.providers.VmMoveNode;
@@ -231,10 +231,7 @@ class VmMoveCommands {
                           vm.getNodeId(),
                           move.toNodeId(),
                           cluster.stream().map(VmMoveCommands::named).toList(),
-                          move.devices().stream()
-                              .map(HeldDevice::address)
-                              .filter(Objects::nonNull)
-                              .toList(),
+                          picked(vm, move),
                           resumed,
                           timeout,
                           watcher))
@@ -251,6 +248,21 @@ class VmMoveCommands {
       case CANCELLED -> cancelled(move, end.nodeId());
       case FAILED -> failed(move, end.nodeId(), end.error());
     };
+  }
+
+  /** What the VM gets on its new node, where the hypervisor does not pick it. */
+  private List<AttachedDevice> picked(VmEntity vm, VmMove move) {
+    Map<UUID, String> names = new HashMap<>();
+    store
+        .vmDevices(List.of(vm.getId()))
+        .forEach(device -> names.put(device.typeId(), device.typeName()));
+    return move.devices().stream()
+        .filter(device -> device.address() != null)
+        .map(
+            device ->
+                new AttachedDevice(
+                    names.get(device.typeId()), device.source(), device.address(), null))
+        .toList();
   }
 
   private static String slot(UUID nodeId, VmEntity vm) {

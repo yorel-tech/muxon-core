@@ -24,7 +24,7 @@ import java.util.UUID;
  *
  * @param fromNodeId where the VM was when the move began
  * @param nodes all nodes of the provider
- * @param deviceAddresses the PCI devices of the VM on the target, where Muxon picks them
+ * @param devices those of the VM on the target, where Muxon picks them
  * @param resumed whether an earlier attempt at the same command may have begun the move
  * @param timeout after which the move is stopped
  */
@@ -34,7 +34,7 @@ public record VmMoveRequest(
     UUID fromNodeId,
     UUID targetNodeId,
     List<VmMoveNode> nodes,
-    List<String> deviceAddresses,
+    List<AttachedDevice> devices,
     boolean resumed,
     Duration timeout,
     Watcher watcher) {
@@ -49,15 +49,7 @@ public record VmMoveRequest(
 
   public VmMoveRequest from(UUID nodeId) {
     return new VmMoveRequest(
-        vmId,
-        externalVmId,
-        nodeId,
-        targetNodeId,
-        nodes,
-        deviceAddresses,
-        resumed,
-        timeout,
-        watcher);
+        vmId, externalVmId, nodeId, targetNodeId, nodes, devices, resumed, timeout, watcher);
   }
 
   public VmMoveNode target() {

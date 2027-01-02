@@ -160,15 +160,41 @@ class ProxmoxVmDayTwoTest {
   @Test
   void revertReportsWhetherTheVmRuns() {
     located();
+    config("{\"usb1\":\"mapping=dongle-a\"}");
     task("POST", VM + "/snapshot/mx1/rollback", "WARNINGS: 1");
+    config("{\"usb1\":\"mapping=dongle-a\"}");
     status("stopped");
 
     assertEquals(VmPowerState.OFF, vms.revertSnapshot(101, snapshot(false)).powerState());
+    assertEquals(0, pve.countRequests("PUT", VM + "/config"));
+  }
+
+  @Test
+  void aRevertLeavesTheDevicesThatTheVmHasNow() {
+    SavedCheckpoint saved = new SavedCheckpoint(Map.of());
+    located();
+    config("{\"usb1\":\"mapping=dongle-b\",\"hostpci0\":\"mapping=l40s\"}");
+    task("POST", VM + "/snapshot/mx1/rollback", "OK");
+    config("{\"usb0\":\"mapping=dongle-a\",\"hostpci0\":\"mapping=l40s\"}");
+    pve.enqueue("PUT", VM + "/config", 200, "{\"data\":null}");
+    status("stopped");
+
+    saved.run(() -> vms.revertSnapshot(101, snapshot(false)));
+
+    String change = pve.lastRequest("PUT", VM + "/config").body();
+    assertTrue(change.contains("usb1=mapping%3Ddongle-b"), change);
+    assertTrue(change.contains("delete=usb0"), change);
+    assertFalse(change.contains("hostpci0"), change);
+  }
+
+  private void config(String json) {
+    pve.enqueueGet(VM + "/config", json);
   }
 
   @Test
   void failedRollbackSaysWhy() {
     located();
+    config("{}");
     task("POST", VM + "/snapshot/mx1/rollback", "can't rollback, not most recent snapshot");
 
     ProxmoxApiException thrown =
@@ -181,6 +207,7 @@ class ProxmoxVmDayTwoTest {
   void aRepeatedRevertDoesNotRollBackAgain() {
     SavedCheckpoint saved = new SavedCheckpoint(Map.of());
     located();
+    config("{}");
     task("POST", VM + "/snapshot/mx1/rollback", "OK");
     saved.run(
         () ->
@@ -194,6 +221,7 @@ class ProxmoxVmDayTwoTest {
           "{\"status\":\"stopped\",\"exitstatus\":\"OK\"}");
     }
     located();
+    config("{}");
     status("running");
     saved.run(
         () -> assertEquals(VmPowerState.ON, vms.revertSnapshot(101, snapshot(false)).powerState()));

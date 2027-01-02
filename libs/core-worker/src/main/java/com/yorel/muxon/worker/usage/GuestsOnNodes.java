@@ -16,11 +16,14 @@
 package com.yorel.muxon.worker.usage;
 
 import com.yorel.muxon.db.model.NodeEntity;
+import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.providers.proxmox.ProxmoxVmProvider;
+import com.yorel.muxon.providers.usage.DeviceUse;
 import com.yorel.muxon.providers.usage.Guest;
 import com.yorel.muxon.providers.usage.NodeDevices;
 import com.yorel.muxon.providers.usage.NodeUsage;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -58,7 +61,7 @@ final class GuestsOnNodes {
   /** Whether the guest can have a device that Muxon did not give it. */
   boolean mayHaveOwnDevices(Guest guest) {
     ManagedVm vm = managed(guest);
-    return vm == null ? !isBeingCreated(guest) : vm.adopted() && !vm.hasDevices();
+    return vm == null ? !isBeingCreated(guest) : vm.adopted();
   }
 
   /** Stores on the node how much its unmanaged guests take. */
@@ -87,14 +90,26 @@ final class GuestsOnNodes {
         .toList();
   }
 
-  private static NodeDevices used(NodeDevices devices, List<Guest> users) {
-    var uses =
-        users.stream()
-            .flatMap(guest -> guest.devices().stream())
-            .filter(devices::isUsedBy)
-            .toList();
+  private NodeDevices used(NodeDevices devices, List<Guest> users) {
+    var uses = users.stream().flatMap(guest -> ownUses(devices, guest).stream()).toList();
     return devices.withTaken(
         uses.size(), uses.stream().map(devices::addressOf).filter(Objects::nonNull).toList());
+  }
+
+  /** The uses of a guest without those of the devices that Muxon gave it. */
+  private List<DeviceUse> ownUses(NodeDevices devices, Guest guest) {
+    List<DeviceUse> uses =
+        new ArrayList<>(guest.devices().stream().filter(devices::isUsedBy).toList());
+    ManagedVm vm = managed(guest);
+    for (HeldDevice held : vm == null ? List.<HeldDevice>of() : vm.devices()) {
+      if (devices.source().equals(held.source())) {
+        uses.stream()
+            .filter(use -> held.address() == null || held.address().equals(devices.addressOf(use)))
+            .findFirst()
+            .ifPresent(uses::remove);
+      }
+    }
+    return uses;
   }
 
   private static NodeDevices lastKnown(NodeEntity node, NodeDevices devices) {
