@@ -2061,7 +2061,10 @@ public class VmTaskExecutor {
             fabric != null ? fabric.getExternalId() : null,
             fabric != null && fabric.getType() != null ? fabric.getType().name() : null,
             List.of());
-    return network.resolveNicAttachment(ref).join();
+    return network
+        .resolveNicAttachment(ref)
+        .join()
+        .withMtu(fabric != null ? fabric.getZoneMtu() : null);
   }
 
   private SubnetEntity loadSubnet(UUID subnetId) {

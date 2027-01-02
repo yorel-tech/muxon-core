@@ -85,13 +85,17 @@ public final class FakePveCluster implements AutoCloseable {
   /** A backup on the storage {@link #BACKUPS}. */
   public record StoredBackup(String volume, int vmid, long made, String notes) {}
 
-  private record Answer(int status, Object data, String message) {
+  record Answer(int status, Object data, String message) {
     Answer(int status, Object data) {
       this(status, data, null);
     }
   }
 
   private final ObjectMapper mapper = new ObjectMapper();
+
+  /** The networks and the firewall of this cluster. */
+  public final FakePveNetwork network = new FakePveNetwork(NODES);
+
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
   private final Map<String, Task> tasks = new ConcurrentHashMap<>();
   private final Map<String, StoredBackup> backups = new ConcurrentHashMap<>();
@@ -626,6 +630,13 @@ public final class FakePveCluster implements AutoCloseable {
                   : task);
       return ok(null);
     }
+    if (path.startsWith("/cluster/sdn")
+        || path.startsWith("/cluster/firewall")
+        || path.startsWith("/access/permissions")
+        || path.matches("/nodes/[^/]+/(network|sdn/.*)")) {
+      return network.answer(
+          method, path, form, () -> task(NODES.getFirst(), "reloadnetworkall", 0));
+    }
     if (method.equals("GET") && path.equals("/cluster/status")) {
       List<Map<String, Object>> rows = new ArrayList<>();
       rows.add(Map.of("type", "cluster", "name", clusterName));
@@ -957,15 +968,15 @@ public final class FakePveCluster implements AutoCloseable {
     return ok(status);
   }
 
-  private static List<Map<String, Object>> nodes() {
-    return NODES.stream()
+  private List<Map<String, Object>> nodes() {
+    return network.nodes().stream()
         .<Map<String, Object>>map(
             node ->
                 Map.of(
                     "node",
                     node,
                     "status",
-                    "online",
+                    network.isOnline(node) ? "online" : "offline",
                     "type",
                     "node",
                     "maxcpu",

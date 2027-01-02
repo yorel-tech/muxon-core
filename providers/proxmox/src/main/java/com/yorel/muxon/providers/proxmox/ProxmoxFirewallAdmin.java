@@ -90,6 +90,24 @@ public final class ProxmoxFirewallAdmin {
     client.delete("/cluster/firewall/groups/" + ProxmoxApiClient.encodeSegment(group) + "/" + pos);
   }
 
+  /** Lists the rules of the whole cluster in position order. */
+  public List<FirewallRule> listClusterRules() {
+    return ProxmoxFirewall.parseRules(client.get("/cluster/firewall/rules"));
+  }
+
+  /** Adds a rule for the whole cluster, before the others. */
+  public void addClusterRule(FirewallRule rule) {
+    client.postForm("/cluster/firewall/rules", rule.toParams());
+  }
+
+  public void updateClusterRule(int pos, FirewallRule rule) {
+    client.putForm("/cluster/firewall/rules/" + pos, rule.toParams());
+  }
+
+  public void deleteClusterRule(int pos) {
+    client.delete("/cluster/firewall/rules/" + pos);
+  }
+
   /** Ensures a cluster IP set exists; returns {@code true} when created here. */
   public boolean ensureIpSet(String name, String comment) {
     requireNonBlank(name, "ipset name");

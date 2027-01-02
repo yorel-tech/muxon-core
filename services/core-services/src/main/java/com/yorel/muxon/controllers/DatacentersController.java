@@ -26,6 +26,7 @@ import com.yorel.muxon.api.model.DatacenterSettings;
 import com.yorel.muxon.api.model.DatacenterUpdate;
 import com.yorel.muxon.api.model.FabricNetwork;
 import com.yorel.muxon.api.model.FabricNetworkCreate;
+import com.yorel.muxon.api.model.FabricNetworkPeer;
 import com.yorel.muxon.api.model.FabricNetworkRole;
 import com.yorel.muxon.api.model.FabricNetworkType;
 import com.yorel.muxon.api.model.NetworkEdgeNode;
@@ -232,8 +233,16 @@ public class DatacentersController implements DatacentersApi {
   @Override
   @RequiresPermission(Permission.Actions.FABRIC_NETWORK_MANAGE)
   public ResponseEntity<Void> deleteFabricNetwork(UUID datacenterId, UUID fabricNetworkId) {
-    fabricNetworksService.delete(fabricNetworkId);
+    fabricNetworksService.delete(datacenterId, fabricNetworkId);
     return ResponseEntity.noContent().build();
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.FABRIC_NETWORK_MANAGE)
+  public ResponseEntity<FabricNetwork> provisionFabricNetwork(
+      UUID datacenterId, UUID fabricNetworkId) {
+    return ResponseEntity.accepted()
+        .body(toFabricNetwork(fabricNetworksService.provisionAgain(datacenterId, fabricNetworkId)));
   }
 
   // ── Public IP pools ──────────────────────────────────────────────────────
@@ -374,9 +383,32 @@ public class DatacentersController implements DatacentersApi {
     if (entity.getStatus() != null) {
       api.setStatus(FabricNetwork.StatusEnum.fromValue(entity.getStatus().name()));
     }
+    api.setManageZone(entity.isManagedZone());
+    api.setState(stateOf(entity));
+    api.setLastError(entity.getLastError());
+    api.setMtu(entity.getZoneMtu());
+    if (entity.getZonePeers() != null) {
+      api.setPeers(
+          entity.getZonePeers().entrySet().stream()
+              .sorted(Map.Entry.comparingByKey())
+              .map(peer -> new FabricNetworkPeer(peer.getKey(), peer.getValue()))
+              .toList());
+    }
     api.setCreatedAt(toOffset(entity.getCreatedAt()));
     api.setUpdatedAt(toOffset(entity.getUpdatedAt()));
     return api;
+  }
+
+  static FabricNetwork.StateEnum stateOf(FabricNetworkEntity entity) {
+    if (entity.isDeleting()) {
+      return FabricNetwork.StateEnum.DELETING;
+    }
+    if (entity.getStatus() == FabricNetworkEntity.FabricNetworkStatus.ACTIVE) {
+      return FabricNetwork.StateEnum.READY;
+    }
+    return entity.isManagedZone() && entity.getLastError() == null
+        ? FabricNetwork.StateEnum.CREATING
+        : FabricNetwork.StateEnum.ERROR;
   }
 
   private PublicIpPool toPublicIpPool(PublicIpPoolEntity entity) {

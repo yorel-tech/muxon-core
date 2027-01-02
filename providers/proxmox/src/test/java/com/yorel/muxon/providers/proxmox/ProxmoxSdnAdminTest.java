@@ -17,12 +17,13 @@ package com.yorel.muxon.providers.proxmox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.yorel.muxon.providers.proxmox.ProxmoxSdnAdmin.SdnSubnetSpec;
 import com.yorel.muxon.providers.proxmox.ProxmoxSdnAdmin.SdnVnetSpec;
-import com.yorel.muxon.providers.proxmox.ProxmoxSdnAdmin.SdnZoneSpec;
+import com.yorel.muxon.providers.proxmox.ProxmoxSdnAdmin.SdnZone;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -41,40 +42,64 @@ class ProxmoxSdnAdminTest {
     return new ProxmoxSdnAdmin(new ProxmoxApiClient(server.baseUrl(), Map.of("apiToken", "t")));
   }
 
+  private static final SdnZone ZONE =
+      new SdnZone("mxabc234", "vxlan", List.of("10.0.0.1", "10.0.0.2"), 1450);
+
   @Test
-  void ensureZoneCreatesWhenAbsentAndSkipsWhenPresent() {
+  void zoneIsReadWithItsPeers() {
+    server.enqueueGet(
+        "/api2/json/cluster/sdn/zones",
+        "[{\"zone\":\"lab\",\"type\":\"simple\"},{\"zone\":\"mxabc234\",\"type\":\"vxlan\","
+            + "\"peers\":\"10.0.0.1, 10.0.0.2\",\"mtu\":1450}]");
     server.enqueueGet("/api2/json/cluster/sdn/zones", "[]");
-    server.enqueue("POST", "/api2/json/cluster/sdn/zones", 200, "{\"data\":null}");
-    server.enqueueGet("/api2/json/cluster/sdn/zones", "[{\"zone\":\"evpn-prod\"}]");
 
-    assertTrue(admin().ensureZone(new SdnZoneSpec("evpn-prod", "evpn", null, 1450)));
-    assertFalse(admin().ensureZone(new SdnZoneSpec("evpn-prod", "evpn", null, 1450)));
-
-    MockPveServer.RecordedRequest create =
-        server.lastRequest("POST", "/api2/json/cluster/sdn/zones");
-    assertTrue(create.body().contains("zone=evpn-prod"));
-    assertTrue(create.body().contains("type=evpn"));
-    assertTrue(create.body().contains("mtu=1450"));
-    assertEquals(1, server.countRequests("POST", "/api2/json/cluster/sdn/zones"));
+    assertEquals(ZONE, admin().getZone("mxabc234"));
+    assertNull(admin().getZone("mxabc234"));
   }
 
   @Test
-  void ensureZoneAbsorbsAlreadyExistsRace() {
-    server.enqueueGet("/api2/json/cluster/sdn/zones", "[]");
+  void vxlanZoneIsCreatedWithPeersAndWithoutABridge() {
+    server.enqueue("POST", "/api2/json/cluster/sdn/zones", 200, "{\"data\":null}");
+
+    admin().createZone(ZONE);
+
+    String body = server.lastRequest("POST", "/api2/json/cluster/sdn/zones").body();
+    assertTrue(body.contains("zone=mxabc234"));
+    assertTrue(body.contains("type=vxlan"));
+    assertTrue(body.contains("peers=10.0.0.1%2C10.0.0.2"));
+    assertTrue(body.contains("mtu=1450"));
+    assertFalse(body.contains("bridge"));
+  }
+
+  @Test
+  void aZoneThatExistsIsNotTakenOver() {
     server.enqueue(
         "POST", "/api2/json/cluster/sdn/zones", 500, "{\"errors\":{\"zone\":\"already exists\"}}");
 
-    assertTrue(admin().ensureZone(new SdnZoneSpec("evpn-prod", "evpn", null, null)));
+    assertThrows(ProxmoxApiException.class, () -> admin().createZone(ZONE));
   }
 
   @Test
-  void ensureZonePropagatesRealFailures() {
-    server.enqueueGet("/api2/json/cluster/sdn/zones", "[]");
-    server.enqueue("POST", "/api2/json/cluster/sdn/zones", 500, "{\"errors\":{\"_\":\"boom\"}}");
+  void zoneIsChangedWithoutItsNameAndType() {
+    server.enqueue("PUT", "/api2/json/cluster/sdn/zones/mxabc234", 200, "{\"data\":null}");
 
-    assertThrows(
-        ProxmoxApiException.class,
-        () -> admin().ensureZone(new SdnZoneSpec("evpn-prod", "evpn", null, null)));
+    admin().updateZone(ZONE);
+
+    String body = server.lastRequest("PUT", "/api2/json/cluster/sdn/zones/mxabc234").body();
+    assertTrue(body.contains("peers=10.0.0.1%2C10.0.0.2"));
+    assertFalse(body.contains("zone="));
+    assertFalse(body.contains("type="));
+  }
+
+  @Test
+  void deletingAZoneThatIsGoneSucceeds() {
+    server.enqueue(
+        "DELETE",
+        "/api2/json/cluster/sdn/zones/mxabc234",
+        500,
+        "{\"message\":\"sdn 'mxabc234' does not exist\"}");
+
+    admin().deleteZone("mxabc234");
   }
 
   @Test

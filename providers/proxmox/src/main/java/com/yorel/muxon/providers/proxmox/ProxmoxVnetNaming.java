@@ -38,7 +38,12 @@ public final class ProxmoxVnetNaming {
     if (subnetId == null) {
       throw new IllegalArgumentException("subnetId is required for VNet naming");
     }
-    byte[] digest = sha256(subnetId.toString().getBytes(StandardCharsets.UTF_8));
+    return nameFor(subnetId);
+  }
+
+  /** {@code mx} and six characters that always come out the same for this ID. */
+  static String nameFor(UUID id) {
+    byte[] digest = sha256(id.toString().getBytes(StandardCharsets.UTF_8));
     StringBuilder name = new StringBuilder("mx");
     int bits =
         ((digest[0] & 0xFF) << 22)

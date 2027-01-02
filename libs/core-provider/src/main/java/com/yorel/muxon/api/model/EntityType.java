@@ -28,7 +28,8 @@ public enum EntityType {
   CONTENT_LIBRARY("CONTENT_LIBRARY"),
   PLUGIN_RESOURCE("PLUGIN_RESOURCE"),
   SUBNET("SUBNET"),
-  VPC("VPC");
+  VPC("VPC"),
+  FABRIC_NETWORK("FABRIC_NETWORK");
 
   private final String value;
 

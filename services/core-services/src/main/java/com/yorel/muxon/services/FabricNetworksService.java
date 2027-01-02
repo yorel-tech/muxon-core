@@ -15,6 +15,8 @@
  */
 package com.yorel.muxon.services;
 
+import com.yorel.muxon.api.model.EntityType;
+import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.DatacenterEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkRole;
@@ -23,11 +25,20 @@ import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkType;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.repository.DatacenterRepository;
 import com.yorel.muxon.db.repository.FabricNetworkRepository;
+import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.providers.network.FabricConfigException;
+import com.yorel.muxon.providers.network.FabricNetworkConfig;
 import com.yorel.muxon.providers.network.FabricNetworkConfigCodec;
+import com.yorel.muxon.providers.proxmox.ProxmoxNetworkProvider;
+import com.yorel.muxon.spi.queue.CommandMessage;
+import com.yorel.muxon.spi.queue.NetworkQueueCommands;
+import com.yorel.muxon.spi.queue.NetworkQueuePayloadKeys;
 import com.yorel.muxon.web.exceptions.FabricNetworkValidationException;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -39,6 +50,10 @@ public class FabricNetworksService {
   @Autowired private FabricNetworkRepository fabricNetworkRepository;
 
   @Autowired private DatacenterRepository datacenterRepository;
+
+  @Autowired private SubnetRepository subnetRepository;
+
+  @Autowired private AfterCommitCommandSender commandSender;
 
   public List<FabricNetworkEntity> listByDatacenter(UUID datacenterId) {
     DatacenterEntity dc = getDatacenter(datacenterId);
@@ -57,15 +72,22 @@ public class FabricNetworksService {
     if (role == null) {
       throw new IllegalArgumentException("role is required for fabric network creation");
     }
+    FabricNetworkConfig.Sdn managed = null;
     if (config != null && !config.isBlank()) {
       try {
-        FabricNetworkConfigCodec.parse(config);
+        if (FabricNetworkConfigCodec.parse(config) instanceof FabricNetworkConfig.Sdn sdn
+            && sdn.manageZone()) {
+          managed = sdn;
+        }
       } catch (FabricConfigException e) {
         throw new FabricNetworkValidationException(e.getField(), e.getMessage());
       }
     }
     DatacenterEntity dc = getDatacenter(datacenterId);
     NodeClusterEntity cluster = dc.getNodeCluster();
+    if (managed != null) {
+      requireManageable(managed, type, role, externalId, cluster);
+    }
 
     if (fabricNetworkRepository.existsByNodeClusterIdAndName(cluster.getId(), name)) {
       throw new IllegalStateException(
@@ -80,8 +102,98 @@ public class FabricNetworksService {
     entity.setExternalId(externalId);
     entity.setVlanId(vlanId);
     entity.setConfig(config);
-    entity.setStatus(FabricNetworkStatus.ACTIVE);
-    return fabricNetworkRepository.save(entity);
+    if (managed == null) {
+      entity.setStatus(FabricNetworkStatus.ACTIVE);
+      return fabricNetworkRepository.save(entity);
+    }
+    entity.setStatus(FabricNetworkStatus.INACTIVE);
+    entity.setManagedZone(true);
+    FabricNetworkEntity saved = fabricNetworkRepository.save(entity);
+    // The name comes from the ID, so that it is the same on every attempt.
+    String zone = ProxmoxNetworkProvider.managedZoneName(saved.getId());
+    saved.setExternalId(zone);
+    saved.setConfig(
+        FabricNetworkConfigCodec.serialize(
+            new FabricNetworkConfig.Sdn(
+                zone,
+                managed.zoneType(),
+                managed.underlayBridge(),
+                managed.mtu(),
+                managed.addressService(),
+                true)));
+    saved = fabricNetworkRepository.save(saved);
+    commandSender.send(command(saved, false));
+    return saved;
+  }
+
+  private static void requireManageable(
+      FabricNetworkConfig.Sdn config,
+      FabricNetworkType type,
+      FabricNetworkRole role,
+      String externalId,
+      NodeClusterEntity cluster) {
+    if (cluster.getProvider() == null || cluster.getProvider().getType() != ProviderType.PROXMOX) {
+      throw new FabricNetworkValidationException(
+          "manageZone", "Muxon creates zones only on Proxmox");
+    }
+    if (!"vxlan".equals(config.zoneType()) || type != FabricNetworkType.VXLAN) {
+      throw new FabricNetworkValidationException(
+          "zoneType", "Muxon creates only VXLAN zones. Use type VXLAN and zoneType vxlan");
+    }
+    if (role != FabricNetworkRole.TENANT_OVERLAY) {
+      throw new FabricNetworkValidationException(
+          "role", "Muxon creates zones only for the networks of tenants, role TENANT_OVERLAY");
+    }
+    if (config.zoneId() != null || (externalId != null && !externalId.isBlank())) {
+      throw new FabricNetworkValidationException(
+          "zoneId",
+          "Muxon chooses the name of a zone that it manages. Leave zoneId and externalId out, or"
+              + " use an existing zone with manageZone false");
+    }
+  }
+
+  /** Lets the worker make the cluster match the managed network, or delete its zone. */
+  static CommandMessage command(FabricNetworkEntity network, boolean periodic) {
+    Map<String, Object> payload = new HashMap<>();
+    payload.put(NetworkQueuePayloadKeys.FABRIC_NETWORK_ID, network.getId().toString());
+    payload.put(NetworkQueuePayloadKeys.ATTEMPT, 1);
+    payload.put(NetworkQueuePayloadKeys.PERIODIC, periodic);
+    return CommandMessage.builder()
+        .queueType(
+            network.isDeleting()
+                ? NetworkQueueCommands.FABRIC_DELETE
+                : NetworkQueueCommands.FABRIC_PROVISION)
+        .entityType(EntityType.FABRIC_NETWORK)
+        .entityId(network.getId())
+        .payload(payload)
+        .metadata(Map.of())
+        .source("core-services")
+        .actorType("SYSTEM")
+        .actorService("fabric-networks")
+        .createdAt(Instant.now())
+        .build();
+  }
+
+  /** Tries to create or adjust the managed zone again, without waiting for the periodic run. */
+  @Transactional
+  public FabricNetworkEntity provisionAgain(UUID datacenterId, UUID fabricNetworkId) {
+    FabricNetworkEntity network = lock(datacenterId, fabricNetworkId);
+    if (!network.isManagedZone()) {
+      throw new IllegalStateException(
+          "Muxon does not manage the zone of " + network.getName() + ", so it cannot change it");
+    }
+    network.setLastError(null);
+    commandSender.send(command(network, false));
+    return fabricNetworkRepository.save(network);
+  }
+
+  private FabricNetworkEntity lock(UUID datacenterId, UUID fabricNetworkId) {
+    UUID clusterId = getDatacenter(datacenterId).getNodeCluster().getId();
+    return fabricNetworkRepository
+        .findByIdForUpdate(fabricNetworkId)
+        .filter(network -> clusterId.equals(network.getNodeCluster().getId()))
+        .orElseThrow(
+            () -> new EntityNotFoundException("Fabric network not found: " + fabricNetworkId));
   }
 
   public FabricNetworkEntity getById(UUID fabricNetworkId) {
@@ -91,11 +203,31 @@ public class FabricNetworksService {
             () -> new EntityNotFoundException("Fabric network not found: " + fabricNetworkId));
   }
 
-  public void delete(UUID fabricNetworkId) {
-    if (!fabricNetworkRepository.existsById(fabricNetworkId)) {
-      throw new EntityNotFoundException("Fabric network not found: " + fabricNetworkId);
+  /** Deletes the network at once, or after its zone when Muxon manages that. */
+  @Transactional
+  public void delete(UUID datacenterId, UUID fabricNetworkId) {
+    FabricNetworkEntity network = lock(datacenterId, fabricNetworkId);
+    long used = subnetRepository.countByFabricNetworkId(fabricNetworkId);
+    if (used > 0) {
+      throw new IllegalStateException(
+          "CONFLICT: "
+              + used
+              + (used == 1 ? " subnet uses" : " subnets use")
+              + " the provider network "
+              + network.getName()
+              + ". Delete "
+              + (used == 1 ? "it" : "them")
+              + " first.");
     }
-    fabricNetworkRepository.deleteById(fabricNetworkId);
+    if (!network.isManagedZone()) {
+      fabricNetworkRepository.delete(network);
+      return;
+    }
+    network.setDeleting(true);
+    network.setStatus(FabricNetworkStatus.INACTIVE);
+    network.setLastError(null);
+    fabricNetworkRepository.save(network);
+    commandSender.send(command(network, false));
   }
 
   public List<FabricNetworkEntity> findActiveTenantOverlayNetworks(UUID datacenterId) {

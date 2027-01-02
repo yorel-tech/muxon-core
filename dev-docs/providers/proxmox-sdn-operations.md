@@ -9,13 +9,42 @@ safe. Behavior pins: `ProxmoxSubnetProvisioner`, `ProxmoxVnetNaming`,
 
 | Object | Owner | Muxon behavior |
 |---|---|---|
-| SDN zone, underlay bridge, fabric MTU | Operator | Never created, mutated, or deleted by provisioning (the `manageZone` flag exists for a future managed-zone mode and is currently ignored for mutations) |
+| SDN zone of a provider network with `manageZone: true` | Muxon | Created, its peers kept up to date, and deleted with the provider network, see [Managed zones](#managed-zones) |
+| Cluster firewall rule with the comment `muxon vxlan network=<uuid>` | Muxon | Lets VXLAN through between the nodes of a managed zone |
+| Any other SDN zone, underlay bridge, MTU of the nodes | Operator | Never created, changed or deleted |
 | VNet `mx` + 6-char id | Muxon | Created, converged, updated, deleted per subnet |
 | VXLAN tag of a VNet | Muxon | Chosen when the VNet is created, from 1000000 to 15999999, and kept in the VNet |
 | SDN subnet section | Muxon | Simple zones only: created, converged, updated, deleted per subnet |
 | Anything without a Muxon alias | Operator/foreign | Never adopted, updated, or deleted — collisions fail terminally |
 
-## Operator zone prerequisites
+## Managed zones
+
+With `manageZone: true`, zone type `vxlan` and no `zoneId`, Muxon creates the zone when the provider network is added.
+Code: `ProxmoxManagedZones`, `FabricNetworkExecutor`, `FabricReconcileJob`.
+
+1. The provider network is stored as `INACTIVE` with a `FABRIC_PROVISION_COMMAND`. No subnet can use it yet.
+2. The worker checks the rights of the account, and reads the IPv4 address and the MTU of the underlay bridge on every
+   node. A node without an address stops the creation, because another address could put tenant traffic on the wrong
+   network.
+3. It adds the firewall rule for UDP 4789 from and to these addresses, stores that the zone is Muxon's
+   (`fabric_network.zone_claimed`), creates the zone and applies the SDN configuration.
+4. When every online node has the zone, the provider network becomes `ACTIVE`.
+
+- The zone is called `mx` and six characters that come from the ID of the provider network. A zone has no comment field, so
+  `zone_claimed` is the proof of ownership. Without it, a zone with that name is a conflict and stays as it is.
+- The MTU of the zone is the smallest underlay MTU minus 50, or the `mtu` of the configuration minus 50. It stays the same
+  afterwards, because the network cards of the VMs and of the edge VM have it too. A node that joins with a smaller one is
+  reported.
+- `FabricReconcileJob` queues the same command every five minutes (`muxon.fabric.reconcile-interval-ms`). Nodes that
+  joined or left become or stop being peers. A node that is offline stays a peer with its last address. A cluster that
+  matches is only read.
+- `fabric_network.last_error` has the reason of the last failure. `POST .../fabric-networks/{id}/provision` tries again at
+  once.
+- Deleting removes the zone, applies, removes the rule and then the record. Deleting a whole provider only removes the
+  records, because its cluster may be gone.
+
+## Prerequisites for a zone of the operator
+
 
 1. Create the zone before any fabric network references it — provisioning fails closed with
    `SDN zone '<id>' does not exist` otherwise. Set the fabric network `external_id` to the
@@ -68,7 +97,7 @@ Deletion order per segment: verify VNet ownership → refuse while foreign subne
 the VNet → delete the SDN subnet, if any → delete the VNet → apply → verify the VNet is gone
 from every online node. Absent objects succeed silently, so failed deletes are safe to
 retry. Deleting a subnet whose creation failed removes what the attempt left behind, found by the
-VNet name and its Muxon alias. Zones are never touched; a VNet carrying foreign subnets is left in place with a
+VNet name and its Muxon alias. Deleting a subnet never touches the zone; a VNet carrying foreign subnets is left in place with a
 `CONFLICT` diagnostic naming the blockers.
 
 Manual recovery mirrors the same order (see the runbook for exact commands): remove the

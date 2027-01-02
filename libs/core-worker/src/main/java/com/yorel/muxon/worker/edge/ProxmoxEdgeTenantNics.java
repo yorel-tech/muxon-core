@@ -73,7 +73,8 @@ public class ProxmoxEdgeTenantNics implements EdgeTenantNics {
                 handle.vnet(),
                 vlan,
                 edge.maxNics(),
-                edge.maxSubnets()));
+                edge.maxSubnets(),
+                fabric.getZoneMtu()));
     return new Nic(
         subnet.getId(),
         provider.getId(),

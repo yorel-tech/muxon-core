@@ -147,6 +147,10 @@ public final class ProxmoxFabricReadiness {
     private void checkSdnZone() {
       FabricNetworkConfig.Sdn sdn = (FabricNetworkConfig.Sdn) config;
       String observed = inspection.state().sdnZoneTypes().get(sdn.zoneId());
+      if (observed == null && sdn.manageZone()) {
+        warnings.add("SDN zone '" + sdn.zoneId() + "' is not there yet; Muxon creates it");
+        return;
+      }
       if (observed == null) {
         errors.add(
             "SDN zone '" + sdn.zoneId() + "' not found on the cluster; create it before attaching");
@@ -460,26 +464,26 @@ public final class ProxmoxFabricReadiness {
       }
       return null;
     }
+  }
 
-    /** Proxmox reports an MTU only when it is configured. Otherwise Linux uses 1500. */
-    private int underlayMtu(List<ProxmoxNodeNetwork> networks, ProxmoxNodeNetwork bridge) {
-      Integer mtu = bridge.mtu();
-      Map<String, ProxmoxNodeNetwork> byName = new HashMap<>();
-      networks.forEach(
-          network -> {
-            if (network.iface() != null) {
-              byName.put(network.iface(), network);
-            }
-          });
-      List<String> carriers = new ArrayList<>(bridge.bridgePorts());
-      carriers.addAll(bridge.slaves());
-      for (String carrier : carriers) {
-        ProxmoxNodeNetwork carrierIface = byName.get(carrier);
-        if (carrierIface != null && carrierIface.mtu() != null) {
-          mtu = mtu == null ? carrierIface.mtu() : Math.min(mtu, carrierIface.mtu());
-        }
+  /** Proxmox reports an MTU only when it is configured. Otherwise Linux uses 1500. */
+  static int underlayMtu(List<ProxmoxNodeNetwork> networks, ProxmoxNodeNetwork bridge) {
+    Integer mtu = bridge.mtu();
+    Map<String, ProxmoxNodeNetwork> byName = new HashMap<>();
+    networks.forEach(
+        network -> {
+          if (network.iface() != null) {
+            byName.put(network.iface(), network);
+          }
+        });
+    List<String> carriers = new ArrayList<>(bridge.bridgePorts());
+    carriers.addAll(bridge.slaves());
+    for (String carrier : carriers) {
+      ProxmoxNodeNetwork carrierIface = byName.get(carrier);
+      if (carrierIface != null && carrierIface.mtu() != null) {
+        mtu = mtu == null ? carrierIface.mtu() : Math.min(mtu, carrierIface.mtu());
       }
-      return mtu == null ? DEFAULT_MTU : mtu;
     }
+    return mtu == null ? DEFAULT_MTU : mtu;
   }
 }

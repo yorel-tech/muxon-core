@@ -18,9 +18,12 @@ package com.yorel.muxon.db.repository;
 import com.yorel.muxon.db.model.FabricNetworkEntity;
 import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkRole;
 import com.yorel.muxon.db.model.FabricNetworkEntity.FabricNetworkStatus;
+import jakarta.persistence.LockModeType;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -38,6 +41,19 @@ public interface FabricNetworkRepository extends JpaRepository<FabricNetworkEnti
       "SELECT f FROM FabricNetworkEntity f WHERE f.nodeCluster.id = :clusterId AND f.role = :role AND f.status = 'ACTIVE'")
   List<FabricNetworkEntity> findActiveByNodeClusterIdAndRole(
       @Param("clusterId") UUID clusterId, @Param("role") FabricNetworkRole role);
+
+  /** Waits for subnets that are being added, and keeps new ones out until the transaction ends. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT f FROM FabricNetworkEntity f WHERE f.id = :id")
+  Optional<FabricNetworkEntity> findByIdForUpdate(@Param("id") UUID id);
+
+  /** With its cluster and provider, usable after the query. */
+  @Query(
+      "SELECT f FROM FabricNetworkEntity f JOIN FETCH f.nodeCluster c JOIN FETCH c.provider"
+          + " WHERE f.id = :id")
+  Optional<FabricNetworkEntity> findWithProviderById(@Param("id") UUID id);
+
+  List<FabricNetworkEntity> findByManagedZoneTrue();
 
   @Modifying
   @Query(

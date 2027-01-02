@@ -123,8 +123,9 @@ public final class FabricNetworkConfigCodec {
   }
 
   private static FabricNetworkConfig.Sdn parseSdn(ObjectNode root) {
+    boolean manageZone = root.path("manageZone").asBoolean(false);
     String zoneId = text(root, "zoneId");
-    if (zoneId == null || zoneId.isBlank()) {
+    if (!manageZone && (zoneId == null || zoneId.isBlank())) {
       throw new FabricConfigException("zoneId", "SDN mode requires zoneId of the Proxmox SDN zone");
     }
     String zoneType = text(root, "zoneType");
@@ -170,7 +171,6 @@ public final class FabricNetworkConfigCodec {
               + normalizedZone
               + " zones; use EXTERNAL or NONE");
     }
-    boolean manageZone = root.path("manageZone").asBoolean(false);
     return new FabricNetworkConfig.Sdn(
         zoneId, normalizedZone, underlay, mtu, addressService, manageZone);
   }
