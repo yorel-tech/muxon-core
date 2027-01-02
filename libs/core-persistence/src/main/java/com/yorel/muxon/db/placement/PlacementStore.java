@@ -502,6 +502,7 @@ public class PlacementStore {
     List<DeviceNeed> needs =
         new ArrayList<>(vm.devices().stream().filter(need -> !need.isUsb()).toList());
     record Held(UUID typeId, String typeName, String source) {}
+
     Map<Held, Integer> counts = new LinkedHashMap<>();
     vmDevices(List.of(vm.vmId())).stream()
         .filter(VmDevice::usb)
