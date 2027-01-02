@@ -25,6 +25,8 @@ import com.yorel.muxon.CoreServicesApplication;
 import com.yorel.muxon.api.model.DeviceKind;
 import com.yorel.muxon.api.model.DeviceTypeRequest;
 import com.yorel.muxon.api.model.MoveReadinessState;
+import com.yorel.muxon.api.model.NoncompliantVm;
+import com.yorel.muxon.api.model.NoncompliantVm.CauseEnum;
 import com.yorel.muxon.api.model.Vm;
 import com.yorel.muxon.api.model.VmDeviceAddRequest;
 import com.yorel.muxon.api.model.VmMoveCreateRequest;
@@ -34,6 +36,7 @@ import com.yorel.muxon.api.model.VmMoveReadiness;
 import com.yorel.muxon.api.model.VmMoveState;
 import com.yorel.muxon.api.model.VmMoveTargets;
 import com.yorel.muxon.api.model.VmUpdateRequest;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.NoNodeFitsException;
 import com.yorel.muxon.db.placement.PlacementStore;
@@ -45,6 +48,9 @@ import com.yorel.muxon.integration.storage.StorageIntegrationTestBase;
 import com.yorel.muxon.scale.FakePveCluster;
 import com.yorel.muxon.services.VmHardwareService;
 import com.yorel.muxon.services.VmsService;
+import com.yorel.muxon.services.alerts.AlertConditionSource;
+import com.yorel.muxon.services.alerts.AlertRule;
+import com.yorel.muxon.services.compliance.PlacementCompliance;
 import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.services.moves.VmMoveService;
 import com.yorel.muxon.services.placement.DeviceTypeService;
@@ -54,6 +60,7 @@ import com.yorel.muxon.worker.usage.ProviderUsageRefresher;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -104,6 +111,8 @@ class VmMovesTest extends StorageIntegrationTestBase {
   @Autowired private PlacementStore store;
   @Autowired private VmMoveService moves;
   @Autowired private VmMoveJobs moveJobs;
+  @Autowired private PlacementCompliance compliance;
+  @Autowired private List<AlertConditionSource> alerts;
   @Autowired private VmsService vms;
   @Autowired private VmPlacement placement;
   @Autowired private DeviceTypeService types;
@@ -124,7 +133,9 @@ class VmMovesTest extends StorageIntegrationTestBase {
     if (worker == null || !worker.isAlive()) {
       worker =
           new OrchestratorProcess(
-                  core.getEnvironment(), "spring.grpc.server.port=" + ORCHESTRATOR_PORT)
+                  core.getEnvironment(),
+                  "spring.grpc.server.port=" + ORCHESTRATOR_PORT,
+                  "muxon.marks.interval-ms=1000")
               .awaitStart();
     }
   }
@@ -478,6 +489,7 @@ class VmMovesTest extends StorageIntegrationTestBase {
             core.getBean(NodeRepository.class),
             core.getBean(NodeClusterRepository.class),
             store,
+            core.getBean(VmMoves.class),
             core.getBean(PlatformTransactionManager.class),
             ExclusiveWork.withinProcess(),
             20)
@@ -558,6 +570,151 @@ class VmMovesTest extends StorageIntegrationTestBase {
     hardware.addDevice(datacenter.tenantId, here, dongle);
     awaitJobsDone(here);
     assertEquals(Map.of("usb0", "mapping=dongle-a"), proxmox.devicesOf(externalId(here)));
+  }
+
+  // ── VMs that break a rule ─────────────────────────────────────────────────
+
+  private List<NoncompliantVm> broken() {
+    return compliance.list(datacenter.datacenterId, true).getItems();
+  }
+
+  private long alertsAbout(UUID vm, Instant at) {
+    return alerts.stream()
+        .flatMap(source -> source.current(at).stream())
+        .filter(alert -> alert.rule() == AlertRule.PLACEMENT_RULE_BROKEN)
+        .filter(alert -> vm.equals(alert.resourceId()))
+        .count();
+  }
+
+  private UUID group(GroupRule.Kind kind, UUID... members) {
+    UUID group = store.createGroup(datacenter.grantId, null, "db", kind, Strength.REQUIRED);
+    for (UUID vm : members) {
+      db.update("UPDATE vms SET placement_group_id = ? WHERE id = ?", group, vm);
+    }
+    return group;
+  }
+
+  @Test
+  void aVmThatSomebodyMovedInProxmoxIsListedAndMovedBack() {
+    UUID one = runningVm("db-1", "pve1");
+    UUID other = runningVm("db-2", "pve2");
+    db.update(
+        "UPDATE vms SET spec = jsonb_set(spec, '{compute,memorySizeMb}', '4096') WHERE id = ?",
+        other);
+    UUID group = group(GroupRule.Kind.APART, one, other);
+    db.update(
+        "UPDATE placement_groups SET updated_at = now() - interval '1 day' WHERE id = ?", group);
+    assertEquals(List.of(), broken());
+
+    proxmox.move(externalId(one), "pve2", "ann@pam");
+    readCluster();
+
+    assertEquals("pve2", nodeOf(one));
+    NoncompliantVm found = broken().getFirst();
+    assertEquals(1, broken().size());
+    assertEquals(one, found.getVmId());
+    assertEquals(CauseEnum.MOVED_OUTSIDE, found.getCause());
+    // Proxmox is asked for the name after the move is stored.
+    Waiting.until(
+        "the name of who moved it",
+        PATIENCE,
+        () -> "ann@pam".equals(broken().getFirst().getOutsideMove().getRequestedBy()),
+        () -> proxmox.unknownRequests() + worker.log());
+    assertEquals("pve1", found.getOutsideMove().getFromNode().getName());
+    assertEquals(MoveReadinessState.NOW, found.getFix().getState());
+    // Noticing it again is not another move.
+    readCluster();
+    assertEquals(1, moves.list(datacenter.datacenterId).size());
+    assertEquals(found.getSince(), broken().getFirst().getSince());
+
+    assertEquals(0, alertsAbout(one, Instant.now()), "not at once");
+    assertEquals(1, alertsAbout(one, Instant.now().plusSeconds(600)));
+
+    VmMoveInfo fix = compliance.fix(datacenter.datacenterId, List.of(one)).getFirst().getMove();
+    await(fix, VmMoveState.DONE);
+
+    assertEquals(found.getFix().getTargetNode().getName(), nodeOf(one));
+    assertFalse("pve2".equals(nodeOf(one)));
+    assertEquals(List.of(), broken());
+    assertEquals(
+        0,
+        db.queryForObject(
+            "SELECT count(*) FROM placement_breaks WHERE vm_id = ?", Integer.class, one));
+  }
+
+  @Test
+  void vmsThatJoinAGroupAreBroughtTogether() {
+    UUID one = runningVm("app-1", "pve1");
+    UUID two = runningVm("app-2", "pve1");
+    UUID marked = runningVm("app-3", "pve3");
+    vms.patchVm(datacenter.tenantId, marked, new VmUpdateRequest().moveWhileRunning(false));
+    group(GroupRule.Kind.TOGETHER, one, two, marked);
+
+    NoncompliantVm found = broken().getFirst();
+    assertEquals(marked, found.getVmId());
+    assertEquals(CauseEnum.GROUP_CHANGED, found.getCause());
+    assertEquals(MoveReadinessState.WHEN_STOPPED, found.getFix().getState());
+    assertEquals("pve1", found.getFix().getTargetNode().getName());
+
+    VmMoveInfo fix = compliance.fix(datacenter.datacenterId, List.of(marked)).getFirst().getMove();
+    assertEquals(VmMoveState.WAITING, fix.getState());
+    assertEquals(fix.getId(), broken().getFirst().getOpenMove().getId());
+
+    vms.stopVm(datacenter.tenantId, marked);
+    await(fix, VmMoveState.DONE);
+    assertEquals("pve1", nodeOf(marked));
+    assertEquals(List.of(), broken());
+  }
+
+  @Test
+  void aGroupWithMoreVmsThanServersSaysThatNothingHelps() {
+    UUID[] members = {
+      runningVm("db-1", "pve1"),
+      runningVm("db-2", "pve2"),
+      runningVm("db-3", "pve3"),
+      runningVm("db-4", "pve3")
+    };
+    group(GroupRule.Kind.APART, members);
+
+    List<NoncompliantVm> found = broken();
+
+    assertEquals(1, found.size());
+    assertEquals(MoveReadinessState.NEVER, found.getFirst().getFix().getState());
+    var result =
+        compliance
+            .fix(datacenter.datacenterId, List.of(found.getFirst().getVmId(), members[0]))
+            .stream()
+            .toList();
+    assertTrue(result.getFirst().getError().contains("db"), result.toString());
+    assertEquals("The VM does not break a rule in this datacenter.", result.getLast().getError());
+    assertEquals(List.of(), moves.list(datacenter.datacenterId));
+  }
+
+  @Test
+  void proxmoxSaysThatMuxonManagesTheVm() {
+    UUID vm = runningVm("web", "pve1");
+    awaitMark(vm);
+    String id = externalId(vm);
+    assertEquals("muxon", proxmox.settingsOf(id).get("tags"));
+    assertTrue(proxmox.settingsOf(id).get("description").startsWith("**Managed by Muxon.**"));
+
+    // As a VM from before this existed, which has notes of others.
+    proxmox.describe(id, "Ask Ann", "prod");
+    db.update("UPDATE vms SET marked_at = NULL WHERE id = ?", vm);
+    awaitMark(vm);
+    assertEquals("prod;muxon", proxmox.settingsOf(id).get("tags"));
+    assertTrue(proxmox.settingsOf(id).get("description").endsWith("\n\nAsk Ann"));
+  }
+
+  private void awaitMark(UUID vm) {
+    Waiting.until(
+        "the mark",
+        PATIENCE,
+        () ->
+            Boolean.TRUE.equals(
+                db.queryForObject(
+                    "SELECT marked_at IS NOT NULL FROM vms WHERE id = ?", Boolean.class, vm)),
+        worker::log);
   }
 
   @Test

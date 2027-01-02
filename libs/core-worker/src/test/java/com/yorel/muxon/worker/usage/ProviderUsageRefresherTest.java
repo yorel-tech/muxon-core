@@ -33,6 +33,7 @@ import com.yorel.muxon.api.model.Resources;
 import com.yorel.muxon.db.model.NodeClusterEntity;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
@@ -57,12 +58,14 @@ class ProviderUsageRefresherTest {
   private final NodeRepository nodes = mock(NodeRepository.class);
   private final NodeClusterRepository clusters = mock(NodeClusterRepository.class);
   private final PlacementStore placements = mock(PlacementStore.class);
+  private final VmMoves moves = mock(VmMoves.class);
   private final ProviderUsageRefresher refresher =
       new ProviderUsageRefresher(
           mock(ProviderRepository.class),
           nodes,
           clusters,
           placements,
+          moves,
           mock(PlatformTransactionManager.class),
           ExclusiveWork.withinProcess(),
           5);
@@ -191,6 +194,31 @@ class ProviderUsageRefresherTest {
 
     verify(nodes, never()).save(any());
     verify(clusters, never()).save(any());
+  }
+
+  @Test
+  void aMoveOutsideMuxonIsWrittenDownOnce() {
+    NodeEntity first = node("pve1", Node.StatusEnum.READY);
+    when(nodes.findByProviderId(provider.getId())).thenReturn(List.of(first));
+    UUID before = UUID.randomUUID();
+    ManagedVm moved = new ManagedVm(UUID.randomUUID(), "web", "100", before, false, List.of());
+    ManagedVm isNew = new ManagedVm(UUID.randomUUID(), "new", "101", null, false, List.of());
+    ManagedVm raced = new ManagedVm(UUID.randomUUID(), "db", "102", before, false, List.of());
+    when(placements.managedVms(provider.getId())).thenReturn(List.of(moved, isNew, raced));
+    when(placements.moved(eq(moved), any(), any())).thenReturn(true);
+    when(placements.moved(eq(isNew), any(), any())).thenReturn(true);
+    responseBody =
+        """
+        {"data":[{"type":"node","node":"pve1","status":"online","maxcpu":8},
+                 {"type":"qemu","node":"pve1","vmid":100,"maxcpu":4,"maxmem":1073741824},
+                 {"type":"qemu","node":"pve1","vmid":101,"maxcpu":4,"maxmem":1073741824},
+                 {"type":"qemu","node":"pve1","vmid":102,"maxcpu":2,"maxmem":1073741824}]}
+        """;
+
+    refresher.refresh(provider);
+
+    verify(moves).addOutside(moved.id(), before, first.getId());
+    org.mockito.Mockito.verifyNoMoreInteractions(moves);
   }
 
   @Test

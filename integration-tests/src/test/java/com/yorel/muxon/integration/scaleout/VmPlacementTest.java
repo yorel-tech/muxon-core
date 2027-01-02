@@ -31,6 +31,7 @@ import com.yorel.muxon.api.model.VmCreateRequest;
 import com.yorel.muxon.api.model.VmPlacementGroup;
 import com.yorel.muxon.api.model.VmSpec;
 import com.yorel.muxon.db.model.VmEntity;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.DeviceNeed;
 import com.yorel.muxon.db.placement.GroupRule;
 import com.yorel.muxon.db.placement.GroupState;
@@ -124,6 +125,7 @@ class VmPlacementTest extends StorageIntegrationTestBase {
             core.getBean(NodeRepository.class),
             core.getBean(NodeClusterRepository.class),
             store,
+            core.getBean(VmMoves.class),
             core.getBean(PlatformTransactionManager.class),
             ExclusiveWork.withinProcess(),
             20)

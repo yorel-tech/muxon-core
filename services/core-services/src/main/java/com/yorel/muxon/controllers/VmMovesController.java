@@ -16,6 +16,9 @@
 package com.yorel.muxon.controllers;
 
 import com.yorel.muxon.api.VmMovesApi;
+import com.yorel.muxon.api.model.ComplianceFixRequest;
+import com.yorel.muxon.api.model.ComplianceFixResults;
+import com.yorel.muxon.api.model.NoncompliantVmList;
 import com.yorel.muxon.api.model.VmMoveCreateRequest;
 import com.yorel.muxon.api.model.VmMoveInfo;
 import com.yorel.muxon.api.model.VmMoveList;
@@ -23,6 +26,7 @@ import com.yorel.muxon.api.model.VmMoveReadinessList;
 import com.yorel.muxon.api.model.VmMoveTargets;
 import com.yorel.muxon.auth.Permission;
 import com.yorel.muxon.auth.RequiresPermission;
+import com.yorel.muxon.services.compliance.PlacementCompliance;
 import com.yorel.muxon.services.moves.VmMoveService;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -34,8 +38,26 @@ public class VmMovesController implements VmMovesApi {
 
   private final VmMoveService service;
 
-  public VmMovesController(VmMoveService service) {
+  private final PlacementCompliance compliance;
+
+  public VmMovesController(VmMoveService service, PlacementCompliance compliance) {
     this.service = service;
+    this.compliance = compliance;
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.NODE_READ)
+  public ResponseEntity<NoncompliantVmList> listNoncompliantVms(
+      UUID datacenterId, Boolean withFix) {
+    return ResponseEntity.ok(compliance.list(datacenterId, Boolean.TRUE.equals(withFix)));
+  }
+
+  @Override
+  @RequiresPermission(Permission.Actions.DATACENTER_MANAGE)
+  public ResponseEntity<ComplianceFixResults> fixNoncompliantVms(
+      UUID datacenterId, ComplianceFixRequest request) {
+    return ResponseEntity.accepted()
+        .body(new ComplianceFixResults().items(compliance.fix(datacenterId, request.getVmIds())));
   }
 
   @Override

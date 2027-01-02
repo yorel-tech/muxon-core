@@ -183,6 +183,44 @@ class VmMoveServiceTest {
     answers(vm, true, List.of(), List.of(), Map.of());
   }
 
+  private com.yorel.muxon.api.model.ComplianceFix plan(UUID home, Integer brokenPreferences) {
+    when(vms.findAllById(List.of(vm.getId()))).thenReturn(List.of(vm));
+    when(moves.openOf(vm.getId())).thenReturn(Optional.empty());
+    return service
+        .plan(
+            datacenterId,
+            List.of(new VmMoveService.WantedMove(vm.getId(), home, brokenPreferences)))
+        .get(vm.getId());
+  }
+
+  @Test
+  void aPlanNamesTheServerAndHowTheVmGetsThere() {
+    var now = plan(b.getId(), null);
+    assertEquals(MoveReadinessState.NOW, now.getState());
+    assertEquals("pve2", now.getTargetNode().getName());
+    assertEquals(7 * GIB, now.getLocalDiskBytes());
+    assertEquals("pve3", plan(null, null).getTargetNode().getName());
+
+    vm.setMoveWhileRunning(false);
+    assertEquals(MoveReadinessState.WHEN_STOPPED, plan(null, null).getState());
+  }
+
+  @Test
+  void aPlanSaysWhyAVmCannotMove() {
+    answers(vm, true, List.of("It has a snapshot."), List.of("It has a snapshot."), Map.of());
+    var never = plan(null, null);
+    assertEquals(MoveReadinessState.NEVER, never.getState());
+    assertEquals(List.of("It has a snapshot."), never.getReasons());
+    assertNull(never.getTargetNode());
+
+    answers(vm, true, List.of(), List.of(), Map.of());
+    assertEquals(MoveReadinessState.NEVER, plan(UUID.randomUUID(), null).getState());
+    // No rule is broken on the others, so one broken preference is enough to move for.
+    assertEquals(MoveReadinessState.NOW, plan(null, 1).getState());
+    assertEquals(MoveReadinessState.NEVER, plan(null, 0).getState());
+    verify(moves, never()).add(any(), any(), any(), any(), any(), anyBoolean(), any(), any());
+  }
+
   private static NodeState state(NodeEntity node, int gib) {
     return new NodeState(
         node.getId(), node.getName(), true, gib * GIB, 8, null, null, null, null, 0, 0, 0);

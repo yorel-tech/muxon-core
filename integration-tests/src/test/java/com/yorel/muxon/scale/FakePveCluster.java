@@ -71,6 +71,10 @@ public final class FakePveCluster implements AutoCloseable {
    */
   private record Vm(
       int vmid, String node, String name, String notes, String createdBy, boolean running) {
+    Vm withNotes(String text) {
+      return new Vm(vmid, node, name, text, createdBy, running);
+    }
+
     Vm withPower(boolean on) {
       return new Vm(vmid, node, name, notes, createdBy, on);
     }
@@ -94,6 +98,10 @@ public final class FakePveCluster implements AutoCloseable {
   private final ObjectMapper mapper = new ObjectMapper();
   private final Map<Integer, Vm> vms = new ConcurrentSkipListMap<>();
   private final Map<String, Task> tasks = new ConcurrentHashMap<>();
+
+  /** Who started a task, when it was not Muxon. */
+  private final Map<String, String> users = new ConcurrentHashMap<>();
+
   private final Map<String, StoredBackup> backups = new ConcurrentHashMap<>();
 
   /** The setting and the volume of a second disk, by VM number. */
@@ -287,6 +295,25 @@ public final class FakePveCluster implements AutoCloseable {
     vms.computeIfPresent(
         Integer.parseInt(externalId),
         (vmid, vm) -> new Vm(vmid, node, vm.name(), vm.notes(), vm.createdBy(), vm.running()));
+  }
+
+  /** Moves a VM as this user of Proxmox, who leaves a trace in the log. */
+  public void move(String externalId, String node, String user) {
+    int vmid = Integer.parseInt(externalId);
+    String upid = task(nodeOf(externalId), "qmigrate", vmid, null, Duration.ZERO);
+    users.put(upid, user);
+    move(externalId, node);
+  }
+
+  /** The tags and notes of a VM. */
+  public Map<String, String> settingsOf(String externalId) {
+    return settings(vms.get(Integer.parseInt(externalId)));
+  }
+
+  /** Writes notes and tags on a VM as somebody does who uses Proxmox. */
+  public void describe(String externalId, String notes, String tags) {
+    vms.computeIfPresent(Integer.valueOf(externalId), (vmid, vm) -> vm.withNotes(notes));
+    tunings.put(Integer.valueOf(externalId), new HashMap<>(Map.of("tags", tags)));
   }
 
   /**
@@ -833,6 +860,9 @@ public final class FakePveCluster implements AutoCloseable {
                   vm.createdBy(),
                   vm.running()));
         }
+        if (form.containsKey("description") && !form.containsKey("name")) {
+          vms.put(vmid, vm.withNotes(form.get("description")));
+        }
         return ok(null);
       case "GET /pending":
         return ok(List.of());
@@ -884,7 +914,7 @@ public final class FakePveCluster implements AutoCloseable {
   private static Map<String, String> tuned(Map<String, String> before, Map<String, String> form) {
     Map<String, String> options = new HashMap<>(before);
     List.of(form.getOrDefault("delete", "").split(",")).forEach(options::remove);
-    for (String option : List.of("cpuunits", "balloon")) {
+    for (String option : List.of("cpuunits", "balloon", "tags")) {
       if (form.containsKey(option)) {
         options.put(option, form.get(option));
       }
@@ -936,7 +966,20 @@ public final class FakePveCluster implements AutoCloseable {
         .filter(task -> task.node().equals(node) && task.type().equals(type))
         .filter(task -> String.valueOf(task.vmid()).equals(vmid))
         .<Map<String, Object>>map(
-            task -> Map.of("upid", task.upid(), "starttime", task.started(), "type", task.type()))
+            task ->
+                Map.of(
+                    "upid",
+                    task.upid(),
+                    "starttime",
+                    task.started(),
+                    "endtime",
+                    System.currentTimeMillis() / 1000,
+                    "status",
+                    isRunning(task) ? "" : task.error() == null ? "OK" : task.error(),
+                    "user",
+                    users.getOrDefault(task.upid(), "root@pam"),
+                    "type",
+                    task.type()))
         .toList();
   }
 

@@ -96,6 +96,56 @@ func TestMoveErrors(t *testing.T) {
 	}
 }
 
+func noncompliantServer(t *testing.T) *fake {
+	f := movesServer(t)
+	f.answers["GET /datacenters/dc/noncompliant-vms"] = `{"items":[
+		{"vmId":"` + vmUUID + `","vmName":"web","tenantName":"acme","node":{"id":"n1","name":"pve1"},"state":"NOT_COMPLIANT",
+		 "rules":[{"kind":"CPU_TYPE","name":"fast","required":true}],"cause":"MOVED_OUTSIDE",
+		 "outsideMove":{"id":"m0","vmId":"v","state":"DONE","cause":"OUTSIDE","requestedBy":"ann@pam"},
+		 "fix":{"state":"WHEN_STOPPED","reasons":[],"targetNode":{"id":"n2","name":"pve2"}}},
+		{"vmId":"v2","vmName":"db","tenantName":"acme","node":{"id":"n1","name":"pve1"},"state":"PREFERENCE_NOT_MET",
+		 "rules":[{"kind":"GROUP","name":"apart","required":false}],"cause":"UNKNOWN",
+		 "fix":{"state":"NEVER","reasons":["It has a snapshot."]}}]}`
+	f.answers["POST /datacenters/dc/noncompliant-vms/fix"] = `{"items":[
+		{"vmId":"` + vmUUID + `","move":{"id":"m1","vmId":"` + vmUUID + `","vmName":"web","state":"RUNNING"}},
+		{"vmId":"v2","error":"It has a snapshot."}]}`
+	return f
+}
+
+func TestNoncompliantVMs(t *testing.T) {
+	f := noncompliantServer(t)
+	out, err := run(t, env(f), "", "vm", "noncompliant", "--datacenter", "east")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"cpu type fast", "moved outside by ann@pam", "to pve2 when it is stopped", "no: It has a snapshot."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is not in %q", want, out)
+		}
+	}
+}
+
+func TestFixVMs(t *testing.T) {
+	for _, args := range [][]string{{"web", "db"}, {"--all"}} {
+		f := noncompliantServer(t)
+		out, err := run(t, env(f), "", append([]string{"vm", "fix", "--datacenter", "east"}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), "db: It has a snapshot.") {
+			t.Errorf("%v: %v", args, err)
+		}
+		if !strings.Contains(out, "DONE") || !strings.Contains(strings.Join(f.bodies, ""), `{"vmIds":["`+vmUUID+`","v2"]}`) {
+			t.Errorf("%v: %q %v", args, out, f.bodies)
+		}
+	}
+	for want, args := range map[string][]string{
+		"use --all": {}, "name the VMs": {"web", "--all"}, "no VM that breaks a rule named": {"other"},
+	} {
+		f := noncompliantServer(t)
+		if _, err := run(t, env(f), "", append([]string{"vm", "fix", "--datacenter", "east"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
 func TestVMCreateWithTheMark(t *testing.T) {
 	for _, c := range []struct {
 		args []string

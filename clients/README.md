@@ -72,6 +72,8 @@ muxon vm move web --to pve2          # without --to, Muxon chooses the server
 muxon vm move db --when-stopped      # waits until the VM is stopped for another reason
 muxon vm moves --datacenter east
 muxon vm cancel-move db
+muxon vm noncompliant --datacenter east   # VMs that break a placement rule, why, and where a fix moves them
+muxon vm fix web db --datacenter east     # or --all
 ```
 
 `muxon vm create --move-while-running=false` and `muxon vm update db --move-while-running=false` mark a VM that

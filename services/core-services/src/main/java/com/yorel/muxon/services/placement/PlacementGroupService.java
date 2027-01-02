@@ -164,6 +164,8 @@ public class PlacementGroupService {
     if (changed == 0) {
       throw new EntityNotFoundException("VM not found");
     }
+    // Whoever asks why the rule is broken now should find this.
+    db.update("UPDATE placement_groups SET updated_at = now() WHERE id = ?", id);
     audit("join", grant, vmId, Map.of("groupId", id));
     return require(grant.getId(), id);
   }

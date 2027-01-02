@@ -44,6 +44,10 @@ final class ProxmoxVmDayTwo {
   /** Snapshots with memory, and rollbacks to them, copy the whole guest memory. */
   private static final Duration SNAPSHOT_TIMEOUT = Duration.ofMinutes(15);
 
+  static final String MANAGED_TAG = "muxon";
+  static final String MANAGED_NOTE =
+      "**Managed by Muxon.** Do not move, change or delete this VM here. Use Muxon instead.";
+
   private static final String CPU_WEIGHT = "cpuunits";
   private static final String MINIMUM_MEMORY = "balloon";
   private static final String KEPT_DEVICES = "keptDevices";
@@ -113,6 +117,42 @@ final class ProxmoxVmDayTwo {
       throw e;
     } catch (RuntimeException e) {
       return new VmResizeResult(cpus, memoryMb, disks, "Failed to resize VM: " + e.getMessage());
+    }
+  }
+
+  /** Puts the tag and the note of Muxon on the VM, next to what others wrote. */
+  void mark(int vmid) {
+    String path = locate(vmid).path() + "/config";
+    JsonNode config = client.get(path);
+    Map<String, String> changes = new HashMap<>();
+    String notes = config.path("description").asString("");
+    if (notes.lines().noneMatch(line -> line.strip().equals(MANAGED_NOTE))) {
+      // An empty line, because Proxmox shows the notes as Markdown.
+      changes.put("description", notes.isBlank() ? MANAGED_NOTE : MANAGED_NOTE + "\n\n" + notes);
+    }
+    if (config.hasNonNull("digest")) {
+      changes.put("digest", config.path("digest").asString());
+    }
+    List<String> tags =
+        new ArrayList<>(List.of(config.path("tags").asString("").strip().split("[;, ]+")));
+    tags.removeIf(String::isBlank);
+    if (tags.contains(MANAGED_TAG)) {
+      if (changes.containsKey("description")) {
+        client.putForm(path, changes);
+      }
+      return;
+    }
+    tags.add(MANAGED_TAG);
+    Map<String, String> withTag = new HashMap<>(changes);
+    withTag.put("tags", String.join(";", tags));
+    try {
+      client.putForm(path, withTag);
+    } catch (ProxmoxApiException e) {
+      // Administrators can keep tags to themselves.
+      if (!changes.containsKey("description") || e.httpStatus() != 403) {
+        throw e;
+      }
+      client.putForm(path, changes);
     }
   }
 

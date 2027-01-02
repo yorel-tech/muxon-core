@@ -54,7 +54,9 @@ public record VmMove(
   /** Who wanted the move. */
   public enum Cause {
     /** An administrator. */
-    ADMIN
+    ADMIN,
+    /** Somebody at the hypervisor. Muxon only noticed it. */
+    OUTSIDE
   }
 
   public enum State {

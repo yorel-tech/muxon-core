@@ -30,6 +30,11 @@ public interface PlacementPolicy {
    */
   default void requirePciTypeChange() {}
 
+  /** Whether the caller may see placement policies and which VMs break them. */
+  default boolean maySeePolicies() {
+    return false;
+  }
+
   /**
    * Not called by Core, which checks the permission itself.
    *

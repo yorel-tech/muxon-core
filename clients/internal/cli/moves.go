@@ -40,15 +40,111 @@ func nodeName(n *muxon.Named) string {
 	return first(n.Name, n.ID)
 }
 
+func movedBy(m muxon.VMMove) string {
+	if m.Cause == "OUTSIDE" {
+		return strings.TrimSpace("outside Muxon " + m.RequestedBy)
+	}
+	return first(m.RequestedBy, "-")
+}
+
+func noncompliantRow(v muxon.NoncompliantVM) []string {
+	rules := []string{}
+	for _, r := range v.Rules {
+		rules = append(rules, strings.ToLower(strings.ReplaceAll(r.Kind, "_", " "))+" "+r.Name)
+	}
+	cause := strings.ToLower(strings.ReplaceAll(v.Cause, "_", " "))
+	if v.OutsideMove != nil && v.OutsideMove.RequestedBy != "" {
+		cause += " by " + v.OutsideMove.RequestedBy
+	}
+	fix := "not checked"
+	switch {
+	case v.OpenMove != nil:
+		fix = "moving to " + nodeName(v.OpenMove.ToNode)
+		if v.OpenMove.State == "WAITING" {
+			fix = "moves when it is next stopped"
+		}
+	case v.Fix != nil && v.Fix.State == "NEVER":
+		fix = "no: " + strings.Join(v.Fix.Reasons, " ")
+	case v.Fix != nil:
+		fix = "to " + nodeName(v.Fix.TargetNode)
+		if v.Fix.State == "WHEN_STOPPED" {
+			fix += " when it is stopped"
+		}
+	}
+	return []string{v.VMID, v.VMName, v.TenantName, nodeName(v.Node), v.State, strings.Join(rules, ", "), cause, fix}
+}
+
+// maxFixes is how many VMs to fix in one request. Muxon allows 20, but asks the hypervisor about each.
+const maxFixes = 10
+
+// fixVMs fixes the named VMs, or all when there are no names.
+func fixVMs(ctx context.Context, s *session, cmd *cobra.Command, dc string, names []string, wait bool, header []string, row func(muxon.VMMove) []string) error {
+	found, err := s.ListNoncompliantVMs(ctx, dc, false)
+	if err != nil {
+		return err
+	}
+	broken := found.Items
+	vmNames := map[string]string{}
+	ids := []string{}
+	for _, v := range broken {
+		vmNames[v.VMID] = v.VMName
+		if len(names) == 0 && v.OpenMove == nil {
+			ids = append(ids, v.VMID)
+		}
+	}
+	for _, name := range names {
+		id, err := resolve("VM that breaks a rule", name, func() ([]muxon.NoncompliantVM, error) { return broken, nil },
+			func(v muxon.NoncompliantVM) (string, string) { return v.VMID, v.VMName })
+		if err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	var moves []muxon.VMMove
+	var failed []error
+	for start := 0; start < len(ids); start += maxFixes {
+		results, err := s.FixNoncompliantVMs(ctx, dc, ids[start:min(start+maxFixes, len(ids))])
+		if err != nil {
+			failed = append(failed, err)
+			break
+		}
+		for _, r := range results {
+			if r.Move == nil {
+				failed = append(failed, fmt.Errorf("%s: %s", first(vmNames[r.VMID], r.VMID), r.Error))
+				continue
+			}
+			moves = append(moves, *r.Move)
+		}
+	}
+	for i, m := range moves {
+		if m.State == "WAITING" {
+			say(cmd, "%s moves when it is next stopped.", first(m.VMName, m.VMID))
+			continue
+		}
+		if wait {
+			ended, err := s.WaitForMove(ctx, dc, m.ID)
+			if err != nil {
+				failed = append(failed, fmt.Errorf("%s: %w", first(m.VMName, m.VMID), err))
+				continue
+			}
+			moves[i] = *ended
+		}
+	}
+	if err := table(s, cmd, moves, header, row); err != nil {
+		return err
+	}
+	return errors.Join(failed...)
+}
+
 // vmMoveCmds are the commands of 'muxon vm' that move VMs, and the one that says whether they may be moved.
 func (a *app) vmMoveCmds(wait *bool) []*cobra.Command {
-	header := []string{"ID", "VM", "FROM", "TO", "STATE", "PROGRESS", "ERROR"}
+	header := []string{"ID", "VM", "FROM", "TO", "STATE", "PROGRESS", "BY", "ERROR"}
 	row := func(m muxon.VMMove) []string {
 		progress := "-"
 		if m.ProgressPercentage != nil {
 			progress = fmt.Sprintf("%d%%", *m.ProgressPercentage)
 		}
-		return []string{m.ID, first(m.VMName, m.VMID), nodeName(m.FromNode), nodeName(m.ToNode), m.State, progress, m.Error}
+		return []string{m.ID, first(m.VMName, m.VMID), nodeName(m.FromNode), nodeName(m.ToNode), m.State, progress, movedBy(m), m.Error}
 	}
 
 	targets := a.run("move-targets NAME|ID", "Show the servers that a VM can move to (platform administrators)", cobra.ExactArgs(1),
@@ -144,6 +240,28 @@ func (a *app) vmMoveCmds(wait *bool) []*cobra.Command {
 			return table(s, cmd, items, header, row)
 		})))
 
+	noncompliant := needsDatacenter(a.run("noncompliant", "List the VMs that break a placement rule (platform administrators)", cobra.NoArgs,
+		inDatacenter(func(ctx context.Context, s *session, cmd *cobra.Command, _, dc string, _ []string) error {
+			found, err := s.ListNoncompliantVMs(ctx, dc, true)
+			if err != nil {
+				return err
+			}
+			if found.FixError != "" {
+				say(cmd, "The fixes could not be checked: %s", found.FixError)
+			}
+			return table(s, cmd, found.Items, []string{"ID", "VM", "TENANT", "SERVER", "STATE", "RULES", "CAUSE", "FIX"}, noncompliantRow)
+		})))
+
+	var all bool
+	fix := needsDatacenter(a.run("fix [NAME|ID]...", "Move VMs that break a placement rule to where it wants them (platform administrators)", cobra.ArbitraryArgs,
+		inDatacenter(func(ctx context.Context, s *session, cmd *cobra.Command, _, dc string, args []string) error {
+			if all == (len(args) > 0) {
+				return errors.New("name the VMs, or use --all")
+			}
+			return fixVMs(ctx, s, cmd, dc, args, *wait, header, row)
+		})))
+	fix.Flags().BoolVar(&all, "all", false, "every VM that 'muxon vm noncompliant' lists")
+
 	var description string
 	var allowed bool
 	update := a.run("update NAME|ID", "Change the description of a VM, or whether it may move while it runs", cobra.ExactArgs(1),
@@ -166,5 +284,5 @@ func (a *app) vmMoveCmds(wait *bool) []*cobra.Command {
 	update.Flags().BoolVar(&allowed, "move-while-running", true, moveWhileRunningHelp)
 	update.MarkFlagsOneRequired("description", "move-while-running")
 
-	return []*cobra.Command{update, targets, move, moves, cancel}
+	return []*cobra.Command{update, targets, move, moves, cancel, noncompliant, fix}
 }

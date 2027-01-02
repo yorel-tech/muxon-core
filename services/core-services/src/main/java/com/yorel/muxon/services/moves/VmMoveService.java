@@ -17,6 +17,7 @@ package com.yorel.muxon.services.moves;
 
 import com.yorel.muxon.api.enums.JobStatus;
 import com.yorel.muxon.api.enums.VmStatus;
+import com.yorel.muxon.api.model.ComplianceFix;
 import com.yorel.muxon.api.model.MoveNode;
 import com.yorel.muxon.api.model.MoveReadinessState;
 import com.yorel.muxon.api.model.VmMoveCreateRequest;
@@ -81,7 +82,8 @@ public class VmMoveService {
   private static final String LIST =
       "SELECT m.*, v.name AS vm_name, t.id AS tenant_id, t.name AS tenant_name,"
           + " f.name AS from_name, COALESCE(m.to_node_id, m.wanted_node_id) AS target_id,"
-          + " n.name AS target_name, COALESCE(u.display_name, u.username, u.email) AS user_name,"
+          + " n.name AS target_name, COALESCE(u.display_name, u.username, u.email,"
+          + " m.outside_user) AS user_name,"
           + " j.progress_percentage, j.current_step FROM vm_moves m"
           + " JOIN vms v ON v.id = m.vm_id"
           + " JOIN tenant_datacenter_grants g ON g.id = v.tenant_datacenter_grant_id"
@@ -233,6 +235,79 @@ public class VmMoveService {
     } catch (NoNodeFitsException e) {
       return never(e.refusal().textForTenant());
     }
+  }
+
+  /**
+   * A VM that should be on another server.
+   *
+   * @param homeId the server where it should be, or null when Muxon may choose
+   * @param brokenPreferences how many rules it breaks that hold when possible, or null when it
+   *     breaks others
+   */
+  public record WantedMove(UUID vmId, UUID homeId, Integer brokenPreferences) {}
+
+  /** What a move would do for VMs that should be elsewhere, by VM. */
+  public Map<UUID, ComplianceFix> plan(UUID datacenterId, List<WantedMove> wanted) {
+    Map<UUID, VmEntity> found =
+        vms.findAllById(wanted.stream().map(WantedMove::vmId).toList()).stream()
+            .collect(Collectors.toMap(VmEntity::getId, vm -> vm));
+    List<NodeEntity> cluster = clusterOf(datacenterId);
+    Map<UUID, VmMoveCheck> checks =
+        hypervisor.ask(
+            datacenterId,
+            found.values().stream()
+                .filter(vm -> obstacleOfStatus(vm) == null && vm.getExternalId() != null)
+                .toList(),
+            cluster);
+    Map<UUID, ComplianceFix> plans = new HashMap<>();
+    for (WantedMove move : wanted) {
+      VmEntity vm = found.get(move.vmId());
+      if (vm != null) {
+        plans.put(move.vmId(), plan(vm, move, cluster, checks.get(move.vmId())));
+      }
+    }
+    return plans;
+  }
+
+  private ComplianceFix plan(
+      VmEntity vm, WantedMove move, List<NodeEntity> cluster, VmMoveCheck check) {
+    if (check == null) {
+      String obstacle = obstacleOfStatus(vm);
+      return impossible(obstacle == null ? "The VM is not built yet." : obstacle);
+    }
+    if (moves.openOf(vm.getId()).isPresent()) {
+      return impossible("It has a move already.");
+    }
+    Readiness readiness = readiness(vm, check);
+    ComplianceFix fix =
+        new ComplianceFix()
+            .state(readiness.state())
+            .reasons(readiness.reasons())
+            .localDiskBytes(check.localDiskBytes());
+    if (readiness.state() == MoveReadinessState.NEVER) {
+      return fix;
+    }
+    ClusterState state = load(vm, cluster);
+    MoveRequest request = request(vm, readiness, check);
+    try {
+      UUID target = NodeChoice.chooseForMove(state, request, move.homeId(), false).nodeId();
+      NodeChoice.MoveTarget chosen =
+          NodeChoice.targets(state, request).stream()
+              .filter(one -> one.node().id().equals(target))
+              .findFirst()
+              .orElseThrow();
+      if (move.brokenPreferences() != null
+          && chosen.preferences().size() >= move.brokenPreferences()) {
+        return impossible("No other server would meet more of its rules.");
+      }
+      return fix.targetNode(new MoveNode().id(target).name(chosen.node().name()));
+    } catch (NoNodeFitsException e) {
+      return impossible(e.refusal().textForAdministrator());
+    }
+  }
+
+  private static ComplianceFix impossible(String reason) {
+    return new ComplianceFix().state(MoveReadinessState.NEVER).reasons(List.of(reason));
   }
 
   private static Readiness never(String reason) {
@@ -506,6 +581,7 @@ public class VmMoveService {
         .progressPercentage((Integer) row.getObject("progress_percentage"))
         .currentStep(row.getString("current_step"))
         .error(row.getString("error"))
+        .cause(VmMoveInfo.CauseEnum.fromValue(row.getString("cause")))
         .requestedBy(row.getString("user_name"))
         .jobId(row.getObject("job_id", UUID.class))
         .createdAt(time(row, "created_at"))

@@ -19,6 +19,7 @@ import com.yorel.muxon.api.model.Node;
 import com.yorel.muxon.api.model.ProviderType;
 import com.yorel.muxon.db.model.NodeEntity;
 import com.yorel.muxon.db.model.ProviderEntity;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.placement.PlacementStore.ManagedVm;
 import com.yorel.muxon.db.repository.NodeClusterRepository;
@@ -27,6 +28,7 @@ import com.yorel.muxon.db.repository.ProviderRepository;
 import com.yorel.muxon.providers.UsbSource;
 import com.yorel.muxon.providers.libvirt.LibvirtUsageReader;
 import com.yorel.muxon.providers.proxmox.ProxmoxHardwareReader;
+import com.yorel.muxon.providers.proxmox.ProxmoxTaskLog;
 import com.yorel.muxon.providers.proxmox.ProxmoxUsageReader;
 import com.yorel.muxon.providers.usage.Guest;
 import com.yorel.muxon.providers.usage.NodeDevices;
@@ -77,7 +79,12 @@ public class ProviderUsageRefresher {
   private final ProviderRepository providerRepository;
   private final NodeRepository nodeRepository;
   private final NodeClusterRepository nodeClusterRepository;
+
+  /** How long ago a move can have been that was noticed only now. */
+  private static final Duration RECENT_MOVE = Duration.ofHours(1);
+
   private final PlacementStore placementStore;
+  private final VmMoves vmMoves;
   private final TransactionTemplate transaction;
   private final ExclusiveWork work;
   private final long nodeTimeoutSeconds;
@@ -96,6 +103,7 @@ public class ProviderUsageRefresher {
       NodeRepository nodeRepository,
       NodeClusterRepository nodeClusterRepository,
       PlacementStore placementStore,
+      VmMoves vmMoves,
       PlatformTransactionManager transactionManager,
       ExclusiveWork work,
       @Value("${muxon.provider.usage-node-timeout-seconds:20}") long nodeTimeoutSeconds) {
@@ -103,6 +111,7 @@ public class ProviderUsageRefresher {
     this.nodeRepository = nodeRepository;
     this.nodeClusterRepository = nodeClusterRepository;
     this.placementStore = placementStore;
+    this.vmMoves = vmMoves;
     this.transaction = new TransactionTemplate(transactionManager);
     this.work = work;
     this.nodeTimeoutSeconds = nodeTimeoutSeconds;
@@ -146,7 +155,29 @@ public class ProviderUsageRefresher {
       return;
     }
     Instant measuredAt = Instant.now();
-    transaction.executeWithoutResult(status -> store(provider.getId(), usage, askedAt, measuredAt));
+    List<OutsideMove> moves =
+        transaction.execute(status -> store(provider.getId(), usage, askedAt, measuredAt));
+    if (provider.getType() == ProviderType.PROXMOX && moves != null) {
+      moves.forEach(move -> nameUser(provider, move));
+    }
+  }
+
+  /**
+   * A move that somebody made at the hypervisor.
+   *
+   * @param fromNode what the hypervisor calls the node that the VM was on, or null
+   */
+  private record OutsideMove(UUID id, String guestId, String fromNode) {}
+
+  /** The name is nice to have, so nothing depends on it. */
+  private void nameUser(ProviderEntity provider, OutsideMove move) {
+    try {
+      ProxmoxTaskLog.connect(provider.getEndpoint(), provider.getConnectionCredentials())
+          .userOfLastMove(move.fromNode(), move.guestId(), Instant.now().minus(RECENT_MOVE))
+          .ifPresent(user -> vmMoves.setOutsideUser(move.id(), user));
+    } catch (RuntimeException e) {
+      log.debug("Nobody knows who moved VM {}: {}", move.guestId(), e.getMessage());
+    }
   }
 
   private Map<UUID, NodeUsage> readProxmox(ProviderEntity provider, List<NodeEntity> nodes) {
@@ -267,8 +298,9 @@ public class ProviderUsageRefresher {
     return NodeUsage.offline();
   }
 
-  private void store(
+  private List<OutsideMove> store(
       UUID providerId, Map<UUID, NodeUsage> usage, Instant askedAt, Instant measuredAt) {
+    List<OutsideMove> moves = new ArrayList<>();
     Map<UUID, List<NodeUsage>> byCluster = new HashMap<>();
     GuestsOnNodes guests = new GuestsOnNodes(placementStore.managedVms(providerId));
     // Load the rows again: they may have changed or gone while the provider was being read.
@@ -280,7 +312,7 @@ public class ProviderUsageRefresher {
       if (reading.online()) {
         node.setLastSeenAt(measuredAt);
         storeFacts(node, reading, guests);
-        followMovedVms(node, reading, guests, askedAt);
+        moves.addAll(followMovedVms(node, reading, guests, askedAt));
       }
       if (node.getStatus() != Node.StatusEnum.MAINTENANCE) {
         node.setStatus(reading.online() ? Node.StatusEnum.READY : Node.StatusEnum.DOWN);
@@ -299,6 +331,7 @@ public class ProviderUsageRefresher {
                       cluster.setResources(UsageAggregator.sum(readings, measuredAt));
                       nodeClusterRepository.save(cluster);
                     }));
+    return moves;
   }
 
   /** What a reading does not say stays as it was. */
@@ -325,18 +358,29 @@ public class ProviderUsageRefresher {
     guests.count(node, reading);
   }
 
-  private void followMovedVms(
+  private List<OutsideMove> followMovedVms(
       NodeEntity node, NodeUsage reading, GuestsOnNodes guests, Instant askedAt) {
+    List<OutsideMove> moves = new ArrayList<>();
     if (reading.guests() == null) {
-      return;
+      return moves;
     }
     for (Guest guest : reading.guests()) {
       ManagedVm vm = guests.managed(guest);
       if (vm != null && !node.getId().equals(vm.nodeId())) {
         log.debug("VM {} is on node {} now", vm.id(), node.getName());
-        placementStore.moved(vm, node.getId(), askedAt);
+        if (placementStore.moved(vm, node.getId(), askedAt) && vm.nodeId() != null) {
+          moves.add(
+              new OutsideMove(
+                  vmMoves.addOutside(vm.id(), vm.nodeId(), node.getId()),
+                  guest.id(),
+                  nodeRepository
+                      .findById(vm.nodeId())
+                      .map(NodeEntity::getExternalId)
+                      .orElse(null)));
+        }
       }
     }
+    return moves;
   }
 
   @PreDestroy

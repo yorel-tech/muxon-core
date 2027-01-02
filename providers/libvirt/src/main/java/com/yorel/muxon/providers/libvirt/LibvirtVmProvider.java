@@ -1102,6 +1102,19 @@ public class LibvirtVmProvider implements VmProvider {
   }
 
   @Override
+  public CompletableFuture<VmOperationResult> markVm(UUID vmId, String externalVmId) {
+    return CompletableFuture.supplyAsync(
+        () -> {
+          try {
+            LibvirtMark.put(connectionFor(vmId).domainLookupByUUIDString(vmId.toString()));
+            return VmOperationResult.success(null);
+          } catch (LibvirtException | RuntimeException e) {
+            return VmOperationResult.failure(e.getMessage());
+          }
+        });
+  }
+
+  @Override
   public CompletableFuture<VmOperationResult> createSnapshot(VmSnapshotRequest request) {
     return snapshotOperation(
         "snapshot",

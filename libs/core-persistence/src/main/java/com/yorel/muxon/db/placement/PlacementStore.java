@@ -126,6 +126,16 @@ public class PlacementStore {
         rules(datacenter, grant));
   }
 
+  /** The nodes of a datacenter. */
+  public List<NodeState> nodesOfDatacenter(UUID datacenterId) {
+    return nodes(
+        db.queryForList(
+            "SELECT n.id FROM nodes n JOIN datacenters d ON d.node_cluster_id = n.cluster_id"
+                + " WHERE d.id = :datacenter",
+            new MapSqlParameterSource("datacenter", datacenterId),
+            UUID.class));
+  }
+
   /** The servers and VMs of a datacenter, without the rules about where a VM may go. */
   public ClusterState capacityOf(UUID datacenterId) {
     MapSqlParameterSource datacenter = new MapSqlParameterSource("datacenter", datacenterId);
@@ -1061,19 +1071,50 @@ public class PlacementStore {
    * either node, and what was read before the end of a move no longer holds.
    *
    * @param readAt when the hypervisor was asked
+   * @return whether the VM was there and is stored on another node now
    */
-  public void moved(ManagedVm vm, UUID nodeId, Instant readAt) {
+  public boolean moved(ManagedVm vm, UUID nodeId, Instant readAt) {
+    return db.update(
+            "UPDATE vms SET node_id = :node, updated_at = now()"
+                + " WHERE id = :vm AND external_id = :external"
+                + " AND NOT EXISTS (SELECT 1 FROM vm_moves m WHERE m.vm_id = vms.id"
+                + "   AND (m.state = 'RUNNING' OR (m.started_at IS NOT NULL AND m.ended_at > :read)))"
+                + " AND node_id IS NOT DISTINCT FROM CAST(:before AS uuid)",
+            new MapSqlParameterSource("vm", vm.id())
+                .addValue("external", vm.externalId())
+                .addValue("node", nodeId)
+                .addValue("read", Timestamp.from(readAt))
+                .addValue("before", vm.nodeId() == null ? null : vm.nodeId().toString()))
+        > 0;
+  }
+
+  // The note on the hypervisor
+
+  /** A VM that does not say on the hypervisor that Muxon manages it. */
+  public record VmToMark(UUID id, String name, String externalId, UUID grantId, UUID nodeId) {}
+
+  /** VMs that Muxon created and has not marked yet. Adopted ones are left as they are. */
+  public List<VmToMark> vmsToMark(int limit) {
+    return db.query(
+        "SELECT v.id, v.name, v.external_id, v.tenant_datacenter_grant_id, v.node_id FROM vms v"
+            + " WHERE v.marked_at IS NULL AND v.adopted_at IS NULL AND v.external_id IS NOT NULL"
+            + " AND v.status::text IN ('ACTIVE', 'STOPPED', 'SUSPENDED')"
+            + " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.target_entity_id = v.id"
+            + "   AND j.status::text IN ('PENDING', 'RUNNING'))"
+            + " ORDER BY v.node_id, v.name LIMIT :limit",
+        new MapSqlParameterSource("limit", limit),
+        (row, i) ->
+            new VmToMark(
+                row.getObject("id", UUID.class),
+                row.getString("name"),
+                row.getString("external_id"),
+                row.getObject("tenant_datacenter_grant_id", UUID.class),
+                row.getObject("node_id", UUID.class)));
+  }
+
+  public void marked(UUID vmId) {
     db.update(
-        "UPDATE vms SET node_id = :node, updated_at = now()"
-            + " WHERE id = :vm AND external_id = :external"
-            + " AND NOT EXISTS (SELECT 1 FROM vm_moves m WHERE m.vm_id = vms.id"
-            + "   AND (m.state = 'RUNNING' OR (m.started_at IS NOT NULL AND m.ended_at > :read)))"
-            + " AND node_id IS NOT DISTINCT FROM CAST(:before AS uuid)",
-        new MapSqlParameterSource("vm", vm.id())
-            .addValue("external", vm.externalId())
-            .addValue("node", nodeId)
-            .addValue("read", Timestamp.from(readAt))
-            .addValue("before", vm.nodeId() == null ? null : vm.nodeId().toString()));
+        "UPDATE vms SET marked_at = now() WHERE id = :vm", new MapSqlParameterSource("vm", vmId));
   }
 
   private static List<String> texts(Array array) throws SQLException {
