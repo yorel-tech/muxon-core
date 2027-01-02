@@ -43,6 +43,10 @@ import com.yorel.muxon.providers.VmInfo;
 import com.yorel.muxon.providers.VmIsoAttachProviderRequest;
 import com.yorel.muxon.providers.VmIsoDetachProviderRequest;
 import com.yorel.muxon.providers.VmListRequest;
+import com.yorel.muxon.providers.VmMoveCheck;
+import com.yorel.muxon.providers.VmMoveCheckRequest;
+import com.yorel.muxon.providers.VmMoveRequest;
+import com.yorel.muxon.providers.VmMoveResult;
 import com.yorel.muxon.providers.VmNicChangeRequest;
 import com.yorel.muxon.providers.VmOperationRequest;
 import com.yorel.muxon.providers.VmOperationResult;
@@ -62,6 +66,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -73,6 +78,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.libvirt.Connect;
@@ -102,6 +108,7 @@ public class LibvirtVmProvider implements VmProvider {
   private final UUID providerId;
   private final LibvirtMultiNodeConnectionManager multiNodeManager;
   private final Map<UUID, UUID> vmToNodeMapping = new HashMap<>();
+  private static final Duration MOVE_POLL_INTERVAL = Duration.ofSeconds(2);
   private NetworkProvider networkProvider;
 
   /**
@@ -1675,7 +1682,7 @@ public class LibvirtVmProvider implements VmProvider {
   private UUID findNodeForVm(UUID vmId) {
     synchronized (vmToNodeMapping) {
       UUID cachedNodeId = vmToNodeMapping.get(vmId);
-      if (cachedNodeId != null) {
+      if (cachedNodeId != null && isOn(cachedNodeId, vmId)) {
         return cachedNodeId;
       }
     }
@@ -1987,6 +1994,84 @@ public class LibvirtVmProvider implements VmProvider {
             return VmOperationResult.failure(e.getMessage());
           }
         });
+  }
+
+  /** Another worker, or an administrator, may have moved the VM since. */
+  private boolean isOn(UUID nodeId, UUID vmId) {
+    try {
+      return multiNodeManager.getConnection(nodeId).domainLookupByUUIDString(vmId.toString())
+          != null;
+    } catch (LibvirtException e) {
+      return false;
+    }
+  }
+
+  /** Connections of one move, which are closed with it. */
+  private final class MoveHosts implements LibvirtVmMoves.Hosts, AutoCloseable {
+    private final Map<UUID, Connect> open = new ConcurrentHashMap<>();
+
+    @Override
+    public LibvirtMoveHost open(UUID nodeId) throws LibvirtException {
+      Connect connection = open.get(nodeId);
+      if (connection == null || !connection.isConnected()) {
+        connection = multiNodeManager.open(nodeId);
+        open.put(nodeId, connection);
+      }
+      return new ConnectedLibvirtHost(connection);
+    }
+
+    @Override
+    public void close() {
+      for (Connect connection : open.values()) {
+        try {
+          connection.close();
+        } catch (LibvirtException e) {
+          logger.debug("Closing a connection failed: {}", e.getMessage());
+        }
+      }
+    }
+  }
+
+  private UUID requireNodeOf(UUID vmId, MoveHosts hosts) {
+    for (NodeEntity node : multiNodeManager.getAllNodes()) {
+      try {
+        if (hosts.open(node.getId()).domain(vmId).isPresent()) {
+          return node.getId();
+        }
+      } catch (LibvirtException | RuntimeException e) {
+        logger.debug("Node {} was not asked for VM {}: {}", node.getName(), vmId, e.getMessage());
+      }
+    }
+    throw new IllegalStateException("The VM is on no server that answers");
+  }
+
+  @Override
+  public CompletableFuture<VmMoveCheck> checkMove(VmMoveCheckRequest request) {
+    try (MoveHosts hosts = new MoveHosts()) {
+      return CompletableFuture.completedFuture(
+          new LibvirtVmMoves(hosts, MOVE_POLL_INTERVAL)
+              .check(request.vmId(), requireNodeOf(request.vmId(), hosts), request.targets()));
+    } catch (LibvirtException | RuntimeException e) {
+      logger.warn("Failed to check a move of VM {}: {}", request.vmId(), e.getMessage());
+      return CompletableFuture.completedFuture(
+          VmMoveCheck.impossible("Libvirt could not be asked: " + e.getMessage()));
+    }
+  }
+
+  @Override
+  public CompletableFuture<VmMoveResult> moveVm(VmMoveRequest request) {
+    logger.info("Moving VM {} on Libvirt provider {}", request.vmId(), providerId);
+    try (MoveHosts hosts = new MoveHosts()) {
+      return CompletableFuture.completedFuture(
+          new LibvirtVmMoves(hosts, MOVE_POLL_INTERVAL)
+              .move(
+                  request.resumed()
+                      ? request
+                      : request.from(requireNodeOf(request.vmId(), hosts))));
+    } catch (LibvirtException | RuntimeException e) {
+      logger.error("Failed to move VM {}: {}", request.vmId(), e.getMessage(), e);
+      return CompletableFuture.completedFuture(VmMoveResult.failed(null, e.getMessage()));
+    }
   }
 
   private Domain findDomainByExternalId(String externalVmId) {

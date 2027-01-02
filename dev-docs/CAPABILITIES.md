@@ -35,7 +35,6 @@ through the `/api/v1/info` endpoint.
 Capabilities are reserved for **non-basic** features such as:
 
 - `compute.vm.snapshot`
-- `compute.vm.live_migrate`
 - `compute.vm.clone`
 - `network.vlan.manage`
 - `network.security_groups`

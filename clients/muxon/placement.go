@@ -85,14 +85,23 @@ func (c *Client) SetVMPlacementGroup(ctx context.Context, tenantID string, vm *V
 		}
 		method, group = http.MethodDelete, vm.PlacementGroup.ID
 	}
-	grants, err := c.ListGrants(ctx, tenantID)
+	datacenterID, err := c.DatacenterOfVM(ctx, tenantID, vm)
 	if err != nil {
 		return err
 	}
+	return c.groupCall(ctx, method, tenantID, datacenterID, nil, nil, group, "vms", vm.ID)
+}
+
+// DatacenterOfVM returns the ID of the datacenter that a VM is in.
+func (c *Client) DatacenterOfVM(ctx context.Context, tenantID string, vm *VM) (string, error) {
+	grants, err := c.ListGrants(ctx, tenantID)
+	if err != nil {
+		return "", err
+	}
 	for _, g := range grants {
 		if g.ID == vm.GrantID {
-			return c.groupCall(ctx, method, tenantID, g.Datacenter.ID, nil, nil, group, "vms", vm.ID)
+			return g.Datacenter.ID, nil
 		}
 	}
-	return fmt.Errorf("the tenant has no access to the datacenter of the VM %s", vm.Name)
+	return "", fmt.Errorf("the tenant has no access to the datacenter of the VM %s", vm.Name)
 }

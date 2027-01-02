@@ -1,0 +1,373 @@
+openapi: 3.0.3
+info:
+  title: Muxon VM Moves API
+  version: 2027-01-01
+  description: Move VMs to another server of their datacenter.
+
+components:
+  schemas:
+    MoveNode:
+      type: object
+      description: A server. Its name is null when it no longer exists.
+      required: [id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          nullable: true
+
+    VmMoveState:
+      type: string
+      enum: [WAITING, RUNNING, DONE, FAILED, CANCELLED]
+      description: >
+        WAITING: starts when the VM is stopped. FAILED and CANCELLED: the VM is where it was, unless
+        the error says something else.
+
+    VmMoveInfo:
+      type: object
+      description: A move of a VM.
+      required: [id, vmId, vmName, tenantId, tenantName, state, whenStopped, cancelRequested, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        vmId:
+          type: string
+          format: uuid
+        vmName:
+          type: string
+        tenantId:
+          type: string
+          format: uuid
+        tenantName:
+          type: string
+        fromNode:
+          $ref: '#/components/schemas/MoveNode'
+        toNode:
+          $ref: '#/components/schemas/MoveNode'
+        state:
+          $ref: '#/components/schemas/VmMoveState'
+        whenStopped:
+          type: boolean
+          description: Whether the move waits, or has waited, until the VM was stopped
+        cancelRequested:
+          type: boolean
+        localDiskBytes:
+          type: integer
+          format: int64
+          nullable: true
+          description: How much disk the move copies. 0 when all disks are on shared storage.
+        progressPercentage:
+          type: integer
+          nullable: true
+          description: While it runs
+        currentStep:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+          description: Why it failed
+        requestedBy:
+          type: string
+          nullable: true
+          description: Name of the user who asked for it
+        jobId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+          nullable: true
+        endedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    VmMoveList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VmMoveInfo'
+
+    VmMoveCreateRequest:
+      type: object
+      required: [vmId]
+      properties:
+        vmId:
+          type: string
+          format: uuid
+        targetNodeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The server to move to. Muxon chooses one when left out.
+        when:
+          type: string
+          enum: [NOW, WHEN_STOPPED]
+          default: NOW
+          description: >
+            WHEN_STOPPED waits until somebody stops the VM. The server is then chosen again, and
+            another one is taken when the named one no longer fits. For a stopped VM it is the same as
+            NOW.
+
+    MoveReadinessState:
+      type: string
+      enum: [NOW, WHEN_STOPPED, NEVER]
+      description: >
+        NOW: it can move as it is. WHEN_STOPPED: it runs, and can move once it is stopped. NEVER: it
+        cannot move until the reasons are gone.
+
+    VmMoveReadiness:
+      type: object
+      required: [vmId, vmName, state, reasons]
+      properties:
+        vmId:
+          type: string
+          format: uuid
+        vmName:
+          type: string
+        state:
+          $ref: '#/components/schemas/MoveReadinessState'
+        reasons:
+          type: array
+          items:
+            type: string
+          description: Why it cannot move now. Empty when it can.
+
+    VmMoveReadinessList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/VmMoveReadiness'
+
+    VmMoveTarget:
+      type: object
+      required: [node, reasons, brokenPreferences]
+      properties:
+        node:
+          $ref: '#/components/schemas/MoveNode'
+        reasons:
+          type: array
+          items:
+            type: string
+          description: Why the VM cannot go there. Empty when it can.
+        brokenPreferences:
+          type: array
+          items:
+            type: string
+          description: Groups and policies that should be met when possible, and would not be there
+
+    VmMoveTargets:
+      type: object
+      required: [state, reasons, localDiskBytes, targets]
+      properties:
+        state:
+          $ref: '#/components/schemas/MoveReadinessState'
+        reasons:
+          type: array
+          items:
+            type: string
+          description: Why the VM cannot move now, whatever the server. Empty when it can.
+        localDiskBytes:
+          type: integer
+          format: int64
+          description: How much disk a move copies. 0 when all disks are on shared storage.
+        currentNode:
+          $ref: '#/components/schemas/MoveNode'
+        recommendedNodeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The server that Muxon would choose. Null when the VM can go on none.
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/VmMoveTarget'
+          description: Every other server of the datacenter
+
+  parameters:
+    vmId:
+      name: vmId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Refused:
+      description: >
+        The VM is suspended, busy or already being moved, the hypervisor refuses, or the VM runs and
+        must not be moved while it does
+      content:
+        application/json:
+          schema:
+            $ref: './commons.yaml#/components/schemas/Error'
+
+paths:
+  /datacenters/{datacenterId}/vm-moves:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+    get:
+      tags: [VM Moves]
+      summary: List moves of VMs
+      description: >
+        Running and waiting moves first, then those that ended in the last 90 days, the newest first.
+      operationId: listVmMoves
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Moves of VMs of every tenant in the datacenter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VmMoveList'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+    post:
+      tags: [VM Moves]
+      summary: Move a VM to another server
+      description: >
+        A running VM keeps running, and a stopped one stays stopped. The move runs as a job of the
+        type VM_MIGRATE.
+      operationId: moveVm
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VmMoveCreateRequest'
+      responses:
+        '202':
+          description: The move has started or waits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VmMoveInfo'
+        '400':
+          $ref: './commons.yaml#/components/responses/BadRequest'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Refused'
+        '422':
+          description: >
+            No server can take the VM, or not the named one (code PLACEMENT_IMPOSSIBLE). The details
+            have the reasons of each server.
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /datacenters/{datacenterId}/vm-moves/{moveId}/cancel:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+      - name: moveId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [VM Moves]
+      summary: Cancel a move
+      description: >
+        A waiting move ends at once. A running one is stopped by the hypervisor, and the VM stays on
+        its server. If the VM is there already, the move ends as DONE.
+      operationId: cancelVmMove
+      security:
+        - BearerAuth: []
+      responses:
+        '202':
+          description: The move is cancelled or will be
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VmMoveInfo'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          description: The move has ended
+          content:
+            application/json:
+              schema:
+                $ref: './commons.yaml#/components/schemas/Error'
+
+  /datacenters/{datacenterId}/vms/{vmId}/move-targets:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+      - $ref: '#/components/parameters/vmId'
+    get:
+      tags: [VM Moves]
+      summary: List the servers that a VM can move to
+      description: >
+        Asks the hypervisor when called. The servers of a running VM that can only move when it is
+        stopped are judged as if it was.
+      operationId: listVmMoveTargets
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Every other server, with the reasons against it
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VmMoveTargets'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Refused'
+
+  /datacenters/{datacenterId}/nodes/{nodeId}/movable-vms:
+    parameters:
+      - $ref: './datacenters.yaml#/components/parameters/dcId'
+      - name: nodeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [VM Moves]
+      summary: List which VMs of a server can move
+      description: Asks the hypervisor when called.
+      operationId: listMovableVms
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Every VM of Muxon on the server
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VmMoveReadinessList'
+        '403':
+          $ref: './commons.yaml#/components/responses/Forbidden'
+        '404':
+          $ref: './commons.yaml#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Refused'

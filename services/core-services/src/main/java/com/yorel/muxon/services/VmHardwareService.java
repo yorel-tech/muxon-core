@@ -45,6 +45,7 @@ import com.yorel.muxon.grpc.workflow.v1.VMWorkflowServiceGrpc;
 import com.yorel.muxon.services.actions.VmActions;
 import com.yorel.muxon.services.approval.Approvals;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.services.placement.VmPlacement;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -108,6 +109,7 @@ public class VmHardwareService {
     this.placement = placement;
   }
 
+  @Autowired private VmMoveJobs moveJobs;
   @Autowired private AuditService auditService;
   @Autowired private IdpUserRepository idpUserRepository;
   @Autowired private ApplicationEventPublisher eventPublisher;
@@ -424,6 +426,10 @@ public class VmHardwareService {
   private void requireChangeable(VmEntity vm) {
     if (vm.getStatus() != VmStatus.ACTIVE && vm.getStatus() != VmStatus.STOPPED) {
       throw new IllegalStateException("The VM must be running or stopped to change its hardware");
+    }
+    if (moveJobs.isMoving(vm.getId())) {
+      throw new IllegalStateException(
+          "The VM is being moved to another server. Try again when that is done.");
     }
     if (!jobRepository
         .findByTargetEntityIdInAndStatusInOrderByCreatedAtAsc(

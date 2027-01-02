@@ -27,6 +27,8 @@ import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.moves.VmMove;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.GrantShare;
 import com.yorel.muxon.db.placement.Guarantee;
 import com.yorel.muxon.db.repository.ContentItemRepository;
@@ -68,16 +70,19 @@ public class VmRelatedDataService {
   private final TenantDatacenterGrantRepository grantRepository;
   private final ContentItemRepository contentItemRepository;
   private final LeaseService leaseService;
+  private final VmMoves moves;
 
   public VmRelatedDataService(
       JobRepository jobRepository,
       TenantDatacenterGrantRepository grantRepository,
       ContentItemRepository contentItemRepository,
-      LeaseService leaseService) {
+      LeaseService leaseService,
+      VmMoves moves) {
     this.jobRepository = jobRepository;
     this.grantRepository = grantRepository;
     this.contentItemRepository = contentItemRepository;
     this.leaseService = leaseService;
+    this.moves = moves;
   }
 
   private VmActions actions = VmActions.NONE;
@@ -115,9 +120,12 @@ public class VmRelatedDataService {
     Map<UUID, VmPlacementGroup> groups = placement.groupsOf(vms.stream().map(Vm::getId).toList());
     Map<UUID, List<VmDevice>> devices = placement.devicesOf(vms.stream().map(Vm::getId).toList());
 
+    Map<UUID, VmMove> moving = moves.openOf(vms.stream().map(Vm::getId).toList());
     Map<UUID, GrantShare> shares = findShares(vms);
 
     for (Vm vm : vms) {
+      VmMove move = moving.get(vm.getId());
+      vm.setMoveWaiting(move != null && move.state() == VmMove.State.WAITING);
       vm.setPlacementGroup(groups.get(vm.getId()));
       vm.setDevices(devices.getOrDefault(vm.getId(), List.of()));
       vm.setGuarantee(guarantee(shares.get(vm.getTenantDatacenterGrantId()), vm));

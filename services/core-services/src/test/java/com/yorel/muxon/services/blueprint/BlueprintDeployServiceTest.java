@@ -554,7 +554,7 @@ class BlueprintDeployServiceTest {
         resources:
           a: {type: vm, template: ubuntu, placementGroup: near, cpuType: v3,
               devices: [{type: gpu}, {type: nic, count: 2}]}
-          b: {type: vm, template: ubuntu}
+          b: {type: vm, template: ubuntu, moveWhileRunning: false}
         """);
     request.setInputs(Map.of());
 
@@ -570,6 +570,8 @@ class BlueprintDeployServiceTest {
         List.of(new DeviceRequest().type("gpu").count(1), new DeviceRequest().type("nic").count(2)),
         first.getSpec().getDevices());
     assertEquals(null, captor.getValue().get(1).getPlacementGroupId());
+    assertEquals(null, first.getMoveWhileRunning());
+    assertEquals(false, captor.getValue().get(1).getMoveWhileRunning());
   }
 
   @Test

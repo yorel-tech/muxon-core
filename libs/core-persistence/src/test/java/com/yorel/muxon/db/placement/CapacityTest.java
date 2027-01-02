@@ -27,6 +27,7 @@ import com.yorel.muxon.providers.VmTuning;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -375,6 +376,66 @@ class CapacityTest {
     assertEquals(new VmTuning(4, null), cpus.tuning(Guarantee.NONE, 4, GIB, true));
     assertEquals(new VmTuning(52, null), cpus.tuning(new Guarantee(0.5, 0), 2, GIB, true));
     assertEquals(new VmTuning(10_000, null), cpus.tuning(new Guarantee(128, 0), 128, GIB, true));
+  }
+
+  // Moves
+
+  private List<Rule> againstMove(PlacementRequest vm) {
+    MoveRequest move = new MoveRequest(vm, nodes.getFirst().id(), null, Map.of());
+    return NodeChoice.targets(cluster(), move).getFirst().against().stream()
+        .map(Broken::rule)
+        .toList();
+  }
+
+  @Test
+  void aMoveFollowsTheLimitsOfTheOtherServer() {
+    nodes = List.of(node("a", 100, 8), node("b", 100, 8));
+    put(nodes.get(1), B, 90, 7, new Guarantee(7, 0));
+
+    assertEquals(List.of(), againstMove(plain(10 * GIB)));
+    assertEquals(List.of(Rule.MEMORY), againstMove(plain(11 * GIB)));
+
+    rules = rules(1.0, 1.0, 0);
+    assertEquals(List.of(Rule.CPU), againstMove(vm(B, GIB, 2, Guarantee.NONE)));
+
+    rules = rules(null, null, 0, share(A, 50, 8, 10));
+    assertEquals(List.of(Rule.GUARANTEE), againstMove(vm(A, GIB, 2, new Guarantee(2, 0))));
+  }
+
+  @Test
+  void aMoveKeepsWhatTheOtherServerNeedsForItselfFree() {
+    nodes = List.of(node("a", 100, 8), node("b", 100, 8));
+    rules = new CapacityRules(1.0, null, 0, 10 * GIB, List.of());
+
+    assertEquals(List.of(), againstMove(plain(90 * GIB)));
+    assertEquals(List.of(Rule.MEMORY), againstMove(plain(91 * GIB)));
+  }
+
+  @Test
+  void aMoveIsNotRefusedBecauseTheDatacenterIsOverItsLimits() {
+    nodes = List.of(node("a", 100, 8), node("b", 100, 8));
+    put(nodes.getFirst(), B, 100, 1, Guarantee.NONE);
+    rules = rules(1.0, null, 1);
+
+    refused(Rule.CAPACITY, plain(GIB));
+    assertEquals(List.of(), againstMove(plain(GIB)));
+  }
+
+  @Test
+  void aVmOnItsWayIsGivenOutOnceAndFillsBothServers() {
+    nodes = List.of(node("a", 100, 8), node("b", 100, 8));
+    rules = rules(1.0, null, 0, memoryShare(A, 100, 60));
+    PlacementRequest moving = vm(A, 60 * GIB, 4, memory(60));
+    for (NodeState node : nodes) {
+      vms.add(
+          new PlacedVm(
+              moving.vmId(), node.id(), 60 * GIB, 4, null, List.of(), A, moving.guarantee()));
+    }
+
+    assertEquals(new Capacity.Amount(60 * GIB, 4), capacity().given());
+    assertEquals(memory(60), capacity().usedBy(A));
+    fits(plain(40 * GIB));
+    refused(Rule.MEMORY, plain(41 * GIB));
   }
 
   @Test

@@ -22,6 +22,10 @@ import com.yorel.muxon.customization.model.InstallSpec;
 import com.yorel.muxon.db.model.VmEntity;
 import com.yorel.muxon.db.model.VmSnapshotEntity;
 import com.yorel.muxon.db.model.VmSnapshotStatus;
+import com.yorel.muxon.db.moves.VmMove;
+import com.yorel.muxon.db.moves.VmMoves;
+import com.yorel.muxon.db.placement.PlacedVm;
+import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.SubnetRepository;
 import com.yorel.muxon.db.repository.VmRepository;
@@ -78,6 +82,10 @@ public class VmEntityEventHandler {
   void setPlacement(VmPlacement placement) {
     this.placement = placement;
   }
+
+  @Autowired private VmMoves moves;
+
+  @Autowired private PlacementStore placementStore;
 
   @Autowired(required = false)
   private SubnetRepository subnetRepository;
@@ -193,24 +201,35 @@ public class VmEntityEventHandler {
         });
   }
 
+  /** The VM is where the hypervisor says, also when the move failed. Its status stays. */
   @Transactional
-  public void onMigrated(EntityEventMessage event) {
+  public void onMoveEnded(EntityEventMessage event) {
+    Map<String, Object> payload = event.payload();
+    UUID moveId = UUID.fromString(payload.get("move_id").toString());
+    VmMove.State state = VmMove.State.valueOf(payload.get("state").toString());
+    UUID nodeId =
+        payload.get("node_id") == null ? null : UUID.fromString(payload.get("node_id").toString());
+    if (state == VmMove.State.DONE) {
+      moves
+          .find(moveId)
+          .ifPresent(
+              move ->
+                  placementStore.saveDevices(
+                      new PlacedVm(event.entityId(), nodeId, 0, 0, null, move.devices())));
+    }
+    moves.end(moveId, state, text(payload.get("error")));
     updateVm(
         event.entityId(),
         vm -> {
-          Object nodeId = event.payload().get("node_id");
           if (nodeId != null) {
-            try {
-              vm.setNodeId(UUID.fromString(nodeId.toString()));
-            } catch (IllegalArgumentException ignored) {
-            }
+            vm.setNodeId(nodeId);
           }
-          Object ips = event.payload().get("ip_addresses");
-          if (ips instanceof List<?> list) {
-            vm.setIpAddresses(list.stream().map(Object::toString).toList());
-          }
-          log.info("VM {} migrated to node {}", event.entityId(), nodeId);
+          log.info("Move {} of VM {} ended: {}", moveId, event.entityId(), state);
         });
+    if (state == VmMove.State.DONE) {
+      // Its new server may not have taken over the CPU weight and the minimum of memory.
+      vmRepository.forgetTuning(event.entityId());
+    }
   }
 
   @Transactional

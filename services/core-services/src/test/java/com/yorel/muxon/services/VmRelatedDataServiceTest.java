@@ -34,6 +34,8 @@ import com.yorel.muxon.api.model.VmTask;
 import com.yorel.muxon.db.model.ContentItemEntity;
 import com.yorel.muxon.db.model.JobEntity;
 import com.yorel.muxon.db.model.TenantDatacenterGrantEntity;
+import com.yorel.muxon.db.moves.VmMove;
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.repository.ContentItemRepository;
 import com.yorel.muxon.db.repository.JobRepository;
 import com.yorel.muxon.db.repository.TenantDatacenterGrantRepository;
@@ -57,8 +59,9 @@ class VmRelatedDataServiceTest {
       mock(TenantDatacenterGrantRepository.class);
   private final ContentItemRepository contentItems = mock(ContentItemRepository.class);
   private final LeaseService leases = mock(LeaseService.class);
+  private final VmMoves moves = mock(VmMoves.class);
   private final VmRelatedDataService service =
-      new VmRelatedDataService(jobs, grants, contentItems, leases);
+      new VmRelatedDataService(jobs, grants, contentItems, leases, moves);
 
   private final Vm busy = new Vm();
   private final Vm idle = new Vm();
@@ -73,6 +76,23 @@ class VmRelatedDataServiceTest {
     when(datacenter.getGrantId()).thenReturn(grantId);
     when(datacenter.getDatacenterName()).thenReturn("dogfood");
     when(grants.findDatacenterNames(any())).thenReturn(List.of(datacenter));
+  }
+
+  @Test
+  void saysWhetherAMoveWaitsForTheVmToStop() {
+    Vm waits = new Vm();
+    waits.setId(UUID.randomUUID());
+    waits.setStatus(VmStatus.ACTIVE);
+    VmMove move = mock(VmMove.class);
+    when(move.state()).thenReturn(VmMove.State.WAITING);
+    when(moves.openOf(List.of(waits.getId()))).thenReturn(Map.of(waits.getId(), move));
+
+    service.addTo(List.of(waits));
+    assertEquals(true, waits.getMoveWaiting());
+
+    when(move.state()).thenReturn(VmMove.State.RUNNING);
+    service.addTo(List.of(waits));
+    assertEquals(false, waits.getMoveWaiting());
   }
 
   @Test

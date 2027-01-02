@@ -160,6 +160,64 @@ final class LibvirtDeviceXml {
         : Optional.empty();
   }
 
+  private static final Pattern HOST_DEVICE =
+      Pattern.compile("(?s)[ \\t]*<hostdev\\b.*?</hostdev>\\n?");
+  private static final Pattern NETWORK = Pattern.compile("<source[^>]*\\bnetwork=['\"]([^'\"]+)");
+  private static final Pattern UUID = Pattern.compile("<uuid>([^<]+)</uuid>");
+
+  /**
+   * The files behind the domain's drives.
+   *
+   * @param device {@code disk} or {@code cdrom}
+   */
+  static List<String> sourceFiles(String domainXml, String device) {
+    Pattern kind = Pattern.compile("<disk\\b[^>]*\\bdevice=['\"]" + device + "['\"]");
+    return elements(DISK, domainXml).stream()
+        .filter(disk -> kind.matcher(disk).find())
+        .flatMap(disk -> sourceFile(disk).stream())
+        .map(LibvirtDeviceXml::unescape)
+        .toList();
+  }
+
+  /** The networks that the domain's interfaces are in, without bridges. */
+  static List<String> networks(String domainXml) {
+    return elements(INTERFACE, domainXml).stream()
+        .map(NETWORK::matcher)
+        .filter(Matcher::find)
+        .map(matcher -> unescape(matcher.group(1)))
+        .distinct()
+        .toList();
+  }
+
+  static String uuid(String domainXml) {
+    Matcher matcher = UUID.matcher(domainXml);
+    if (!matcher.find()) {
+      throw new IllegalStateException("The domain has no UUID");
+    }
+    return matcher.group(1).trim();
+  }
+
+  /** The domain with these hostdev elements in place of those it has. */
+  static String withHostDevices(String domainXml, List<String> elements) {
+    StringBuilder devices = new StringBuilder();
+    elements.forEach(element -> devices.append(element).append('\n'));
+    return HOST_DEVICE
+        .matcher(domainXml)
+        .replaceAll("")
+        .replace("</devices>", devices + "</devices>");
+  }
+
+  static String unescape(String value) {
+    return value == null
+        ? null
+        : value
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+  }
+
   private static List<String> elements(Pattern pattern, String xml) {
     List<String> found = new ArrayList<>();
     Matcher matcher = pattern.matcher(xml);

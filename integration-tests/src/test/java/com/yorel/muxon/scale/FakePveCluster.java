@@ -110,8 +110,8 @@ public final class FakePveCluster implements AutoCloseable {
 
   private final Map<String, List<String>> pciMappings = new ConcurrentHashMap<>();
 
-  /** The entry of each USB mapping, and those whose device is not plugged in. */
-  private final Map<String, String> usbMappings = new ConcurrentHashMap<>();
+  /** The entries of each USB mapping, and those whose device is not plugged in. */
+  private final Map<String, List<String>> usbMappings = new ConcurrentHashMap<>();
 
   private final Set<String> unplugged = ConcurrentHashMap.newKeySet();
 
@@ -132,6 +132,14 @@ public final class FakePveCluster implements AutoCloseable {
   private final String fingerprint;
   private final Set<String> deletedVolumes = ConcurrentHashMap.newKeySet();
   private volatile boolean agentsAnswer;
+
+  /** Where the running moves go, by their task. */
+  private final Map<String, String> moveTargets = new ConcurrentHashMap<>();
+
+  private final List<Map<String, String>> moves = new CopyOnWriteArrayList<>();
+  private final Set<Integer> withLocalIso = ConcurrentHashMap.newKeySet();
+  private volatile Duration moveTime = Duration.ofMillis(300);
+  private volatile String moveError;
 
   public FakePveCluster(Duration taskTime) {
     this.taskTime = taskTime;
@@ -254,9 +262,11 @@ public final class FakePveCluster implements AutoCloseable {
     pciMappings.remove(mapping);
   }
 
-  /** Adds a USB resource mapping, whose device is plugged in. */
+  /** Adds a USB resource mapping, or a node to one. Its device is plugged in. */
   public void mapUsbDevice(String mapping, String node, String port) {
-    usbMappings.put(mapping, "id=0529:0001,node=" + node + ",path=" + port);
+    usbMappings
+        .computeIfAbsent(mapping, id -> new CopyOnWriteArrayList<>())
+        .add("id=0529:0001,node=" + node + ",path=" + port);
   }
 
   public void unplugUsbDevice(String mapping) {
@@ -277,6 +287,35 @@ public final class FakePveCluster implements AutoCloseable {
     vms.computeIfPresent(
         Integer.parseInt(externalId),
         (vmid, vm) -> new Vm(vmid, node, vm.name(), vm.notes(), vm.createdBy(), vm.running()));
+  }
+
+  /**
+   * From now on, moves take this long and end with this error.
+   *
+   * @param error or null when they work
+   */
+  public void letMoves(Duration take, String error) {
+    moveTime = take;
+    moveError = error;
+  }
+
+  /** The options of every move that Muxon has asked for. */
+  public List<Map<String, String>> moves() {
+    return List.copyOf(moves);
+  }
+
+  /** Puts an ISO that only its node has into the VM. */
+  public void attachLocalIso(String externalId) {
+    withLocalIso.add(Integer.parseInt(externalId));
+  }
+
+  /** The node of a VM. */
+  public String nodeOf(String externalId) {
+    return vms.get(Integer.parseInt(externalId)).node();
+  }
+
+  public boolean isRunning(String externalId) {
+    return vms.get(Integer.parseInt(externalId)).running();
   }
 
   /** VMs on each node. */
@@ -376,6 +415,101 @@ public final class FakePveCluster implements AutoCloseable {
     return keys;
   }
 
+  /** Puts VMs on their new node once the task of their move has ended well. */
+  private synchronized void finishMoves() {
+    moveTargets
+        .entrySet()
+        .removeIf(
+            move -> {
+              Task task = tasks.get(move.getKey());
+              if (isRunning(task)) {
+                return false;
+              }
+              if (task.error() == null) {
+                move(String.valueOf(task.vmid()), move.getValue());
+              }
+              return true;
+            });
+  }
+
+  private boolean isBeingMoved(int vmid) {
+    return moveTargets.keySet().stream().anyMatch(task -> tasks.get(task).vmid() == vmid);
+  }
+
+  private Answer migrate(Vm vm, Map<String, String> form) {
+    String upid =
+        task(
+            vm.node(),
+            "qmigrate",
+            vm.vmid(),
+            moveError == null ? null : "migration aborted",
+            moveTime);
+    Map<String, String> move = new HashMap<>(form);
+    move.put("vmid", String.valueOf(vm.vmid()));
+    moves.add(move);
+    moveTargets.put(upid, form.get("target"));
+    return ok(upid);
+  }
+
+  private static boolean isMappedOn(List<String> entries, String node) {
+    return entries.stream().anyMatch(entry -> entry.contains("node=" + node + ","));
+  }
+
+  private Map<String, Object> migrateCheck(Vm vm) {
+    List<String> mappings =
+        passedThrough.getOrDefault(vm.vmid(), Map.of()).values().stream()
+            .filter(device -> device.startsWith("mapping="))
+            .map(device -> device.substring("mapping=".length()).split(",")[0])
+            .toList();
+    Map<String, Object> notAllowed = new HashMap<>();
+    for (String node : NODES) {
+      List<String> missing =
+          mappings.stream()
+              .filter(usbMappings::containsKey)
+              .filter(mapping -> !isMappedOn(usbMappings.get(mapping), node))
+              .toList();
+      if (!missing.isEmpty()) {
+        notAllowed.put(node, Map.of("unavailable-resources", missing));
+      }
+    }
+    List<Map<String, Object>> disks = new ArrayList<>();
+    disks.add(Map.of("volid", "local-lvm:vm-" + vm.vmid() + "-disk-0", "size", GIB));
+    if (withLocalIso.contains(vm.vmid())) {
+      disks.add(Map.of("volid", "local:iso/tools.iso", "size", GIB, "cdrom", 1));
+    }
+    return Map.of(
+        "running",
+        vm.running() ? 1 : 0,
+        "allowed_nodes",
+        NODES,
+        "not_allowed_nodes",
+        notAllowed,
+        "local_disks",
+        disks,
+        "local_resources",
+        List.of(),
+        "mapped-resources",
+        mappings);
+  }
+
+  /** Half of the memory is copied after half of the time. */
+  private List<Map<String, Object>> taskLog(String upid, String start) {
+    Task task = tasks.get(upid);
+    if (task == null || !task.type().equals("qmigrate")) {
+      return List.of();
+    }
+    List<String> lines = new ArrayList<>();
+    lines.add("migration active, transferred 512.0 MiB of 1.0 GiB VM-state, 100.0 MiB/s");
+    if (!isRunning(task) && task.error() != null) {
+      lines.add("ERROR: " + (moveError == null ? task.error() : moveError));
+    }
+    List<Map<String, Object>> rows = new ArrayList<>();
+    for (int i = start == null ? 0 : Integer.parseInt(start); i < lines.size(); i++) {
+      rows.add(Map.of("n", i + 1, "t", lines.get(i)));
+    }
+    return rows;
+  }
+
   private void handle(HttpExchange exchange) throws IOException {
     String method = exchange.getRequestMethod();
     // PVE4J ends some paths with a slash.
@@ -386,6 +520,7 @@ public final class FakePveCluster implements AutoCloseable {
         parse(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
     System.out.println("PVE " + method + " " + path);
     Answer answer;
+    finishMoves();
     try {
       beforeRequest.accept(method + " " + path);
       answer = answer(method, path, parse(query), form);
@@ -475,6 +610,22 @@ public final class FakePveCluster implements AutoCloseable {
       deletedVolumes.add(path.substring(path.indexOf("/content/") + "/content/".length()));
       return ok(null);
     }
+    if (method.equals("DELETE") && path.matches("/nodes/[^/]+/tasks/[^/]+")) {
+      tasks.computeIfPresent(
+          parts[4],
+          (upid, task) ->
+              isRunning(task)
+                  ? new Task(
+                      upid,
+                      task.node(),
+                      task.type(),
+                      task.vmid(),
+                      task.started(),
+                      System.nanoTime(),
+                      "interrupted by signal")
+                  : task);
+      return ok(null);
+    }
     if (method.equals("GET") && path.equals("/cluster/status")) {
       List<Map<String, Object>> rows = new ArrayList<>();
       rows.add(Map.of("type", "cluster", "name", clusterName));
@@ -506,7 +657,7 @@ public final class FakePveCluster implements AutoCloseable {
         return ok(Map.of("time", nextTask.get() + 1, "timezone", "UTC"));
       }
       if (path.matches("/nodes/[^/]+/tasks/[^/]+/log")) {
-        return ok(List.of());
+        return ok(taskLog(parts[4], query.get("start")));
       }
       if (path.matches("/nodes/[^/]+/storage/" + BACKUPS + "/content")) {
         return ok(
@@ -548,6 +699,8 @@ public final class FakePveCluster implements AutoCloseable {
                 : storages());
       }
       switch (path) {
+        case "/storage":
+          return ok(storages());
         case "/cluster/mapping/pci":
           return ok(
               pciMappings.entrySet().stream()
@@ -577,15 +730,15 @@ public final class FakePveCluster implements AutoCloseable {
   }
 
   /** Only says whether the device is plugged in when it is asked about a node. */
-  private Map<String, Object> usbMapping(String id, String entry, Map<String, String> query) {
+  private Map<String, Object> usbMapping(
+      String id, List<String> entries, Map<String, String> query) {
     String node = query.get("check-node");
-    boolean missing =
-        node != null && entry.contains("node=" + node + ",") && unplugged.contains(id);
+    boolean missing = node != null && isMappedOn(entries, node) && unplugged.contains(id);
     return Map.of(
         "id",
         id,
         "map",
-        List.of(entry),
+        List.copyOf(entries),
         "errors",
         missing ? List.of(Map.of("severity", "error", "message", "not found")) : List.of());
   }
@@ -628,7 +781,14 @@ public final class FakePveCluster implements AutoCloseable {
           ? ok(task(vm.node(), "qm", vmid, locked))
           : new Answer(500, null, locked);
     }
+    if (isBeingMoved(vmid) && !method.equals("GET")) {
+      return new Answer(500, null, "VM " + vmid + " is locked (migrate)");
+    }
     switch (action) {
+      case "GET /migrate":
+        return ok(migrateCheck(vm));
+      case "POST /migrate":
+        return migrate(vm, form);
       case "GET /snapshot", "GET /firewall/rules":
         return ok(List.of());
       case "GET /status/current", "GET /status":
@@ -692,6 +852,8 @@ public final class FakePveCluster implements AutoCloseable {
       case "POST /status/stop", "POST /status/shutdown":
         vms.put(vmid, vm.withPower(false));
         return ok(task(vm.node(), "qmstop", vmid));
+      case "POST /status/reboot":
+        return ok(task(vm.node(), "qmreboot", vmid));
       case "DELETE ":
         vms.remove(vmid);
         return ok(task(vm.node(), "qmdestroy", vmid));
@@ -704,6 +866,9 @@ public final class FakePveCluster implements AutoCloseable {
   private Map<String, String> settings(Vm vm) {
     Map<String, String> settings = new HashMap<>(addedDisks.getOrDefault(vm.vmid(), Map.of()));
     settings.putAll(passedThrough.getOrDefault(vm.vmid(), Map.of()));
+    if (withLocalIso.contains(vm.vmid())) {
+      settings.put("ide2", "local:iso/tools.iso,media=cdrom");
+    }
     settings.putAll(tunings.getOrDefault(vm.vmid(), Map.of()));
     settings.put("name", vm.name());
     settings.put("description", vm.notes());
@@ -750,12 +915,15 @@ public final class FakePveCluster implements AutoCloseable {
   }
 
   private String task(String node, String type, int vmid, String error) {
+    return task(node, type, vmid, error, taskTime);
+  }
+
+  private String task(String node, String type, int vmid, String error, Duration takes) {
     long number = nextTask.incrementAndGet();
     String upid =
         "UPID:%s:%08X:%08X:%08X:%s:%d:root@pam:".formatted(node, 1, 1, number, type, vmid);
     tasks.put(
-        upid,
-        new Task(upid, node, type, vmid, number, System.nanoTime() + taskTime.toNanos(), error));
+        upid, new Task(upid, node, type, vmid, number, System.nanoTime() + takes.toNanos(), error));
     return upid;
   }
 

@@ -15,6 +15,7 @@
  */
 package com.yorel.muxon.db.claims;
 
+import com.yorel.muxon.db.moves.VmMoves;
 import com.yorel.muxon.db.placement.PlacementStore;
 import com.yorel.muxon.db.repository.StorageOverrideRepository;
 import com.yorel.muxon.spi.work.ExclusiveWork;
@@ -65,6 +66,11 @@ public class WorkClaimsConfiguration {
   public PlacementStore placementStore(
       DataSource dataSource, ObjectProvider<StorageOverrideRepository> overrides) {
     return new PlacementStore(new NamedParameterJdbcTemplate(dataSource), overrides::getObject);
+  }
+
+  @Bean
+  public VmMoves vmMoves(DataSource dataSource) {
+    return new VmMoves(new NamedParameterJdbcTemplate(dataSource));
   }
 
   private static TransactionTemplate ownTransaction(PlatformTransactionManager manager) {

@@ -35,6 +35,7 @@ record BlueprintVmProperties(
     String placementGroup,
     String cpuType,
     List<Device> devices,
+    Boolean moveWhileRunning,
     OsSpec os,
     VmCustomizationSpec customization,
     List<String> tags) {

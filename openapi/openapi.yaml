@@ -225,6 +225,16 @@ paths:
   /api/v1/datacenters/{datacenterId}/adopted-vms/{vmId}:
     $ref: './vm_adoption.yaml#/paths/~1datacenters~1{datacenterId}~1adopted-vms~1{vmId}'
 
+  # Moving VMs between servers (system-scoped)
+  /api/v1/datacenters/{datacenterId}/vm-moves:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1vm-moves'
+  /api/v1/datacenters/{datacenterId}/vm-moves/{moveId}/cancel:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1vm-moves~1{moveId}~1cancel'
+  /api/v1/datacenters/{datacenterId}/vms/{vmId}/move-targets:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1vms~1{vmId}~1move-targets'
+  /api/v1/datacenters/{datacenterId}/nodes/{nodeId}/movable-vms:
+    $ref: './vm_moves.yaml#/paths/~1datacenters~1{datacenterId}~1nodes~1{nodeId}~1movable-vms'
+
   # VMs (tenant-scoped)
   /api/v1/tenants/{tenantId}/vms:
     $ref: './vms_paths.yaml#/paths/~1api~1v1~1tenants~1{tenantId}~1vms'

@@ -30,9 +30,12 @@ public final class VmQueueCommands {
   public static final String BACKUP_DELETE = "VM_BACKUP_DELETE_COMMAND";
   public static final String RESTORE = "VM_RESTORE_COMMAND";
 
+  /** Moves a VM to another node, as the row in {@code vm_moves} says. */
+  public static final String MOVE = "VM_MOVE_COMMAND";
+
   /** Whether the command can copy whole disks for hours. */
   public static boolean isLongTransfer(String queueType) {
-    return BACKUP.equals(queueType) || RESTORE.equals(queueType);
+    return BACKUP.equals(queueType) || RESTORE.equals(queueType) || MOVE.equals(queueType);
   }
 
   public static final String RESIZE = "VM_RESIZE_COMMAND";

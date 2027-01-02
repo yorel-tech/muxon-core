@@ -140,6 +140,12 @@ public final class ProxmoxRequiredPrivileges {
               "give VMs mapped USB devices",
               false));
 
+  /** Only moving VMs needs it, so the readiness check warns when it is missing. */
+  public static final List<CapabilityProbe> MOVE_PROBES =
+      List.of(
+          new CapabilityProbe(
+              "move-vms", "VM.Migrate", "/vms", "move VMs to another server", false));
+
   /** Example least-privilege role; see the token-roles doc for {@code pveum} commands. */
   public record ExampleRole(String name, List<String> privileges) {}
 

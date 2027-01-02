@@ -19,7 +19,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -59,6 +61,7 @@ import com.yorel.muxon.services.actions.VmActionClosedException;
 import com.yorel.muxon.services.actions.VmActionPoliciesForTests;
 import com.yorel.muxon.services.approval.ApprovalsForTests;
 import com.yorel.muxon.services.approval.GovernedChange;
+import com.yorel.muxon.services.moves.VmMoveJobs;
 import com.yorel.muxon.services.placement.VmPlacement;
 import com.yorel.muxon.web.exceptions.QuotaExceededException;
 import jakarta.persistence.EntityManager;
@@ -69,6 +72,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -90,6 +94,7 @@ class VmHardwareServiceTest {
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final VmHardwareService service = new VmHardwareService();
   private final VmPlacement placement = mock(VmPlacement.class);
+  private final VmMoveJobs moveJobs = mock(VmMoveJobs.class);
   private final AuditService audit = mock(AuditService.class);
   private final ApplicationEventPublisher published = mock(ApplicationEventPublisher.class);
   private final VmEntity vm = new VmEntity();
@@ -107,6 +112,7 @@ class VmHardwareServiceTest {
     ReflectionTestUtils.setField(
         service, "transactionManager", mock(PlatformTransactionManager.class));
     ReflectionTestUtils.setField(service, "entityManager", mock(EntityManager.class));
+    ReflectionTestUtils.setField(service, "moveJobs", moveJobs);
     ReflectionTestUtils.setField(service, "auditService", audit);
     ReflectionTestUtils.setField(service, "idpUserRepository", mock(IdpUserRepository.class));
     ReflectionTestUtils.setField(service, "eventPublisher", published);
@@ -325,6 +331,23 @@ class VmHardwareServiceTest {
   }
 
   // Devices of the server
+
+  @Test
+  void nothingChangesWhileTheVmIsMoved() {
+    has(true, null);
+    offersDongles();
+    when(moveJobs.isMoving(vm.getId())).thenReturn(true);
+
+    for (Executable change :
+        List.<Executable>of(
+            () -> service.addDevice(tenantId, vm.getId(), new VmDeviceAddRequest().type("dongle")),
+            () -> service.removeDevice(tenantId, vm.getId(), 0))) {
+      IllegalStateException refused = assertThrows(IllegalStateException.class, change);
+      assertTrue(refused.getMessage().contains("being moved"), refused.getMessage());
+    }
+    verify(placement, never()).reserve(any(), any());
+    verify(placement, never()).removing(any(), anyInt());
+  }
 
   private static final HeldDevice PICKED = new HeldDevice(UUID.randomUUID(), "usb:dongle-a", null);
 

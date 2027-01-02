@@ -23,6 +23,7 @@ import com.yorel.muxon.spi.queue.ClaimLostException;
 import com.yorel.muxon.spi.queue.CommandMessage;
 import com.yorel.muxon.spi.queue.CommandQueue;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -79,8 +80,18 @@ public class DbCommandQueue implements CommandQueue {
   @Override
   @Transactional
   public void completeWithPayload(CommandMessage command, Map<String, Object> payload) {
-    claimed(command).setPayload(payload);
-    claims.end(command.id(), command.claimId(), QueueStatus.COMPLETED, null);
+    QueueEntryEntity entry = claimed(command);
+    Instant now = Instant.now();
+    // All on the entity. Hibernate can write its payload once more at the end of the caller's
+    // transaction, and would take back a status that only a query has changed.
+    entry.setPayload(payload);
+    entry.setStatus(QueueStatus.COMPLETED);
+    entry.setErrorMessage(null);
+    entry.setClaimId(null);
+    entry.setClaimedUntil(null);
+    entry.setCheckpoint(null);
+    entry.setProcessedAt(now);
+    entry.setUpdatedAt(now);
   }
 
   @Override

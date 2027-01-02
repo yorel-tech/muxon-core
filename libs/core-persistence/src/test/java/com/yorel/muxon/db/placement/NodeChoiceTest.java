@@ -23,9 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yorel.muxon.db.placement.GroupRule.Kind;
 import com.yorel.muxon.db.placement.PlacedVm.HeldDevice;
 import com.yorel.muxon.db.placement.PolicyRule.Effect;
+import com.yorel.muxon.db.placement.Refusal.Broken;
+import com.yorel.muxon.db.placement.Refusal.Rule;
 import com.yorel.muxon.providers.usage.NodeDevices;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
@@ -206,6 +209,110 @@ class NodeChoiceTest {
     put(pve1, 64 * GIB, 1);
 
     assertEquals("pve1", place(plain()));
+  }
+
+  // Moves
+
+  private PlacedVm move(MoveRequest move, NodeState wanted, boolean orAnother) {
+    return NodeChoice.chooseForMove(
+        cluster(), move, wanted == null ? null : wanted.id(), orAnother);
+  }
+
+  private static MoveRequest from(NodeState node, PlacementRequest vm) {
+    return new MoveRequest(vm, node.id(), null, Map.of());
+  }
+
+  private List<Rule> against(NodeState node, MoveRequest move) {
+    return NodeChoice.targets(cluster(), move).stream()
+        .filter(target -> target.node().equals(node))
+        .findFirst()
+        .orElseThrow()
+        .against()
+        .stream()
+        .map(Broken::rule)
+        .toList();
+  }
+
+  @Test
+  void aVmMovesToTheBestOtherNode() {
+    put(pve2, 8 * GIB, 2);
+
+    assertEquals(pve3.id(), move(from(pve1, plain()), null, false).nodeId());
+    assertEquals(
+        List.of(pve2, pve3),
+        NodeChoice.targets(cluster(), from(pve1, plain())).stream()
+            .map(NodeChoice.MoveTarget::node)
+            .toList());
+  }
+
+  @Test
+  void aMoveNeedsRoomForTheWholeMemoryAndAReadyNode() {
+    put(pve2, 62 * GIB, 2);
+    NodeState down = node("down", false, 512 * GIB, null, null);
+    nodes = List.of(pve1, pve2, down);
+
+    assertEquals(List.of(Rule.MEMORY), against(pve2, from(pve1, plain())));
+    assertEquals(List.of(Rule.NOT_READY), against(down, from(pve1, plain())));
+    assertThrows(NoNodeFitsException.class, () -> move(from(pve1, plain()), null, false));
+  }
+
+  @Test
+  void aVmThatSeesTheCpuOfItsNodeNeedsTheSameOneWhileItRuns() {
+    NodeState same = node("same", true, 64 * GIB, List.of("sse", "aes"), null);
+    NodeState newer = node("newer", true, 64 * GIB, List.of("aes", "sse", "avx512f"), null);
+    NodeState unknown = node("unknown", true, 64 * GIB, null, null);
+    nodes = List.of(same, newer, unknown);
+    MoveRequest move =
+        new MoveRequest(
+            plain(),
+            UUID.randomUUID(),
+            new MoveRequest.HostCpu("INTEL", List.of("aes", "sse")),
+            Map.of());
+
+    assertEquals(same.id(), move(move, null, false).nodeId());
+    assertEquals(List.of(Rule.SAME_CPU), against(newer, move));
+    assertEquals(List.of(Rule.SAME_CPU), against(unknown, move));
+  }
+
+  @Test
+  void whatTheHypervisorObjectsToIsARefusalToo() {
+    nodes = List.of(pve1, pve2);
+    MoveRequest move = from(pve1, plain()).with(Map.of(pve2.id(), List.of("no storage nfs")));
+
+    NoNodeFitsException refused =
+        assertThrows(NoNodeFitsException.class, () -> move(move, null, false));
+
+    assertEquals(List.of("no storage nfs"), refused.refusal().details().get("pve2"));
+    assertFalse(refused.refusal().textForTenant().contains("nfs"));
+  }
+
+  @Test
+  void theWantedNodeIsTakenOrNoneUnlessAnotherIsFineToo() {
+    put(pve2, 30 * GIB, 2);
+    assertEquals(pve2.id(), move(from(pve1, plain()), pve2, false).nodeId());
+
+    put(pve2, 33 * GIB, 2);
+    Refusal refusal =
+        assertThrows(NoNodeFitsException.class, () -> move(from(pve1, plain()), pve2, false))
+            .refusal();
+    assertEquals(Set.of("pve2"), refusal.byNode().keySet());
+    assertEquals(pve3.id(), move(from(pve1, plain()), pve2, true).nodeId());
+  }
+
+  @Test
+  void aBrokenPreferenceIsShownButDoesNotForbidTheNode() {
+    GroupRule apart = group(Kind.APART, Strength.PREFERRED);
+    vms.add(new PlacedVm(UUID.randomUUID(), pve2.id(), GIB, 1, apart.id(), List.of()));
+
+    NodeChoice.MoveTarget target =
+        NodeChoice.targets(cluster(), from(pve1, in(apart))).stream()
+            .filter(found -> found.node().equals(pve2))
+            .findFirst()
+            .orElseThrow();
+
+    assertEquals(List.of(), target.against());
+    assertEquals(List.of("db"), target.preferences().stream().map(Broken::name).toList());
+    assertEquals(pve3.id(), move(from(pve1, in(apart)), null, false).nodeId());
   }
 
   // Readiness and storage

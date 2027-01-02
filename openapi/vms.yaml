@@ -757,6 +757,14 @@ components:
               $ref: '#/components/schemas/VmBackupSummary'
             placement_group:
               $ref: '#/components/schemas/VmPlacementGroup'
+            moveWhileRunning:
+              type: boolean
+              description: >
+                Whether the VM may be moved to another server while it runs, which can pause it for a
+                moment. Always false for a VM with devices.
+            moveWaiting:
+              type: boolean
+              description: Whether the VM will be moved to another server when it is next stopped.
             guarantee:
               $ref: '#/components/schemas/VmGuarantee'
             devices:
@@ -924,6 +932,12 @@ components:
           nullable: true
           description: >
             The placement group of the VM, one of the same tenant and datacenter.
+        moveWhileRunning:
+          type: boolean
+          nullable: true
+          description: >
+            False if the VM must only be moved to another server while it is stopped. True when left
+            out. A VM with devices is never moved while it runs, so true is refused with 409.
         content_item_id:
           type: string
           format: uuid
@@ -1006,6 +1020,12 @@ components:
           type: string
           format: uuid
           description: Optional content item reference override.
+        moveWhileRunning:
+          type: boolean
+          nullable: true
+          description: >
+            Whether the VM may be moved to another server while it runs. Needs vm:manage. True is
+            refused with 409 for a VM with devices.
 
     VmListResponse:
       type: object

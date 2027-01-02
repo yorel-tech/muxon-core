@@ -136,6 +136,7 @@ public class ProviderUsageRefresher {
     if (nodes.isEmpty()) {
       return;
     }
+    Instant askedAt = Instant.now();
     Map<UUID, NodeUsage> usage;
     if (provider.getType() == ProviderType.PROXMOX) {
       usage = readProxmox(provider, nodes);
@@ -145,7 +146,7 @@ public class ProviderUsageRefresher {
       return;
     }
     Instant measuredAt = Instant.now();
-    transaction.executeWithoutResult(status -> store(provider.getId(), usage, measuredAt));
+    transaction.executeWithoutResult(status -> store(provider.getId(), usage, askedAt, measuredAt));
   }
 
   private Map<UUID, NodeUsage> readProxmox(ProviderEntity provider, List<NodeEntity> nodes) {
@@ -266,7 +267,8 @@ public class ProviderUsageRefresher {
     return NodeUsage.offline();
   }
 
-  private void store(UUID providerId, Map<UUID, NodeUsage> usage, Instant measuredAt) {
+  private void store(
+      UUID providerId, Map<UUID, NodeUsage> usage, Instant askedAt, Instant measuredAt) {
     Map<UUID, List<NodeUsage>> byCluster = new HashMap<>();
     GuestsOnNodes guests = new GuestsOnNodes(placementStore.managedVms(providerId));
     // Load the rows again: they may have changed or gone while the provider was being read.
@@ -278,7 +280,7 @@ public class ProviderUsageRefresher {
       if (reading.online()) {
         node.setLastSeenAt(measuredAt);
         storeFacts(node, reading, guests);
-        followMovedVms(node, reading, guests);
+        followMovedVms(node, reading, guests, askedAt);
       }
       if (node.getStatus() != Node.StatusEnum.MAINTENANCE) {
         node.setStatus(reading.online() ? Node.StatusEnum.READY : Node.StatusEnum.DOWN);
@@ -323,15 +325,16 @@ public class ProviderUsageRefresher {
     guests.count(node, reading);
   }
 
-  private void followMovedVms(NodeEntity node, NodeUsage reading, GuestsOnNodes guests) {
+  private void followMovedVms(
+      NodeEntity node, NodeUsage reading, GuestsOnNodes guests, Instant askedAt) {
     if (reading.guests() == null) {
       return;
     }
     for (Guest guest : reading.guests()) {
       ManagedVm vm = guests.managed(guest);
       if (vm != null && !node.getId().equals(vm.nodeId())) {
-        log.info("VM {} is on node {} now", vm.id(), node.getName());
-        placementStore.moved(vm, node.getId());
+        log.debug("VM {} is on node {} now", vm.id(), node.getName());
+        placementStore.moved(vm, node.getId(), askedAt);
       }
     }
   }

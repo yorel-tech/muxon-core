@@ -40,6 +40,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
   /** Separates the text for tenants from the part for system administrators. */
   public static final String DETAILS = " Servers: ";
 
+  private static final Set<Rule> ONE_FOR_ALL = Set.of(Rule.POLICY, Rule.STORAGE, Rule.HYPERVISOR);
+
   public enum Rule {
     DEVICE_TYPE,
     CPU_TYPE,
@@ -47,6 +49,10 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
     POLICY,
     STORAGE,
     MEMORY,
+    /** The VM sees the CPU of its server, and the other one is different. */
+    SAME_CPU,
+    /** The hypervisor has something against the server, which the name says. */
+    HYPERVISOR,
     CPU,
     GUARANTEE,
     CAPACITY,
@@ -78,6 +84,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
                     + "\" keeps its VMs on different servers, and no other server is left";
         case POLICY -> "a policy of the platform allows no server";
         case STORAGE -> "no server has the storage that its disks and image need";
+        case SAME_CPU -> "no server has the same CPU, which it needs while it runs";
+        case HYPERVISOR -> "the hypervisor allows no server";
         case MEMORY -> "the datacenter has no room for a VM with this much memory";
         case CPU -> "the datacenter has no room for a VM with this many CPUs";
         case GUARANTEE -> "the datacenter has no room to guarantee this much to a VM";
@@ -105,6 +113,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
         case POLICY -> "policy";
         case STORAGE -> "storage";
         case MEMORY -> "memory";
+        case SAME_CPU -> "sameCpu";
+        case HYPERVISOR -> "hypervisor";
         case CPU -> "cpu";
         case GUARANTEE -> "guarantee";
         case CAPACITY -> "capacity";
@@ -128,6 +138,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
         case POLICY -> "the policies of the platform";
         case STORAGE -> "the storage of its disks and image";
         case MEMORY -> "enough free memory";
+        case SAME_CPU -> "the same CPU";
+        case HYPERVISOR -> "the consent of the hypervisor";
         case CPU -> "enough free CPUs";
         case GUARANTEE -> "room for its guarantee";
         case CAPACITY -> "room in the datacenter";
@@ -135,7 +147,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
       };
     }
 
-    private String detail() {
+    /** For system administrators. */
+    public String detail() {
       return switch (rule) {
         case DEVICE_TYPE -> "not enough free devices of type " + name;
         case CPU_TYPE -> "does not fit CPU type " + name;
@@ -143,6 +156,8 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
         case POLICY -> "policy " + name;
         case STORAGE -> "no storage " + name;
         case MEMORY -> "not enough free memory";
+        case SAME_CPU -> "another CPU";
+        case HYPERVISOR -> name;
         case CPU -> "not enough free CPUs";
         case GUARANTEE -> "cannot guarantee this much";
         case CAPACITY -> "the rest of the datacenter is kept for guarantees and spare servers";
@@ -177,7 +192,7 @@ public record Refusal(String vmName, Map<String, List<Broken>> byNode, boolean a
       List<Broken> ofKind =
           nodes.stream().flatMap(List::stream).filter(b -> b.rule() == rule).distinct().toList();
       // One policy or storage stands for all, because their names are not shown.
-      found.addAll(rule == Rule.POLICY || rule == Rule.STORAGE ? ofKind.subList(0, 1) : ofKind);
+      found.addAll(ONE_FOR_ALL.contains(rule) ? ofKind.subList(0, 1) : ofKind);
     }
     return found;
   }

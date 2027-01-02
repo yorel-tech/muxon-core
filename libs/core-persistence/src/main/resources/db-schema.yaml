@@ -615,6 +615,29 @@ tables:
       attached_iso_item_ids: { type: uuid[], nullable: true }
       placement_group_id: { type: uuid, nullable: true, references: placement_groups.id }
       cpu_type_id: { type: uuid, nullable: true, references: cpu_types.id }
+      move_while_running: { type: boolean, nullable: false }
+
+  vm_moves:
+    columns:
+      id: { type: uuid, nullable: false, primary_key: true }
+      vm_id: { type: uuid, nullable: false, references: vms.id }
+      datacenter_id: { type: uuid, nullable: false, references: datacenters.id }
+      from_node_id: { type: uuid, nullable: true, references: nodes.id }
+      to_node_id: { type: uuid, nullable: true, references: nodes.id }
+      wanted_node_id: { type: uuid, nullable: true, references: nodes.id }
+      cause: { type: text, nullable: false }
+      state: { type: text, nullable: false }
+      when_stopped: { type: boolean, nullable: false }
+      cancel_requested: { type: boolean, nullable: false }
+      reason: { type: text, nullable: true }
+      error: { type: text, nullable: true }
+      devices: { type: jsonb, nullable: false }
+      local_disk_bytes: { type: bigint, nullable: true }
+      requested_by: { type: uuid, nullable: true, references: idp_users.id }
+      job_id: { type: uuid, nullable: true, references: jobs.id }
+      created_at: { type: timestamptz, nullable: false }
+      started_at: { type: timestamptz, nullable: true }
+      ended_at: { type: timestamptz, nullable: true }
 
   vm_devices:
     columns:

@@ -20,8 +20,10 @@ import com.yorel.muxon.db.placement.Refusal.Rule;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToDoubleFunction;
 
@@ -67,6 +69,7 @@ public final class Capacity {
   private final CapacityRules rules;
   private final Map<UUID, Load> byNode = new HashMap<>();
   private final Map<UUID, Guarantee> byGrant = new HashMap<>();
+  private Amount given = Amount.NONE;
 
   public Capacity(ClusterState cluster) {
     nodes = cluster.nodes();
@@ -77,11 +80,18 @@ public final class Capacity {
       load.given = new Amount(node.otherMemoryMb(), node.otherVcpus());
       load.fixedMemoryMb = node.otherMemoryMb();
       byNode.put(node.id(), load);
+      given = given.plus(node.otherMemoryMb(), node.otherVcpus());
     }
+    Set<UUID> counted = new HashSet<>();
     for (PlacedVm vm : cluster.vms()) {
       Load load = byNode.get(vm.nodeId());
       if (load != null) {
         load.add(size(vm.grantId(), vm.memoryMb(), vm.cpus(), vm.guarantee(), vm.locksMemory()));
+        // A VM on its way needs room on both servers, but the datacenter gives it out once.
+        if (vm.id() != null && !counted.add(vm.id())) {
+          continue;
+        }
+        given = given.plus(vm.memoryMb(), vm.cpus());
         if (vm.grantId() != null) {
           byGrant.merge(vm.grantId(), vm.guarantee(), Guarantee::plus);
         }
@@ -115,10 +125,22 @@ public final class Capacity {
    * @param before the size it has now, which is not part of the cluster; null for a new VM
    */
   List<Broken> broken(NodeState node, PlacementRequest before, PlacementRequest after) {
-    return broken(node, size(before), size(after));
+    List<Broken> broken = brokenOnNode(node, size(before), size(after));
+    if (!fitsDatacenter(size(before), size(after))) {
+      broken.add(new Broken(Rule.CAPACITY, null));
+    }
+    return broken;
   }
 
-  private List<Broken> broken(NodeState node, Size before, Size after) {
+  /**
+   * What keeps a VM from a node of the datacenter where it already is, so that the datacenter gives
+   * out no more than before.
+   */
+  List<Broken> brokenOnNode(NodeState node, PlacementRequest vm) {
+    return brokenOnNode(node, Size.NONE, size(vm));
+  }
+
+  private List<Broken> brokenOnNode(NodeState node, Size before, Size after) {
     List<Broken> broken = new ArrayList<>();
     Load load = byNode.get(node.id());
     long usable = rules.usableMemoryMb(node);
@@ -145,9 +167,6 @@ public final class Capacity {
     if (cpusTooMuch || memoryTooMuch) {
       broken.add(new Broken(Rule.GUARANTEE, null));
     }
-    if (!fitsDatacenter(before, after)) {
-      broken.add(new Broken(Rule.CAPACITY, null));
-    }
     return broken;
   }
 
@@ -157,7 +176,6 @@ public final class Capacity {
 
   /** Whether the VMs still leave room for the guarantees that nobody uses yet. */
   private boolean fitsDatacenter(Size before, Size after) {
-    Amount given = given();
     Amount room = withoutSpare();
     if (rules.memoryRatio() != null && (rules.guaranteesMemory() || rules.spareNodes() > 0)) {
       double had = given.memoryMb() + before.memoryMb() + unused(before).memoryMb();
@@ -224,11 +242,7 @@ public final class Capacity {
 
   /** What all VMs on the servers were given, also those that Muxon does not manage. */
   public Amount given() {
-    Amount sum = Amount.NONE;
-    for (Load load : byNode.values()) {
-      sum = sum.plus(load.given.memoryMb(), load.given.cpus());
-    }
-    return sum;
+    return given;
   }
 
   /** What can be guaranteed to all tenants together. */

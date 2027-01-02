@@ -18,6 +18,7 @@ below. The readiness check validates the example role against those probes in
 | Use SDN VNets from VMs | `SDN.Use` | `/` | evaluated per-VNet at provisioning; not probed |
 | Start, stop, restart, resume VMs | `VM.PowerMgmt` | `/vms` | not probed; also needs `VM.Audit` to find the VM |
 | Suspend VMs to disk | `VM.PowerMgmt`, `VM.Config.Disk`, `Datastore.AllocateSpace` | `/vms`, `/storage` | not probed; the VM's memory is saved on its state storage |
+| Move VMs to another server | `VM.Migrate` | `/vms` | only for moves; the storages and networks must exist on both nodes |
 | Backup jobs (Enterprise) | `Sys.Modify` | `/` | Proxmox has no smaller right for them |
 | Back up and restore VMs (Enterprise) | `VM.Backup` | `/vms` | a restore as a new VM also needs `VM.Allocate` |
 | Write backups (Enterprise) | `Datastore.AllocateSpace` | `/storage/{id}` | the storage that holds the backups |
@@ -27,8 +28,9 @@ below. The readiness check validates the example role against those probes in
 | See USB resource mappings | `Mapping.Audit` | `/mapping/usb` | without it no USB device can be offered |
 | Give VMs mapped USB devices | `Mapping.Use` | `/mapping/usb/{id}` | every mapping of the device type |
 
-The readiness check reports missing rights for backups as warnings that start with `backups only:`, and
-those for devices as warnings that start with `devices only:`, because everything else works without them. Turning a backup policy on for a cluster fails until they
+The readiness check reports missing rights for backups as warnings that start with `backups only:`,
+those for devices as warnings that start with `devices only:`, and the one for moves as a warning that starts
+with `moving VMs only:`, because everything else works without them. Turning a backup policy on for a cluster fails until they
 are there.
 
 Muxon never writes node `/etc/network/interfaces`, so `Sys.Modify` is needed **only** for

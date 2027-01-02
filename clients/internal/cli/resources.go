@@ -443,6 +443,7 @@ func (a *app) vmCmd() *cobra.Command {
 	var datacenter, profileRef, image, stack, backupPolicy string
 	var cpus, memory int64
 	var disks, subnets, groups, devices []string
+	var moveWhileRunning bool
 	var cpuType, placementGroup, guaranteedCPUs, guaranteedMemory string
 	create := a.run("create NAME", "Create a VM", cobra.ExactArgs(1),
 		inTenant(func(ctx context.Context, s *session, cmd *cobra.Command, tenantID string, args []string) error {
@@ -473,6 +474,9 @@ func (a *app) vmCmd() *cobra.Command {
 				if in.PlacementGroupID, err = placementGroupID(ctx, s, tenantID, dc, placementGroup); err != nil {
 					return err
 				}
+			}
+			if cmd.Flags().Changed("move-while-running") {
+				in.MoveWhileRunning = &moveWhileRunning
 			}
 			if cpus > 0 || memory > 0 || cpuType != "" {
 				in.Spec.Compute = &muxon.Compute{CPUs: cpus, MemorySizeMb: memory, CPUType: cpuType}
@@ -548,6 +552,7 @@ func (a *app) vmCmd() *cobra.Command {
 	f.StringVar(&guaranteedCPUs, "guaranteed-cpus", "", "CPUs that the VM always gets; the share of the tenant when not given (Enterprise)")
 	f.StringVar(&guaranteedMemory, "guaranteed-memory-mb", "", "memory in MB that the VM always gets; the share of the tenant when not given (Enterprise)")
 	f.StringArrayVar(&devices, "device", nil, "devices of the server as TYPE or TYPE:COUNT, such as a USB dongle, or a GPU with Enterprise; repeat for more types")
+	f.BoolVar(&moveWhileRunning, "move-while-running", true, moveWhileRunningHelp)
 	_ = create.MarkFlagRequired("datacenter")
 
 	cmds := []*cobra.Command{
@@ -601,7 +606,7 @@ func (a *app) vmCmd() *cobra.Command {
 				return finish(ctx, s, cmd, tenantID, jobID)
 			})))
 	}
-	c := group("vm", "Virtual machines", cmds...)
+	c := group("vm", "Virtual machines", append(cmds, a.vmMoveCmds(&wait)...)...)
 	c.PersistentFlags().BoolVar(&wait, "wait", true, "wait until the server has done the work")
 	return c
 }

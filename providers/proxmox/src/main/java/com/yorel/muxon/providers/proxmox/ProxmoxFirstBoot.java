@@ -54,8 +54,10 @@ final class ProxmoxFirstBoot {
         new ProxmoxApiClient(endpoint, ProxmoxUsageReader.withRealm(credentials)));
   }
 
+  static final String SEED_PREFIX = "muxon-seed-";
+
   static String seedFileName(UUID vmId) {
-    return "muxon-seed-" + vmId + ".iso";
+    return SEED_PREFIX + vmId + ".iso";
   }
 
   static String seedVolumeId(String fileName) {

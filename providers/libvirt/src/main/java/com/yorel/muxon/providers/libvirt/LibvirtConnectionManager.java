@@ -53,6 +53,11 @@ public class LibvirtConnectionManager {
    * @return A Connect object
    * @throws LibvirtException if connection cannot be established
    */
+  /** A connection of the caller's own, which the caller closes. */
+  Connect open() throws LibvirtException {
+    return new Connect(uri);
+  }
+
   public Connect getConnection() throws LibvirtException {
     String key = uri + "-" + Thread.currentThread().getId();
 
